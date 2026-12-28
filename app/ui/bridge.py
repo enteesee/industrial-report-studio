@@ -1,0 +1,2070 @@
+"""QObject Bridge kết nối Qt Quick/QML với toàn bộ core engine Industrial Report Studio."""
+
+from __future__ import annotations
+
+import copy
+import json
+from pathlib import Path
+from typing import Any, Optional
+
+import httpx
+from PySide6.QtCore import Property, QObject, QUrl, Signal, Slot
+
+from app.ai_client import OpenAICompatibleClient
+from app.config import SUGGESTED_MODELS, load_config, save_config
+from app.design_system import (
+    ARCHETYPE_MAP,
+    CREATIVITY_LEVELS,
+    export_theme_json,
+    import_theme_json,
+    list_all_themes,
+    save_custom_theme,
+)
+from app.ingest import build_reference_chunks, get_uploaded_blob_path
+from app.pipeline import merge_slides, split_slide
+from app.pptx_export import build_export_manifest, export_html, export_markdown
+from app.projects import (
+    append_usage_history,
+    create_project,
+    delete_project,
+    get_project,
+    list_projects,
+    list_snapshots,
+    rename_project,
+    restore_snapshot,
+    save_project,
+    save_snapshot,
+)
+from app.prompt_presets import delete_prompt_preset, list_prompt_presets, save_prompt_preset
+from app.qc_code import format_qa_report_markdown, run_code_qc
+from app.settings import (
+    SLIDE_SIZE_PRESETS,
+    ReportSettings,
+    delete_preset,
+    get_preset,
+    list_presets,
+    rename_preset,
+    save_preset,
+)
+from app.skills_loader import (
+    delete_skill,
+    duplicate_skill,
+    export_skill_markdown,
+    get_skill_by_id,
+    import_skill_files,
+    list_skills_metadata,
+    save_skill_edit,
+    set_skill_enabled,
+    set_skill_priority,
+)
+from app.slide_ir import apply_slide_diff_decisions, normalize_locks, normalize_permission
+from app.source_registry import SOURCE_ROLES, normalize_source_entry
+from app.templates import (
+    apply_settings_to_theme,
+    build_demo_slide_plan,
+    list_layouts,
+    list_templates,
+    list_themes,
+    resolve_theme,
+)
+from app.token_budget import (
+    BudgetConfig,
+    estimate_run_tokens,
+    export_usage_history_csv,
+)
+from app.translate import (
+    SUPPORTED_LANGUAGES,
+    export_translated_zip_bytes,
+    load_app_glossary,
+    rebuild_translated_pptx_with_decisions,
+    save_app_glossary,
+)
+from app.ui.workers import (
+    ApiActionWorker,
+    ExportWorker,
+    IngestWorker,
+    PipelineWorker,
+    StyleReferenceWorker,
+    TranslateWorker,
+)
+
+UI_PALETTES: dict[str, dict[str, str]] = {
+    "dark": {
+        "bg": "#0F131A",
+        "surface": "#141922",
+        "surfaceAlt": "#1B222D",
+        "surfaceHover": "#232C3A",
+        "border": "#263040",
+        "borderStrong": "#38455A",
+        "text": "#ECF2F8",
+        "textMuted": "#8B98A9",
+        "accent": "#F59E0B",
+        "accentHover": "#FBBF24",
+        "accentSoft": "#292112",
+        "ragGreen": "#22C55E",
+        "ragAmber": "#F59E0B",
+        "ragRed": "#EF4444",
+        "badgeBg": "#1F2836",
+        "statusBg": "#0C1016",
+    },
+    "light": {
+        "bg": "#ECEFF4",
+        "surface": "#F8FAFC",
+        "surfaceAlt": "#EEF2F7",
+        "surfaceHover": "#E2E8F0",
+        "border": "#CBD5E1",
+        "borderStrong": "#94A3B8",
+        "text": "#151D28",
+        "textMuted": "#526273",
+        "accent": "#D97706",
+        "accentHover": "#B45309",
+        "accentSoft": "#FEF3C7",
+        "ragGreen": "#16A34A",
+        "ragAmber": "#D97706",
+        "ragRed": "#DC2626",
+        "badgeBg": "#E2E8F0",
+        "statusBg": "#E2E8F0",
+    },
+}
+
+
+def _url_to_local_path(raw: str) -> str:
+    txt = (raw or "").strip()
+    if txt.startswith("file://"):
+        return QUrl(txt).toLocalFile()
+    return txt
+
+
+class StudioBridge(QObject):
+    """Đối tượng điều phối trạng thái giữa QML và core engine Python (không chứa logic UI cứng)."""
+
+    uiThemeChanged = Signal()
+    configChanged = Signal()
+    projectsChanged = Signal()
+    currentProjectChanged = Signal()
+    slidesChanged = Signal()
+    selectedSlideChanged = Signal()
+    referencesChanged = Signal()
+    settingsChanged = Signal()
+    presetsChanged = Signal()
+    tokenEstimateChanged = Signal()
+    budgetChanged = Signal()
+    undoRedoChanged = Signal()
+    runStateChanged = Signal()
+    liveDataChanged = Signal()
+    snapshotsChanged = Signal()
+    skillsChanged = Signal()
+    styleRefChanged = Signal()
+    promptPresetsChanged = Signal()
+    statusChanged = Signal()
+    toastEmitted = Signal(str, str)  # (level: info|ok|warn|error, message)
+
+    def __init__(self, parent: Optional[QObject] = None) -> None:
+        super().__init__(parent)
+        self._config = load_config()
+        self._ui_theme: str = self._config.ui_theme or "dark"
+        self._ui_sans_font: str = "Inter, IBM Plex Sans, Segoe UI, DejaVu Sans, sans-serif"
+        self._ui_mono_font: str = "JetBrains Mono, IBM Plex Mono, Consolas, DejaVu Sans Mono, monospace"
+        self._available_models: list[str] = list(SUGGESTED_MODELS)
+        if self._config.model and self._config.model not in self._available_models:
+            self._available_models.insert(0, self._config.model)
+
+        self._budget_cfg = BudgetConfig.from_dict(self._config.budget)
+        self._mock_transport: Optional[httpx.AsyncBaseTransport] = None
+
+        # Trạng thái worker
+        self._pipeline_worker: Optional[PipelineWorker] = None
+        self._translate_worker: Optional[TranslateWorker] = None
+        self._style_worker: Optional[StyleReferenceWorker] = None
+        self._api_worker: Optional[ApiActionWorker] = None
+        self._ingest_worker: Optional[IngestWorker] = None
+        self._export_worker: Optional[ExportWorker] = None
+
+        # Undo / Redo stack
+        self._undo_stack: list[dict[str, Any]] = []
+        self._redo_stack: list[dict[str, Any]] = []
+        self._max_undo = 45
+
+        # Live view & Diff Accept/Reject state
+        self._is_running: bool = False
+        self._current_step: str = ""
+        self._current_processing_slide: int = -1
+        self._live_logs: list[dict[str, str]] = []
+        self._live_diff: list[dict[str, Any]] = []
+        self._pending_before_plan: Optional[dict[str, Any]] = None
+        self._pending_proposed_plan: Optional[dict[str, Any]] = None
+        self._diff_decisions: dict[int, str] = {}
+        self._last_translation_result: Optional[dict[str, Any]] = None
+        self._extracted_style_result: dict[str, Any] = {}
+        self._live_usage: dict[str, Any] = {}
+        self._qa_report: dict[str, Any] = {}
+        self._outline_draft: str = ""
+        self._awaiting_outline_approval: bool = False
+        self._pending_outline_outputs: dict[str, Any] = {}
+
+        # Status
+        self._status_message: str = "Sẵn sàng — Industrial Report Studio (PySide6/QML)"
+        self._connection_status: str = "Chưa kiểm tra"
+        self._last_export_info: str = ""
+
+        # Nạp hoặc tạo project mặc định
+        self._selected_slide_index: int = 0
+        self._projects_list = list_projects()
+        if self._projects_list:
+            loaded = get_project(self._projects_list[0]["id"])
+            self._project = loaded if loaded is not None else self._create_initial_project()
+        else:
+            self._project = self._create_initial_project()
+
+        # Đảm bảo luôn có khung mẫu sẵn để user thấy preview ngay khi mở app
+        if not isinstance(self._project.get("slide_plan"), dict) or not self._project["slide_plan"].get("slides"):
+            demo = build_demo_slide_plan(
+                template_id=self._project.get("template_id", "production"),
+                theme=self._project.get("theme"),
+            )
+            self._project["slide_plan"] = demo
+            save_project(self._project["id"], {"slide_plan": demo})
+
+        self._token_estimate: dict[str, Any] = {}
+        self._recompute_token_estimate()
+
+    def _create_initial_project(self) -> dict[str, Any]:
+        demo = build_demo_slide_plan(template_id="production")
+        default_settings = ReportSettings.from_dict(self._config.default_report_settings).to_dict()
+        prj = create_project(
+            name="Báo cáo Sản xuất — Khung mẫu",
+            mode="create_from_text",
+            template_id="production",
+            theme=default_settings.get("theme_id", "industrial-steel-dark"),
+            slide_plan=demo,
+            report_settings=default_settings,
+            optimization_mode=self._config.optimization_mode,
+        )
+        self._projects_list = list_projects()
+        return prj
+
+    def set_mock_transport(self, transport: Optional[httpx.AsyncBaseTransport]) -> None:
+        """Dành cho pytest & offscreen live-view QC (không ảnh hưởng production)."""
+        self._mock_transport = transport
+
+    def _build_ai_client(self) -> OpenAICompatibleClient:
+        return OpenAICompatibleClient(
+            base_url=self._config.base_url,
+            api_key=self._config.api_key,
+            timeout_seconds=self._config.timeout_seconds,
+            calibration_factor=self._budget_cfg.calibration_factor,
+            transport=self._mock_transport,
+        )
+
+    def _push_undo(self) -> None:
+        plan = self._project.get("slide_plan")
+        if isinstance(plan, dict):
+            self._undo_stack.append(copy.deepcopy(plan))
+            if len(self._undo_stack) > self._max_undo:
+                self._undo_stack.pop(0)
+            self._redo_stack.clear()
+            self.undoRedoChanged.emit()
+
+    def _autosave(self) -> None:
+        try:
+            save_project(
+                self._project["id"],
+                {
+                    "name": self._project.get("name"),
+                    "mode": self._project.get("mode"),
+                    "template_id": self._project.get("template_id"),
+                    "optimization_mode": self._project.get("optimization_mode"),
+                    "theme": self._project.get("theme"),
+                    "report_settings": self._project.get("report_settings"),
+                    "report_meta": self._project.get("report_meta"),
+                    "slide_plan": self._project.get("slide_plan"),
+                    "references": self._project.get("references"),
+                    "free_text": self._project.get("free_text"),
+                    "source_pptx": self._project.get("source_pptx"),
+                    "last_qa": self._project.get("last_qa"),
+                },
+            )
+            self._projects_list = list_projects()
+            self.projectsChanged.emit()
+        except Exception:
+            pass
+
+    def _recompute_token_estimate(self) -> None:
+        meta = self._project.get("report_meta") or {}
+        settings = self._project.get("report_settings") or {}
+        refs = self._project.get("references") or []
+        free_text = str(self._project.get("free_text") or "")
+        slide_count = int(settings.get("target_slide_count") or meta.get("slide_count") or 8)
+        opt_mode = str(self._project.get("optimization_mode") or "balanced")
+
+        extra_text = " ".join(
+            str(meta.get(k) or "") for k in ("title", "objective", "audience", "edit_instructions")
+        )
+        chunk_rep = build_reference_chunks(refs, free_text=free_text, prefer_compact_kpi=True)
+        est = estimate_run_tokens(
+            references=refs,
+            free_text=free_text,
+            extra_prompt_text=extra_text,
+            slide_count=slide_count,
+            optimization_mode=opt_mode,
+            budget=self._budget_cfg,
+        )
+        est["chunk_count"] = chunk_rep.chunk_count
+        est["total_chars"] = chunk_rep.total_chars
+        est["context_warning"] = chunk_rep.context_warning or ""
+        self._token_estimate = est
+        self.tokenEstimateChanged.emit()
+
+    # ---------------------- PROPERTIES FOR QML ----------------------
+
+    @Property(str, notify=uiThemeChanged)
+    def uiTheme(self) -> str:
+        return self._ui_theme
+
+    @Property(str, notify=uiThemeChanged)
+    def sansFont(self) -> str:
+        return self._ui_sans_font
+
+    @Property(str, notify=uiThemeChanged)
+    def monoFont(self) -> str:
+        return self._ui_mono_font
+
+    def setResolvedFonts(self, sans: str, mono: str) -> None:
+        self._ui_sans_font = sans or self._ui_sans_font
+        self._ui_mono_font = mono or self._ui_mono_font
+        self.uiThemeChanged.emit()
+
+    @Property("QVariantMap", notify=uiThemeChanged)
+    def palette(self) -> dict[str, str]:
+        return UI_PALETTES.get(self._ui_theme, UI_PALETTES["dark"])
+
+    @Property("QVariantMap", notify=configChanged)
+    def appConfig(self) -> dict[str, Any]:
+        return self._config.to_public_dict()
+
+    @Property("QVariantList", notify=configChanged)
+    def availableModels(self) -> list[str]:
+        return list(self._available_models)
+
+    @Property("QVariantList", notify=projectsChanged)
+    def projectsList(self) -> list[dict[str, Any]]:
+        return list(self._projects_list)
+
+    @Property("QVariantMap", notify=currentProjectChanged)
+    def currentProject(self) -> dict[str, Any]:
+        return dict(self._project)
+
+    @Property(str, notify=currentProjectChanged)
+    def currentProjectId(self) -> str:
+        return str(self._project.get("id", ""))
+
+    @Property(str, notify=currentProjectChanged)
+    def currentProjectName(self) -> str:
+        return str(self._project.get("name", ""))
+
+    @Property(str, notify=currentProjectChanged)
+    def reportMode(self) -> str:
+        m = str(self._project.get("mode", "create_from_text"))
+        return "create_from_text" if m == "create" else m
+
+    @Property(str, notify=currentProjectChanged)
+    def optimizationMode(self) -> str:
+        return str(self._project.get("optimization_mode", "balanced"))
+
+    @Property(str, notify=currentProjectChanged)
+    def creativityLevel(self) -> str:
+        return str(self._project.get("creativity_level") or self._config.creativity_level or "balanced")
+
+    @Property(str, notify=currentProjectChanged)
+    def userPrompt(self) -> str:
+        meta = self._project.get("report_meta") or {}
+        return str(meta.get("user_prompt") or meta.get("edit_instructions") or "")
+
+    @Property("QVariantList", constant=True)
+    def supportedLanguages(self) -> list[dict[str, str]]:
+        return list(SUPPORTED_LANGUAGES)
+
+    @Property("QVariantList", constant=True)
+    def sourceRolesList(self) -> list[dict[str, str]]:
+        return [{"id": k, "label": v} for k, v in SOURCE_ROLES.items()]
+
+    @Property("QVariantList", notify=skillsChanged)
+    def skillsList(self) -> list[dict[str, Any]]:
+        """Progressive disclosure: chỉ nạp metadata skill (name + description + estimated_tokens)."""
+        return list_skills_metadata()
+
+    @Property("QVariantList", notify=promptPresetsChanged)
+    def promptPresetsList(self) -> list[dict[str, Any]]:
+        return list_prompt_presets()
+
+    @Property("QVariantMap", notify=styleRefChanged)
+    def extractedStyle(self) -> dict[str, Any]:
+        return dict(self._extracted_style_result)
+
+    @Property("QVariantMap", notify=liveDataChanged)
+    def diffDecisions(self) -> dict[str, str]:
+        return {str(k): v for k, v in self._diff_decisions.items()}
+
+    @Property(str, notify=currentProjectChanged)
+    def templateId(self) -> str:
+        return str(self._project.get("template_id", "production"))
+
+    @Property("QVariantMap", notify=settingsChanged)
+    def reportSettings(self) -> dict[str, Any]:
+        return dict(self._project.get("report_settings") or ReportSettings().to_dict())
+
+    @Property("QVariantMap", notify=settingsChanged)
+    def activeSlideTheme(self) -> dict[str, Any]:
+        plan_theme = (self._project.get("slide_plan") or {}).get("theme") or self._project.get("theme")
+        return apply_settings_to_theme(resolve_theme(plan_theme), self._project.get("report_settings"))
+
+    @Property("QVariantList", notify=presetsChanged)
+    def presetsList(self) -> list[dict[str, Any]]:
+        return list_presets()
+
+    @Property("QVariantList", notify=settingsChanged)
+    def themesList(self) -> list[dict[str, Any]]:
+        return list_all_themes()
+
+    @Property("QVariantList", constant=True)
+    def layoutsList(self) -> list[dict[str, str]]:
+        return list_layouts()
+
+    @Property("QVariantList", constant=True)
+    def archetypesList(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "id": arch_id,
+                "layout": spec["layout"],
+                "label": spec["label"],
+                "variants": list(spec["variants"]),
+                "default_variant": spec["default_variant"],
+            }
+            for arch_id, spec in ARCHETYPE_MAP.items()
+        ]
+
+    @Property("QVariantList", constant=True)
+    def templatesList(self) -> list[dict[str, Any]]:
+        return list_templates()
+
+    @Property("QVariantList", constant=True)
+    def slideSizesList(self) -> list[dict[str, Any]]:
+        return [{"id": k, "label": v["label"]} for k, v in SLIDE_SIZE_PRESETS.items()]
+
+    @Property("QVariantList", notify=slidesChanged)
+    def slidesList(self) -> list[dict[str, Any]]:
+        plan = self._project.get("slide_plan")
+        if isinstance(plan, dict) and isinstance(plan.get("slides"), list):
+            return list(plan["slides"])
+        return []
+
+    @Property(int, notify=selectedSlideChanged)
+    def selectedSlideIndex(self) -> int:
+        return self._selected_slide_index
+
+    @Property("QVariantMap", notify=selectedSlideChanged)
+    def selectedSlide(self) -> dict[str, Any]:
+        slides = self.slidesList
+        if 0 <= self._selected_slide_index < len(slides):
+            return dict(slides[self._selected_slide_index])
+        return {}
+
+    @Property(str, notify=selectedSlideChanged)
+    def selectedSlideJson(self) -> str:
+        return json.dumps(self.selectedSlide, ensure_ascii=False, indent=2)
+
+    @Property("QVariantList", notify=referencesChanged)
+    def referencesList(self) -> list[dict[str, Any]]:
+        return list(self._project.get("references") or [])
+
+    @Property(str, notify=referencesChanged)
+    def freeText(self) -> str:
+        return str(self._project.get("free_text") or "")
+
+    @Property("QVariantMap", notify=tokenEstimateChanged)
+    def tokenEstimate(self) -> dict[str, Any]:
+        return dict(self._token_estimate)
+
+    @Property("QVariantMap", notify=budgetChanged)
+    def budgetConfig(self) -> dict[str, Any]:
+        return self._budget_cfg.to_dict()
+
+    @Property(bool, notify=undoRedoChanged)
+    def canUndo(self) -> bool:
+        return len(self._undo_stack) > 0
+
+    @Property(bool, notify=undoRedoChanged)
+    def canRedo(self) -> bool:
+        return len(self._redo_stack) > 0
+
+    @Property(bool, notify=runStateChanged)
+    def isRunning(self) -> bool:
+        return self._is_running
+
+    @Property(str, notify=runStateChanged)
+    def currentStep(self) -> str:
+        return self._current_step
+
+    @Property(int, notify=runStateChanged)
+    def currentProcessingSlide(self) -> int:
+        return self._current_processing_slide
+
+    @Property("QVariantList", notify=liveDataChanged)
+    def liveLogs(self) -> list[dict[str, str]]:
+        return list(self._live_logs)
+
+    @Property("QVariantList", notify=liveDataChanged)
+    def liveDiff(self) -> list[dict[str, Any]]:
+        return list(self._live_diff)
+
+    @Property("QVariantMap", notify=liveDataChanged)
+    def liveUsage(self) -> dict[str, Any]:
+        return dict(self._live_usage)
+
+    @Property("QVariantMap", notify=liveDataChanged)
+    def qaReport(self) -> dict[str, Any]:
+        return dict(self._qa_report)
+
+    @Property(str, notify=liveDataChanged)
+    def outlineDraft(self) -> str:
+        return self._outline_draft
+
+    @Property(bool, notify=liveDataChanged)
+    def awaitingOutlineApproval(self) -> bool:
+        return self._awaiting_outline_approval
+
+    @Property("QVariantList", notify=snapshotsChanged)
+    def snapshotsList(self) -> list[dict[str, Any]]:
+        return list_snapshots(self._project["id"])
+
+    @Property("QVariantList", notify=liveDataChanged)
+    def usageHistory(self) -> list[dict[str, Any]]:
+        return list(self._project.get("usage_history") or [])
+
+    @Property(str, notify=statusChanged)
+    def statusMessage(self) -> str:
+        return self._status_message
+
+    @Property(str, notify=statusChanged)
+    def connectionStatus(self) -> str:
+        return self._connection_status
+
+    @Property(str, notify=statusChanged)
+    def lastExportInfo(self) -> str:
+        return self._last_export_info
+
+    # ---------------------- SLOTS: THEME & CONFIG ----------------------
+
+    @Slot(str)
+    def setUiTheme(self, theme: str) -> None:
+        norm = "light" if str(theme).lower() == "light" else "dark"
+        if norm != self._ui_theme:
+            self._ui_theme = norm
+            self._config = save_config(ui_theme=norm)
+            self.uiThemeChanged.emit()
+            self.configChanged.emit()
+
+    @Slot()
+    def toggleUiTheme(self) -> None:
+        self.setUiTheme("light" if self._ui_theme == "dark" else "dark")
+
+    @Slot(str, str, str, float, int)
+    def saveApiConfig(
+        self,
+        base_url: str,
+        api_key: str,
+        model: str,
+        temperature: float,
+        max_tokens: int,
+    ) -> None:
+        self._config = save_config(
+            base_url=base_url,
+            api_key=api_key,
+            model=model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+        if self._config.model and self._config.model not in self._available_models:
+            self._available_models.insert(0, self._config.model)
+        self.configChanged.emit()
+        self._set_status("Đã lưu cấu hình API an toàn ngoài repo (chmod 600).")
+        self.toastEmitted.emit("ok", "Đã lưu cấu hình API cục bộ.")
+
+    @Slot()
+    def clearApiKey(self) -> None:
+        self._config = save_config(clear_api_key=True)
+        self.configChanged.emit()
+        self._set_status("Đã xóa API key khỏi file cấu hình cục bộ.")
+        self.toastEmitted.emit("info", "Đã xóa API key đã lưu.")
+
+    @Slot(str)
+    def saveBudgetConfig(self, budget_json: str) -> None:
+        try:
+            raw = json.loads(budget_json)
+            self._budget_cfg = BudgetConfig.from_dict(raw)
+            self._config = save_config(budget=self._budget_cfg.to_dict())
+            self.budgetChanged.emit()
+            self.configChanged.emit()
+            self._recompute_token_estimate()
+            self._set_status("Đã cập nhật trần ngân sách token & đơn giá.")
+        except Exception as exc:
+            self.toastEmitted.emit("error", f"Lỗi lưu ngân sách: {exc}")
+
+    @Slot()
+    def testApiConnection(self) -> None:
+        if self._api_worker and self._api_worker.isRunning():
+            return
+        self._connection_status = "Đang kiểm tra..."
+        self.statusChanged.emit()
+        self._api_worker = ApiActionWorker("test_connection", self._build_ai_client(), self._config.model, self)
+        self._api_worker.finishedOk.connect(self._on_api_action_ok)
+        self._api_worker.failed.connect(self._on_api_action_failed)
+        self._api_worker.start()
+
+    @Slot()
+    def fetchModels(self) -> None:
+        if self._api_worker and self._api_worker.isRunning():
+            return
+        self._set_status("Đang tải danh sách model từ /models...")
+        self._api_worker = ApiActionWorker("list_models", self._build_ai_client(), self._config.model, self)
+        self._api_worker.finishedOk.connect(self._on_api_action_ok)
+        self._api_worker.failed.connect(self._on_api_action_failed)
+        self._api_worker.start()
+
+    def _on_api_action_ok(self, action: str, payload_json: str) -> None:
+        data = json.loads(payload_json)
+        if action == "test_connection":
+            self._connection_status = f"Đã kết nối ({data.get('latency_ms', 0)} ms)"
+            preview = data.get("models_preview") or []
+            for m in preview:
+                if m not in self._available_models:
+                    self._available_models.append(m)
+            self.configChanged.emit()
+            self._set_status(str(data.get("message") or "Kết nối thành công."))
+            self.toastEmitted.emit("ok", str(data.get("message") or "Kết nối thành công."))
+        elif action == "list_models":
+            models = data.get("models") or []
+            if models:
+                merged = list(dict.fromkeys([self._config.model] + models + SUGGESTED_MODELS))
+                self._available_models = [m for m in merged if m]
+                self.configChanged.emit()
+            self._connection_status = f"Tải {len(models)} model ({data.get('latency_ms', 0)} ms)"
+            self._set_status(f"Đã tải {len(models)} model từ server.")
+            self.toastEmitted.emit("ok", f"Tải thành công {len(models)} model.")
+
+    def _on_api_action_failed(self, action: str, error_json: str) -> None:
+        err = json.loads(error_json)
+        msg = f"{err.get('message', 'Lỗi API')} {err.get('hint', '')}".strip()
+        self._connection_status = f"Lỗi ({err.get('code', 'ERR')})"
+        self._set_status(msg)
+        self.toastEmitted.emit("error", msg)
+
+    # ---------------------- SLOTS: PROJECTS & SNAPSHOTS ----------------------
+
+    @Slot(str)
+    def createNewProject(self, name: str) -> None:
+        clean = (name or "").strip() or "Báo cáo công nghiệp mới"
+        demo = build_demo_slide_plan(template_id=self.templateId)
+        default_settings = ReportSettings.from_dict(self._config.default_report_settings).to_dict()
+        self._project = create_project(
+            name=clean,
+            mode=self.reportMode,
+            template_id=self.templateId,
+            theme=default_settings.get("theme_id", "industrial-steel-dark"),
+            slide_plan=demo,
+            report_settings=default_settings,
+            optimization_mode=self.optimizationMode,
+        )
+        self._undo_stack.clear()
+        self._redo_stack.clear()
+        self._selected_slide_index = 0
+        self._projects_list = list_projects()
+        self._emit_all_project_signals()
+        self._set_status(f"Đã tạo project mới: {clean}")
+
+    @Slot(str)
+    def openProject(self, project_id: str) -> None:
+        loaded = get_project(project_id)
+        if loaded is None:
+            self.toastEmitted.emit("error", "Không tìm thấy project để mở.")
+            return
+        self._project = loaded
+        self._undo_stack.clear()
+        self._redo_stack.clear()
+        self._selected_slide_index = 0
+        self._qa_report = dict(loaded.get("last_qa") or {})
+        self._live_usage = dict(loaded.get("last_usage") or {})
+        self._emit_all_project_signals()
+        self._set_status(f"Đã mở project: {loaded.get('name')}")
+
+    @Slot(bool)
+    def saveCurrentProject(self, silent: bool = False) -> None:
+        self._autosave()
+        if not silent:
+            self._set_status(f"Đã lưu project '{self._project.get('name')}' (Ctrl+S).")
+            self.toastEmitted.emit("ok", "Đã lưu project thành công.")
+
+    @Slot(str)
+    def renameCurrentProject(self, new_name: str) -> None:
+        try:
+            self._project = rename_project(self._project["id"], new_name)
+            self._projects_list = list_projects()
+            self.projectsChanged.emit()
+            self.currentProjectChanged.emit()
+            self._set_status(f"Đã đổi tên project thành '{self._project['name']}'.")
+        except ValueError as exc:
+            self.toastEmitted.emit("warn", str(exc))
+
+    @Slot(str)
+    def deleteCurrentProject(self, project_id: str) -> None:
+        target_id = project_id or self._project["id"]
+        delete_project(target_id)
+        self._projects_list = list_projects()
+        if target_id == self._project["id"]:
+            if self._projects_list:
+                self.openProject(self._projects_list[0]["id"])
+            else:
+                self._project = self._create_initial_project()
+                self._emit_all_project_signals()
+        else:
+            self.projectsChanged.emit()
+        self._set_status("Đã xóa project.")
+
+    @Slot(str)
+    def saveCurrentSnapshot(self, label: str) -> None:
+        self._autosave()
+        snap = save_snapshot(self._project["id"], label=label)
+        reloaded = get_project(self._project["id"])
+        if reloaded:
+            self._project = reloaded
+        self.snapshotsChanged.emit()
+        self._set_status(f"Đã lưu phiên bản: {snap['label']}")
+        self.toastEmitted.emit("ok", f"Đã lưu phiên bản '{snap['label']}'.")
+
+    @Slot(str)
+    def restoreProjectSnapshot(self, snapshot_id: str) -> None:
+        try:
+            self._push_undo()
+            restored = restore_snapshot(self._project["id"], snapshot_id)
+            self._project = restored
+            self._selected_slide_index = 0
+            self._emit_all_project_signals()
+            self._set_status("Đã khôi phục phiên bản trước (bản hiện tại đã được tự sao lưu).")
+            self.toastEmitted.emit("ok", "Đã khôi phục phiên bản thành công.")
+        except FileNotFoundError as exc:
+            self.toastEmitted.emit("error", str(exc))
+
+    # ---------------------- SLOTS: MODES, META, SETTINGS & PRESETS ----------------------
+
+    @Slot(str)
+    def setReportMode(self, mode: str) -> None:
+        if mode in ("create_from_text", "create_from_files", "edit_pptx", "translate_pptx"):
+            self._project["mode"] = mode
+            self._autosave()
+            self.currentProjectChanged.emit()
+
+    @Slot(str)
+    def setCreativityLevel(self, level: str) -> None:
+        if level in ("strict", "balanced", "creative"):
+            self._project["creativity_level"] = level
+            self._config = save_config(creativity_level=level)
+            self._autosave()
+            self.currentProjectChanged.emit()
+            self.configChanged.emit()
+            self._set_status(f"Mức sáng tạo: {CREATIVITY_LEVELS[level]['label']}.")
+
+    @Slot(str)
+    def setUserPrompt(self, prompt_text: str) -> None:
+        meta = dict(self._project.get("report_meta") or {})
+        meta["user_prompt"] = prompt_text or ""
+        if self.reportMode == "edit_pptx":
+            meta["edit_instructions"] = prompt_text or ""
+        self._project["report_meta"] = meta
+        self._autosave()
+        self.currentProjectChanged.emit()
+        self._recompute_token_estimate()
+
+    @Slot(str)
+    def runWithPrompt(self, prompt_text: str) -> None:
+        """Chạy tính năng hiện tại với prompt tự do (SPEC 19: trống = chạy mặc định không hỏi lại)."""
+        self.setUserPrompt(prompt_text)
+        if self.reportMode == "translate_pptx":
+            self.startTranslation()
+        else:
+            self.startPipeline(False, False)
+
+    @Slot(str, str, str, str, float, int)
+    def saveApiConfigEx(
+        self,
+        base_url: str,
+        api_key: str,
+        model: str,
+        cheap_model: str,
+        temperature: float,
+        max_tokens: int,
+    ) -> None:
+        self._config = save_config(
+            base_url=base_url,
+            api_key=api_key,
+            model=model,
+            cheap_model=cheap_model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+        if self._config.model and self._config.model not in self._available_models:
+            self._available_models.insert(0, self._config.model)
+        self.configChanged.emit()
+        self._set_status("Đã lưu cấu hình API & Model routing (chmod 600).")
+        self.toastEmitted.emit("ok", "Đã lưu cấu hình API & Model routing.")
+
+    @Slot(str)
+    def setOptimizationMode(self, opt_mode: str) -> None:
+        if opt_mode in ("economy", "balanced", "quality"):
+            self._project["optimization_mode"] = opt_mode
+            self._config = save_config(optimization_mode=opt_mode)
+            self._autosave()
+            self.currentProjectChanged.emit()
+            self.configChanged.emit()
+            self._recompute_token_estimate()
+
+    @Slot(str)
+    def setTemplateId(self, template_id: str) -> None:
+        self._project["template_id"] = template_id
+        self._autosave()
+        self.currentProjectChanged.emit()
+
+    @Slot(str, str)
+    def updateReportMetaField(self, key: str, value: str) -> None:
+        meta = dict(self._project.get("report_meta") or {})
+        if key == "slide_count":
+            try:
+                meta[key] = max(3, min(30, int(value)))
+            except ValueError:
+                return
+        else:
+            meta[key] = value
+        self._project["report_meta"] = meta
+        self._autosave()
+        self.currentProjectChanged.emit()
+        self._recompute_token_estimate()
+
+    @Slot(str)
+    def updateReportSettings(self, patch_json: str) -> None:
+        try:
+            patch = json.loads(patch_json)
+        except json.JSONDecodeError:
+            return
+        cur = dict(self._project.get("report_settings") or ReportSettings().to_dict())
+        cur.update(patch)
+        normalized = ReportSettings.from_dict(cur).to_dict()
+        self._project["report_settings"] = normalized
+        if "theme_id" in patch and patch["theme_id"]:
+            self._project["theme"] = resolve_theme(patch["theme_id"])
+            if isinstance(self._project.get("slide_plan"), dict):
+                self._project["slide_plan"]["theme"] = self._project["theme"]
+        # Ghi nhớ lựa chọn export_format & setting làm mặc định toàn app
+        self._config = save_config(default_report_settings=normalized)
+        self._autosave()
+        self.settingsChanged.emit()
+        self.slidesChanged.emit()
+        self.selectedSlideChanged.emit()
+        self._recompute_token_estimate()
+
+    @Slot(str)
+    def selectTheme(self, theme_id: str) -> None:
+        resolved = resolve_theme(theme_id)
+        self._project["theme"] = resolved
+        if isinstance(self._project.get("slide_plan"), dict):
+            self._project["slide_plan"]["theme"] = resolved
+        settings = dict(self._project.get("report_settings") or ReportSettings().to_dict())
+        settings["theme_id"] = resolved["id"]
+        settings["accent_color"] = ""
+        settings["bg_color"] = ""
+        self._project["report_settings"] = settings
+        self._autosave()
+        self.settingsChanged.emit()
+        self.slidesChanged.emit()
+        self.selectedSlideChanged.emit()
+        self._set_status(f"Đã áp dụng theme: {resolved['name']}")
+
+    @Slot(str)
+    def applyPreset(self, preset_id: str) -> None:
+        preset = get_preset(preset_id)
+        if not preset:
+            return
+        self.updateReportSettings(json.dumps(preset["settings"], ensure_ascii=False))
+        self._set_status(f"Đã nạp preset: {preset['name']}")
+        self.toastEmitted.emit("ok", f"Đã áp dụng preset '{preset['name']}'.")
+
+    @Slot(str)
+    def saveCurrentAsPreset(self, name: str) -> None:
+        try:
+            item = save_preset(name, self._project.get("report_settings") or {})
+            self.presetsChanged.emit()
+            self._set_status(f"Đã lưu preset mới: {item['name']}")
+            self.toastEmitted.emit("ok", f"Đã lưu preset '{item['name']}'.")
+        except ValueError as exc:
+            self.toastEmitted.emit("warn", str(exc))
+
+    @Slot(str, str)
+    def renameCustomPreset(self, preset_id: str, new_name: str) -> None:
+        try:
+            item = rename_preset(preset_id, new_name)
+            self.presetsChanged.emit()
+            self._set_status(f"Đã đổi tên preset thành '{item['name']}'.")
+        except (ValueError, FileNotFoundError) as exc:
+            self.toastEmitted.emit("warn", str(exc))
+
+    @Slot(str)
+    def deleteCustomPreset(self, preset_id: str) -> None:
+        if delete_preset(preset_id):
+            self.presetsChanged.emit()
+            self._set_status("Đã xóa preset tùy biến.")
+
+    # ---------------------- SLOTS: REFERENCES & PPTX LOAD ----------------------
+
+    @Slot("QVariantList")
+    def addReferenceFiles(self, raw_paths: list[Any]) -> None:
+        paths = [_url_to_local_path(str(p)) for p in raw_paths if str(p).strip()]
+        if not paths:
+            return
+        self._set_status(f"Đang đọc {len(paths)} tệp tham chiếu...")
+        self._ingest_worker = IngestWorker(paths, purpose="references", parent=self)
+        self._ingest_worker.finishedOk.connect(self._on_ingest_ok)
+        self._ingest_worker.failed.connect(self._on_ingest_failed)
+        self._ingest_worker.start()
+
+    @Slot(str)
+    def loadExistingPptx(self, raw_path: str) -> None:
+        path = _url_to_local_path(raw_path)
+        if not path:
+            return
+        self._set_status("Đang phân tích cấu trúc tệp PPTX gốc...")
+        self._ingest_worker = IngestWorker([path], purpose="edit_pptx", parent=self)
+        self._ingest_worker.finishedOk.connect(self._on_ingest_ok)
+        self._ingest_worker.failed.connect(self._on_ingest_failed)
+        self._ingest_worker.start()
+
+    def _on_ingest_ok(self, purpose: str, results_json: str) -> None:
+        data = json.loads(results_json)
+        files = data.get("files") or []
+        errors = data.get("errors") or []
+
+        if purpose == "edit_pptx" and files:
+            first = files[0]
+            parsed_plan = first.get("parsed_pptx")
+            if not parsed_plan:
+                self.toastEmitted.emit("error", "Tệp đã chọn không phải file .pptx hợp lệ.")
+                return
+            self._push_undo()
+            self._project["mode"] = "edit_pptx"
+            self._project["slide_plan"] = parsed_plan
+            self._project["source_pptx"] = {
+                "file_id": first.get("file_id", ""),
+                "filename": first.get("filename", ""),
+            }
+            meta = dict(self._project.get("report_meta") or {})
+            meta["selected_slide_indices"] = [0] if parsed_plan.get("slides") else []
+            self._project["report_meta"] = meta
+            self._selected_slide_index = 0
+            self._autosave()
+            self._emit_all_project_signals()
+            self._set_status(
+                f"Đã nạp PPTX gốc '{first.get('filename')}' ({len(parsed_plan.get('slides', []))} slide). Chọn slide cần sửa."
+            )
+            self.toastEmitted.emit("ok", f"Đã nạp {len(parsed_plan.get('slides', []))} slide từ PPTX gốc.")
+            return
+
+        refs = list(self._project.get("references") or [])
+        cache_hits = 0
+        for f in files:
+            if f.get("cache_hit"):
+                cache_hits += 1
+            entry = normalize_source_entry(
+                {
+                    "source_id": f.get("source_id", ""),
+                    "file_id": f.get("file_id", ""),
+                    "name": f.get("filename", "source"),
+                    "kind": f.get("kind", "document"),
+                    "role": f.get("role", ""),
+                    "code_language": f.get("code_language", ""),
+                    "chars": f.get("chars", 0),
+                    "estimated_tokens": f.get("estimated_tokens", 0),
+                    "content": f.get("text", ""),
+                    "compact_digest": f.get("compact_digest", ""),
+                    "sha256": f.get("sha256", ""),
+                    "cache_hit": bool(f.get("cache_hit", False)),
+                    "used_compact_kpi": bool(f.get("compact_digest")),
+                    "enabled": True,
+                    "priority": 2,
+                    "note": "",
+                },
+                len(refs),
+            )
+            refs.append(entry)
+        self._project["references"] = refs
+        self._autosave()
+        self.referencesChanged.emit()
+        self._recompute_token_estimate()
+        cache_msg = f" ({cache_hits} CACHE HIT)" if cache_hits else ""
+        self._set_status(f"Đã thêm {len(files)} nguồn tham chiếu{cache_msg}.")
+        if errors:
+            self.toastEmitted.emit("warn", "Một số tệp lỗi: " + "; ".join(errors))
+        else:
+            self.toastEmitted.emit("ok", f"Đã nạp {len(files)} nguồn tham chiếu{cache_msg}.")
+
+    def _on_ingest_failed(self, msg: str) -> None:
+        self._set_status(msg)
+        self.toastEmitted.emit("error", msg)
+
+    @Slot(int)
+    def toggleReference(self, index: int) -> None:
+        refs = list(self._project.get("references") or [])
+        if 0 <= index < len(refs):
+            refs[index]["enabled"] = not bool(refs[index].get("enabled", True))
+            self._project["references"] = refs
+            self._autosave()
+            self.referencesChanged.emit()
+            self._recompute_token_estimate()
+
+    @Slot(int, int)
+    def setReferencePriority(self, index: int, priority: int) -> None:
+        refs = list(self._project.get("references") or [])
+        if 0 <= index < len(refs):
+            refs[index]["priority"] = max(1, min(3, int(priority)))
+            self._project["references"] = refs
+            self._autosave()
+            self.referencesChanged.emit()
+            self._recompute_token_estimate()
+
+    @Slot(int, str)
+    def setReferenceRole(self, index: int, role: str) -> None:
+        refs = list(self._project.get("references") or [])
+        if 0 <= index < len(refs) and role in SOURCE_ROLES:
+            refs[index]["role"] = role
+            refs[index]["role_label"] = SOURCE_ROLES[role]
+            self._project["references"] = refs
+            self._autosave()
+            self.referencesChanged.emit()
+            self._recompute_token_estimate()
+
+    @Slot(int)
+    def removeReference(self, index: int) -> None:
+        refs = list(self._project.get("references") or [])
+        if 0 <= index < len(refs):
+            refs.pop(index)
+            self._project["references"] = refs
+            self._autosave()
+            self.referencesChanged.emit()
+            self._recompute_token_estimate()
+
+    @Slot(str)
+    def setFreeText(self, text: str) -> None:
+        self._project["free_text"] = text
+        self._autosave()
+        self.referencesChanged.emit()
+        self._recompute_token_estimate()
+
+    # ---------------------- SLOTS: SLIDE EDITING, D&D, UNDO/REDO ----------------------
+
+    @Slot(int)
+    def selectSlide(self, index: int) -> None:
+        slides = self.slidesList
+        if not slides:
+            self._selected_slide_index = 0
+        else:
+            self._selected_slide_index = max(0, min(len(slides) - 1, int(index)))
+        self.selectedSlideChanged.emit()
+
+    @Slot(str, "QVariant")
+    def updateCurrentSlideField(self, field: str, value: Any) -> None:
+        plan = self._project.get("slide_plan")
+        if not isinstance(plan, dict) or not isinstance(plan.get("slides"), list):
+            return
+        slides = plan["slides"]
+        if not (0 <= self._selected_slide_index < len(slides)):
+            return
+
+        self._push_undo()
+        slide = slides[self._selected_slide_index]
+        if field == "bullets_text":
+            slide["bullets"] = [ln.strip() for ln in str(value or "").splitlines() if ln.strip()]
+        else:
+            slide[field] = value
+        slide["edited"] = True
+        self._autosave()
+        self.slidesChanged.emit()
+        self.selectedSlideChanged.emit()
+
+    @Slot(str)
+    def updateCurrentSlideJson(self, json_text: str) -> None:
+        plan = self._project.get("slide_plan")
+        if not isinstance(plan, dict) or not isinstance(plan.get("slides"), list):
+            return
+        if not (0 <= self._selected_slide_index < len(plan["slides"])):
+            return
+        try:
+            parsed = json.loads(json_text)
+            if not isinstance(parsed, dict):
+                raise ValueError("JSON của slide phải là đối tượng {...}.")
+        except Exception as exc:
+            self.toastEmitted.emit("error", f"JSON slide không hợp lệ: {exc}")
+            return
+        self._push_undo()
+        parsed["edited"] = True
+        plan["slides"][self._selected_slide_index] = parsed
+        self._autosave()
+        self.slidesChanged.emit()
+        self.selectedSlideChanged.emit()
+        self._set_status(f"Đã cập nhật JSON cho Slide {self._selected_slide_index + 1}.")
+
+    @Slot(str)
+    def addSlide(self, layout: str = "two-col") -> None:
+        plan = self._project.get("slide_plan")
+        if not isinstance(plan, dict):
+            plan = {"title": self._project.get("name", "Báo cáo"), "subtitle": "", "theme": self._project.get("theme"), "slides": []}
+            self._project["slide_plan"] = plan
+        self._push_undo()
+        new_slide: dict[str, Any] = {
+            "layout": layout or "two-col",
+            "title": f"Slide mới ({layout})",
+            "conclusion": "Tóm tắt 1 câu kết luận chính của slide này.",
+            "bullets": ["Điểm phân tích số 1", "Điểm phân tích số 2"],
+            "notes": "Ghi chú trình bày cho diễn giả.",
+            "source": "Nguồn: Nội bộ",
+            "edited": True,
+        }
+        if layout == "kpi":
+            new_slide["kpis"] = [
+                {"label": "KPI 1", "value": "85.0", "unit": "%", "delta": "+1.5đ%", "rag": "green"},
+                {"label": "KPI 2", "value": "12.4", "unit": "h", "delta": "+2.0h", "rag": "amber"},
+            ]
+        elif layout == "process":
+            new_slide["steps"] = [
+                {"step": "01", "title": "Tiếp nhận", "detail": "Kiểm tra thông số đầu vào", "rag": "green"},
+                {"step": "02", "title": "Xử lý", "detail": "Hiệu chuẩn thiết bị", "rag": "amber"},
+                {"step": "03", "title": "Nghiệm thu", "detail": "Đo kiểm đạt chuẩn", "rag": "green"},
+            ]
+        elif layout == "timeline":
+            new_slide["milestones"] = [
+                {"date": "Tuần 1", "title": "Khảo sát", "detail": "Chốt phạm vi kỹ thuật", "rag": "green"},
+                {"date": "Tuần 2", "title": "Triển khai", "detail": "Lắp đặt & chạy thử", "rag": "amber"},
+                {"date": "Tuần 3", "title": "Bàn giao", "detail": "Nghiệm thu & SOP", "rag": "green"},
+            ]
+        elif layout == "table":
+            new_slide["table"] = {
+                "headers": ["Hạng mục", "Kế hoạch", "Thực tế", "Trạng thái"],
+                "rows": [["Chuyền 1", "82%", "84%", "ĐẠT"], ["Chuyền 2", "82%", "74%", "NGUY CƠ"]],
+            }
+        elif layout == "chart":
+            new_slide["chart"] = {
+                "type": "column",
+                "title": "Biểu đồ hiệu suất (%)",
+                "categories": ["T1", "T2", "T3"],
+                "series": [{"name": "Thực tế", "values": [80.0, 82.5, 84.1]}],
+            }
+        elif layout == "risk-action":
+            new_slide["risks"] = [
+                {"risk": "Dừng máy lặp lại", "impact": "Giảm sản lượng", "rag": "red", "action": "Thay cảm biến", "owner": "Bảo trì", "deadline": "Tuần +1"}
+            ]
+
+        insert_pos = min(len(plan["slides"]), self._selected_slide_index + 1)
+        plan["slides"].insert(insert_pos, new_slide)
+        self._selected_slide_index = insert_pos
+        self._autosave()
+        self.slidesChanged.emit()
+        self.selectedSlideChanged.emit()
+
+    @Slot(int)
+    def duplicateSlide(self, index: int) -> None:
+        plan = self._project.get("slide_plan")
+        if not isinstance(plan, dict) or not (0 <= index < len(plan.get("slides") or [])):
+            return
+        self._push_undo()
+        cloned = copy.deepcopy(plan["slides"][index])
+        cloned.pop("original_slide_index", None)
+        cloned["title"] = f"{cloned.get('title', 'Slide')} (Bản sao)"
+        cloned["edited"] = True
+        plan["slides"].insert(index + 1, cloned)
+        self._selected_slide_index = index + 1
+        self._autosave()
+        self.slidesChanged.emit()
+        self.selectedSlideChanged.emit()
+
+    @Slot(int)
+    def deleteSlide(self, index: int) -> None:
+        plan = self._project.get("slide_plan")
+        if not isinstance(plan, dict) or len(plan.get("slides") or []) <= 1:
+            self.toastEmitted.emit("warn", "Bộ báo cáo cần ít nhất 1 slide.")
+            return
+        if not (0 <= index < len(plan["slides"])):
+            return
+        self._push_undo()
+        plan["slides"].pop(index)
+        self._selected_slide_index = min(self._selected_slide_index, len(plan["slides"]) - 1)
+        self._autosave()
+        self.slidesChanged.emit()
+        self.selectedSlideChanged.emit()
+
+    @Slot(int, int)
+    def moveSlide(self, from_index: int, to_index: int) -> None:
+        """Đổi thứ tự slide bằng kéo thả (drag-and-drop) hoặc nút lên/xuống."""
+        plan = self._project.get("slide_plan")
+        if not isinstance(plan, dict):
+            return
+        slides = plan.get("slides") or []
+        if not (0 <= from_index < len(slides)) or not (0 <= to_index < len(slides)) or from_index == to_index:
+            return
+        self._push_undo()
+        item = slides.pop(from_index)
+        slides.insert(to_index, item)
+        self._selected_slide_index = to_index
+        self._autosave()
+        self.slidesChanged.emit()
+        self.selectedSlideChanged.emit()
+
+    @Slot()
+    def undo(self) -> None:
+        if not self._undo_stack:
+            return
+        cur = self._project.get("slide_plan")
+        if isinstance(cur, dict):
+            self._redo_stack.append(copy.deepcopy(cur))
+        prev = self._undo_stack.pop()
+        self._project["slide_plan"] = prev
+        self._selected_slide_index = min(self._selected_slide_index, max(0, len(prev.get("slides") or []) - 1))
+        self._autosave()
+        self.undoRedoChanged.emit()
+        self.slidesChanged.emit()
+        self.selectedSlideChanged.emit()
+        self._set_status("Đã hoàn tác (Ctrl+Z).")
+
+    @Slot()
+    def redo(self) -> None:
+        if not self._redo_stack:
+            return
+        cur = self._project.get("slide_plan")
+        if isinstance(cur, dict):
+            self._undo_stack.append(copy.deepcopy(cur))
+        nxt = self._redo_stack.pop()
+        self._project["slide_plan"] = nxt
+        self._selected_slide_index = min(self._selected_slide_index, max(0, len(nxt.get("slides") or []) - 1))
+        self._autosave()
+        self.undoRedoChanged.emit()
+        self.slidesChanged.emit()
+        self.selectedSlideChanged.emit()
+        self._set_status("Đã làm lại (Ctrl+Y).")
+
+    @Slot(int)
+    def toggleSlideEditSelection(self, index: int) -> None:
+        meta = dict(self._project.get("report_meta") or {})
+        sel = list(meta.get("selected_slide_indices") or [])
+        if index in sel:
+            sel.remove(index)
+        else:
+            sel.append(index)
+        meta["selected_slide_indices"] = sorted(set(sel))
+        self._project["report_meta"] = meta
+        self._autosave()
+        self.currentProjectChanged.emit()
+
+    @Slot(str)
+    def setAiPermission(self, perm: str) -> None:
+        norm = normalize_permission(perm)
+        meta = dict(self._project.get("report_meta") or {})
+        meta["ai_permission"] = norm
+        self._project["report_meta"] = meta
+        self._autosave()
+        self.currentProjectChanged.emit()
+
+    @Slot(str, bool)
+    def setDeckLock(self, lock_key: str, locked: bool) -> None:
+        meta = dict(self._project.get("report_meta") or {})
+        locks = normalize_locks(meta.get("deck_locks"))
+        if lock_key in ("lock_logo", "lock_footer", "lock_header", "lock_colors", "lock_master"):
+            locks[lock_key] = bool(locked)
+            meta["deck_locks"] = locks
+            self._project["report_meta"] = meta
+            self._autosave()
+            self.currentProjectChanged.emit()
+
+    @Slot(int)
+    def mergeSlideWithNext(self, index: int) -> None:
+        plan = self._project.get("slide_plan")
+        if not isinstance(plan, dict) or index + 1 >= len(plan.get("slides") or []):
+            return
+        self._push_undo()
+        self._project["slide_plan"] = merge_slides(plan, index, index + 1)
+        self._selected_slide_index = min(index, len(self._project["slide_plan"]["slides"]) - 1)
+        self._autosave()
+        self.slidesChanged.emit()
+        self.selectedSlideChanged.emit()
+        self._set_status(f"Đã gộp Slide {index + 1} & {index + 2}.")
+
+    @Slot(int)
+    def splitCurrentSlide(self, index: int) -> None:
+        plan = self._project.get("slide_plan")
+        if not isinstance(plan, dict) or not (0 <= index < len(plan.get("slides") or [])):
+            return
+        self._push_undo()
+        self._project["slide_plan"] = split_slide(plan, index)
+        self._autosave()
+        self.slidesChanged.emit()
+        self.selectedSlideChanged.emit()
+        self._set_status(f"Đã tách Slide {index + 1} thành 2 slide.")
+
+    @Slot(int, str)
+    def setSlideDiffDecision(self, slide_index: int, decision: str) -> None:
+        """Accept / Reject từng slide sau lượt chạy AI / Dịch (SPEC 14 & 15)."""
+        if self._pending_before_plan is None or self._pending_proposed_plan is None:
+            return
+        dec = "reject" if str(decision).lower() == "reject" else "accept"
+        self._diff_decisions[int(slide_index)] = dec
+        self._push_undo()
+        merged = apply_slide_diff_decisions(
+            self._pending_before_plan, self._pending_proposed_plan, self._diff_decisions
+        )
+        self._project["slide_plan"] = merged
+        self._autosave()
+        self.slidesChanged.emit()
+        self.selectedSlideChanged.emit()
+        self.liveDataChanged.emit()
+        lbl = "Chấp nhận" if dec == "accept" else "Từ chối (giữ bản cũ)"
+        self._set_status(f"Slide {slide_index + 1}: {lbl}.")
+
+    @Slot(str)
+    def decideAllSlideDiffs(self, decision: str) -> None:
+        if self._pending_before_plan is None or self._pending_proposed_plan is None:
+            return
+        dec = "reject" if str(decision).lower() == "reject" else "accept"
+        total = len(self._pending_proposed_plan.get("slides") or [])
+        for i in range(total):
+            self._diff_decisions[i] = dec
+        self._push_undo()
+        self._project["slide_plan"] = apply_slide_diff_decisions(
+            self._pending_before_plan, self._pending_proposed_plan, self._diff_decisions
+        )
+        self._autosave()
+        self.slidesChanged.emit()
+        self.selectedSlideChanged.emit()
+        self.liveDataChanged.emit()
+        self._set_status("Đã áp dụng quyết định cho toàn bộ slide.")
+
+    # ---------------------- SLOTS: DỊCH PPTX (SPEC 15) ----------------------
+
+    @Slot(str, str)
+    def setTranslateLanguages(self, source_lang: str, target_lang: str) -> None:
+        meta = dict(self._project.get("report_meta") or {})
+        meta["translate_source_lang"] = (source_lang or "auto").strip().lower()
+        meta["translate_target_lang"] = (target_lang or "en").strip().lower()
+        self._project["report_meta"] = meta
+        self._autosave()
+        self.currentProjectChanged.emit()
+
+    @Slot(str, str, bool)
+    def saveGlossaryConfig(self, glossary_lines: str, dnt_lines: str, save_global: bool = True) -> None:
+        glossary: dict[str, str] = {}
+        for ln in (glossary_lines or "").splitlines():
+            if "=" in ln:
+                k, v = ln.split("=", 1)
+                if k.strip() and v.strip():
+                    glossary[k.strip()] = v.strip()
+        dnt = [ln.strip() for ln in (dnt_lines or "").splitlines() if ln.strip()]
+        self._project["glossary"] = glossary
+        self._project["do_not_translate"] = dnt
+        self._autosave()
+        if save_global:
+            save_app_glossary(glossary, dnt)
+        self.currentProjectChanged.emit()
+        self._set_status(f"Đã lưu Glossary ({len(glossary)} thuật ngữ, {len(dnt)} cụm không dịch).")
+        self.toastEmitted.emit("ok", "Đã lưu Glossary & danh sách không dịch.")
+
+    @Slot()
+    def startTranslation(self) -> None:
+        if self._is_running:
+            return
+        src_pptx = self._project.get("source_pptx")
+        src_path = get_uploaded_blob_path(str(src_pptx.get("file_id", ""))) if isinstance(src_pptx, dict) else None
+        if src_path is None or not src_path.exists():
+            self.toastEmitted.emit("warn", "Hãy mở một file .pptx gốc trước khi chạy Dịch tài liệu.")
+            return
+        meta = self._project.get("report_meta") or {}
+        app_g, app_dnt = load_app_glossary()
+        merged_g = dict(app_g)
+        merged_g.update(self._project.get("glossary") or {})
+        merged_dnt = list(dict.fromkeys(list(app_dnt) + list(self._project.get("do_not_translate") or [])))
+
+        self._is_running = True
+        self._current_step = "translate"
+        self._live_logs = [{"step": "translate", "message": f"Bắt đầu dịch PPTX: {src_pptx.get('filename', 'deck.pptx')}"}]
+        self.runStateChanged.emit()
+        self.liveDataChanged.emit()
+
+        params = {
+            "pptx_bytes": src_path.read_bytes(),
+            "filename": str(src_pptx.get("filename") or "deck.pptx"),
+            "client": self._build_ai_client(),
+            "model": self._config.model,
+            "source_lang": str(meta.get("translate_source_lang") or "auto"),
+            "target_lang": str(meta.get("translate_target_lang") or "en"),
+            "selected_slide_indices": list(meta.get("selected_slide_indices") or []) or None,
+            "scope_expr": str(meta.get("slide_scope_expr") or ""),
+            "glossary": merged_g,
+            "do_not_translate": merged_dnt,
+            "user_prompt": self.userPrompt,
+            "budget_config": copy.deepcopy(self._budget_cfg),
+            "use_cache": True,
+        }
+        self._translate_worker = TranslateWorker(params, parent=self)
+        self._translate_worker.logEmitted.connect(self._on_worker_log)
+        self._translate_worker.finishedOk.connect(self._on_translate_ok)
+        self._translate_worker.failed.connect(self._on_worker_failed)
+        self._translate_worker.start()
+
+    def _on_translate_ok(self, res: dict[str, Any]) -> None:
+        self._is_running = False
+        self._current_step = "done"
+        self._last_translation_result = res
+        self._pending_before_plan = copy.deepcopy(res.get("before_plan"))
+        self._pending_proposed_plan = copy.deepcopy(res.get("after_plan"))
+        self._diff_decisions = {}
+        self._live_diff = list(res.get("diff") or [])
+        self._live_usage = dict(res.get("usage") or {})
+
+        if res.get("after_plan"):
+            self._push_undo()
+            self._project["slide_plan"] = res["after_plan"]
+        warns = res.get("overflow_warnings") or []
+        for w in warns:
+            self._live_logs.append({"step": "overflow", "message": str(w.get("message") or "")})
+        self._qa_report = {
+            "engine": "translate_qc",
+            "passed": len(warns) == 0,
+            "score": max(65, 100 - len(warns) * 8),
+            "summary": f"Dịch {res.get('source_lang', '').upper()}→{res.get('target_lang', '').upper()} hoàn tất ({res.get('cache_hits', 0)} cache hit, {len(warns)} cảnh báo tràn).",
+            "issues": warns,
+        }
+        self._autosave()
+        self.runStateChanged.emit()
+        self.slidesChanged.emit()
+        self.selectedSlideChanged.emit()
+        self.liveDataChanged.emit()
+        self._set_status(self._qa_report["summary"])
+        self.toastEmitted.emit("ok", self._qa_report["summary"])
+
+    # ---------------------- SLOTS: STYLE REFERENCE (SPEC 16) ----------------------
+
+    @Slot("QVariantList", str)
+    def analyzeStyleReferenceFiles(self, raw_paths: list[Any], similarity: str = "inspired") -> None:
+        files: list[tuple[str, bytes]] = []
+        for raw in raw_paths:
+            p = Path(_url_to_local_path(str(raw)))
+            if p.exists() and p.is_file():
+                files.append((p.name, p.read_bytes()))
+        if not files:
+            self.toastEmitted.emit("warn", "Chưa chọn ảnh hoặc PPTX mẫu hợp lệ.")
+            return
+        self._set_status("Đang phân tích Style Reference (Pillow / Theme XML + Vision tùy chọn)...")
+        params = {
+            "files": files,
+            "similarity": similarity or "inspired",
+            "user_prompt": self.userPrompt,
+            "client": self._build_ai_client() if self._config.api_key else None,
+            "model": self._config.model,
+            "use_vision": bool(self._config.api_key),
+            "use_cache": True,
+        }
+        self._style_worker = StyleReferenceWorker(params, parent=self)
+        self._style_worker.finishedOk.connect(self._on_style_ok)
+        self._style_worker.failed.connect(self._on_style_failed)
+        self._style_worker.start()
+
+    def _on_style_ok(self, res_json: str) -> None:
+        self._extracted_style_result = json.loads(res_json)
+        self.styleRefChanged.emit()
+        cache_tag = " [CACHE HIT]" if self._extracted_style_result.get("cache_hit") else ""
+        notice = str(self._extracted_style_result.get("vision_notice") or "Đã trích xuất theme mẫu.")
+        self._set_status(f"Style Reference{cache_tag}: {notice}")
+        self.toastEmitted.emit("ok", f"Đã trích xuất phong cách mẫu{cache_tag}.")
+
+    def _on_style_failed(self, err: str) -> None:
+        self._set_status(f"Lỗi Style Reference: {err}")
+        self.toastEmitted.emit("error", err)
+
+    @Slot(str, str)
+    def updateExtractedStyleField(self, field: str, value: str) -> None:
+        """Cho phép người dùng duyệt/chỉnh tay màu hoặc font đã trích từ Style Reference trước khi áp dụng (SPEC 16)."""
+        theme = self._extracted_style_result.get("theme")
+        if not isinstance(theme, dict):
+            return
+        allowed = ("name", "bg_color", "surface_color", "accent_color", "text_color", "font_family")
+        if field not in allowed:
+            return
+        val = (value or "").strip()
+        if not val:
+            return
+        if field.endswith("_color"):
+            if not val.startswith("#"):
+                val = "#" + val
+            if len(val) != 7:
+                return
+            val = val.upper()
+        theme[field] = val
+        self._extracted_style_result["theme"] = theme
+        self._extracted_style_result["theme_json"] = export_theme_json(theme)
+        self.styleRefChanged.emit()
+
+    @Slot()
+    def applyExtractedStyle(self) -> None:
+        theme = self._extracted_style_result.get("theme")
+        if not isinstance(theme, dict):
+            return
+        self._project["theme"] = copy.deepcopy(theme)
+        if isinstance(self._project.get("slide_plan"), dict):
+            self._project["slide_plan"]["theme"] = copy.deepcopy(theme)
+        settings = dict(self._project.get("report_settings") or ReportSettings().to_dict())
+        settings["theme_id"] = theme.get("id", "custom-theme")
+        settings["bg_color"] = theme.get("bg_color", "")
+        settings["accent_color"] = theme.get("accent_color", "")
+        settings["font_family"] = theme.get("font_family", "")
+        self._project["report_settings"] = settings
+        self._autosave()
+        self.settingsChanged.emit()
+        self.slidesChanged.emit()
+        self.selectedSlideChanged.emit()
+        self._set_status(f"Đã áp phong cách: {theme.get('name', 'Style mẫu')}")
+        self.toastEmitted.emit("ok", "Đã áp phong cách mẫu cho bộ slide.")
+
+    @Slot()
+    def saveExtractedStyleAsTheme(self) -> None:
+        theme = self._extracted_style_result.get("theme")
+        if not isinstance(theme, dict):
+            return
+        saved = save_custom_theme(theme)
+        self.settingsChanged.emit()
+        self._set_status(f"Đã lưu theme mẫu '{saved['name']}' vào thư viện dùng lại.")
+        self.toastEmitted.emit("ok", f"Đã lưu theme '{saved['name']}'.")
+
+    @Slot(str)
+    def exportCurrentThemeJsonTo(self, path_raw: str) -> None:
+        target = Path(_url_to_local_path(path_raw))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(export_theme_json(self.activeSlideTheme), encoding="utf-8")
+        self._set_status(f"Đã xuất theme.json: {target.name}")
+        self.toastEmitted.emit("ok", f"Đã xuất {target.name}")
+
+    @Slot(str)
+    def importThemeJsonFrom(self, path_raw: str) -> None:
+        try:
+            src = Path(_url_to_local_path(path_raw))
+            loaded = import_theme_json(src.read_text(encoding="utf-8"))
+            save_custom_theme(loaded)
+            self._extracted_style_result = {"ok": True, "theme": loaded, "theme_json": export_theme_json(loaded)}
+            self.applyExtractedStyle()
+            self.styleRefChanged.emit()
+        except Exception as exc:
+            self.toastEmitted.emit("error", f"Lỗi nhập theme.json: {exc}")
+
+    # ---------------------- SLOTS: PROMPT PRESETS (SPEC 17) ----------------------
+
+    @Slot(str, str)
+    def saveCustomPromptPreset(self, name: str, prompt: str) -> None:
+        try:
+            save_prompt_preset(name, prompt, mode=self.reportMode)
+            self.promptPresetsChanged.emit()
+            self.toastEmitted.emit("ok", f"Đã lưu mẫu lệnh '{name}'.")
+        except ValueError as exc:
+            self.toastEmitted.emit("warn", str(exc))
+
+    @Slot(str)
+    def deleteCustomPromptPreset(self, preset_id: str) -> None:
+        if delete_prompt_preset(preset_id):
+            self.promptPresetsChanged.emit()
+
+    # ---------------------- SLOTS: AGENT SKILLS MANAGER (SPEC 20) ----------------------
+
+    @Slot("QVariantList")
+    def importSkillPaths(self, raw_paths: list[Any]) -> None:
+        paths = [_url_to_local_path(str(p)) for p in raw_paths if str(p).strip()]
+        imported, errors = import_skill_files(paths)
+        self.skillsChanged.emit()
+        if imported:
+            self._set_status(f"Đã import {len(imported)} skill .md vào thư mục người dùng.")
+            self.toastEmitted.emit("ok", f"Import thành công {len(imported)} skill.")
+        if errors:
+            self.toastEmitted.emit("warn", "; ".join(errors))
+
+    @Slot(str, bool)
+    def toggleSkillEnabled(self, skill_id: str, enabled: bool) -> None:
+        set_skill_enabled(skill_id, enabled)
+        self.skillsChanged.emit()
+
+    @Slot(str, int)
+    def updateSkillPriority(self, skill_id: str, priority: int) -> None:
+        set_skill_priority(skill_id, priority)
+        self.skillsChanged.emit()
+
+    @Slot(str, result=str)
+    def getSkillRawMarkdown(self, skill_id: str) -> str:
+        sk = get_skill_by_id(skill_id)
+        return (sk.raw_markdown or sk.content) if sk else ""
+
+    @Slot(str, str)
+    def saveEditedSkill(self, skill_id: str, raw_markdown: str) -> None:
+        try:
+            save_skill_edit(skill_id, raw_markdown)
+            self.skillsChanged.emit()
+            self.toastEmitted.emit("ok", "Đã lưu chỉnh sửa skill.")
+        except Exception as exc:
+            self.toastEmitted.emit("error", str(exc))
+
+    @Slot(str)
+    def duplicateSkillById(self, skill_id: str) -> None:
+        try:
+            duplicate_skill(skill_id)
+            self.skillsChanged.emit()
+            self.toastEmitted.emit("ok", "Đã nhân bản skill.")
+        except Exception as exc:
+            self.toastEmitted.emit("error", str(exc))
+
+    @Slot(str)
+    def deleteUserSkillById(self, skill_id: str) -> None:
+        if delete_skill(skill_id):
+            self.skillsChanged.emit()
+            self.toastEmitted.emit("info", "Đã xóa skill người dùng.")
+        else:
+            self.toastEmitted.emit("warn", "Chỉ xóa được skill do người dùng nạp (skill tích hợp chỉ bật/tắt).")
+
+    @Slot(str, str)
+    def exportSkillTo(self, skill_id: str, path_raw: str) -> None:
+        try:
+            _fname, raw_md = export_skill_markdown(skill_id)
+            target = Path(_url_to_local_path(path_raw))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(raw_md, encoding="utf-8")
+            self.toastEmitted.emit("ok", f"Đã xuất skill ra {target.name}")
+        except Exception as exc:
+            self.toastEmitted.emit("error", str(exc))
+
+    @Slot()
+    def runLocalCodeQc(self) -> None:
+        plan = self._project.get("slide_plan")
+        if not isinstance(plan, dict):
+            return
+        refs = [str(r.get("content") or "") for r in (self._project.get("references") or []) if r.get("enabled", True)]
+        if self._project.get("free_text"):
+            refs.append(str(self._project["free_text"]))
+        settings = ReportSettings.from_dict(self._project.get("report_settings"))
+        rep = run_code_qc(plan, source_texts=refs, speaker_notes_enabled=settings.speaker_notes_enabled)
+        self._push_undo()
+        self._project["slide_plan"] = rep["revised_slide_plan"]
+        self._qa_report = {k: v for k, v in rep.items() if k != "revised_slide_plan"}
+        self._project["last_qa"] = self._qa_report
+        self._autosave()
+        self.slidesChanged.emit()
+        self.selectedSlideChanged.emit()
+        self.liveDataChanged.emit()
+        self._set_status(rep["summary"])
+        self.toastEmitted.emit("ok", rep["summary"])
+
+    # ---------------------- SLOTS: DEMO & PIPELINE LIVE VIEW ----------------------
+
+    @Slot()
+    def generateDemoPlan(self) -> None:
+        self._push_undo()
+        meta = self._project.get("report_meta") or {}
+        settings = ReportSettings.from_dict(self._project.get("report_settings"))
+        demo = build_demo_slide_plan(
+            template_id=self.templateId,
+            title=str(meta.get("title") or ""),
+            objective=str(meta.get("objective") or ""),
+            audience=str(meta.get("audience") or ""),
+            slide_count=settings.target_slide_count,
+            source_text=str(self._project.get("free_text") or ""),
+            theme=self.activeSlideTheme,
+        )
+        self._project["slide_plan"] = demo
+        self._selected_slide_index = 0
+        self._autosave()
+        self.slidesChanged.emit()
+        self.selectedSlideChanged.emit()
+        self._set_status("Đã tạo khung báo cáo DỮ LIỆU MẪU offline (0 token).")
+        self.toastEmitted.emit("ok", "Đã tạo khung báo cáo DỮ LIỆU MẪU.")
+
+    @Slot(bool, bool)
+    def startPipeline(self, stop_after_outline: bool = False, allow_over_budget: bool = False) -> None:
+        if self._is_running:
+            return
+        self._recompute_token_estimate()
+        if self._token_estimate.get("exceeds_budget") and not allow_over_budget and not self._budget_cfg.allow_over_budget:
+            warn_msg = " ".join(self._token_estimate.get("warnings") or ["Ước tính vượt trần ngân sách token."])
+            self._set_status(f"Đã chặn an toàn: {warn_msg}")
+            self.toastEmitted.emit("warn", warn_msg)
+            return
+
+        self._launch_pipeline_worker(
+            stop_after_outline=stop_after_outline,
+            approved_outline=None,
+            allow_over_budget=allow_over_budget,
+        )
+
+    @Slot(str)
+    def approveOutlineAndContinue(self, edited_outline: str) -> None:
+        if self._is_running:
+            return
+        self._outline_draft = edited_outline
+        self._awaiting_outline_approval = False
+        self.liveDataChanged.emit()
+        self._launch_pipeline_worker(
+            stop_after_outline=False,
+            approved_outline=edited_outline,
+            allow_over_budget=self._budget_cfg.allow_over_budget,
+        )
+
+    def _launch_pipeline_worker(
+        self,
+        *,
+        stop_after_outline: bool,
+        approved_outline: Optional[str],
+        allow_over_budget: bool,
+    ) -> None:
+        meta = self._project.get("report_meta") or {}
+        settings = ReportSettings.from_dict(self._project.get("report_settings"))
+        bcfg = copy.deepcopy(self._budget_cfg)
+        bcfg.allow_over_budget = bool(allow_over_budget or self._budget_cfg.allow_over_budget)
+
+        self._is_running = True
+        self._current_step = "starting"
+        self._current_processing_slide = -1
+        if not approved_outline:
+            self._live_logs = []
+            self._live_diff = []
+        self._awaiting_outline_approval = False
+        self.runStateChanged.emit()
+        self.liveDataChanged.emit()
+        self._set_status("Đang chạy pipeline AI trên worker thread...")
+
+        params = {
+            "client": self._build_ai_client(),
+            "model": self._config.model,
+            "cheap_model": self._config.cheap_model,
+            "temperature": self._config.temperature,
+            "max_tokens": self._config.max_tokens,
+            "mode": self.reportMode,
+            "optimization_mode": self.optimizationMode,
+            "creativity_level": self.creativityLevel,
+            "template_id": self.templateId,
+            "title": str(meta.get("title") or self._project.get("name") or ""),
+            "objective": str(meta.get("objective") or ""),
+            "audience": str(meta.get("audience") or ""),
+            "slide_count": settings.target_slide_count,
+            "theme": self.activeSlideTheme,
+            "references": list(self._project.get("references") or []),
+            "free_text": str(self._project.get("free_text") or ""),
+            "user_prompt": self.userPrompt,
+            "existing_slide_plan": copy.deepcopy(self._project.get("slide_plan"))
+            if self.reportMode == "edit_pptx"
+            else None,
+            "selected_slide_indices": list(meta.get("selected_slide_indices") or [])
+            if self.reportMode == "edit_pptx"
+            else None,
+            "scope_expr": str(meta.get("slide_scope_expr") or ""),
+            "edit_instructions": str(meta.get("edit_instructions") or ""),
+            "ai_permission": str(meta.get("ai_permission") or "layout"),
+            "edit_regions": list(meta.get("edit_regions") or []) or None,
+            "deck_locks": meta.get("deck_locks"),
+            "stop_after_outline": stop_after_outline,
+            "approved_outline": approved_outline,
+            "prior_outputs": copy.deepcopy(self._pending_outline_outputs) if approved_outline else None,
+            "budget_config": bcfg,
+            "use_cache": True,
+        }
+
+        self._pipeline_worker = PipelineWorker(params, parent=self)
+        self._pipeline_worker.logEmitted.connect(self._on_worker_log)
+        self._pipeline_worker.stepStarted.connect(self._on_worker_step_started)
+        self._pipeline_worker.stepCompleted.connect(self._on_worker_step_completed)
+        self._pipeline_worker.slideProgress.connect(self._on_worker_slide_progress)
+        self._pipeline_worker.diffReady.connect(self._on_worker_diff)
+        self._pipeline_worker.usageUpdated.connect(self._on_worker_usage)
+        self._pipeline_worker.outlineReady.connect(self._on_worker_outline_ready)
+        self._pipeline_worker.budgetExceeded.connect(self._on_worker_budget_exceeded)
+        self._pipeline_worker.finishedOk.connect(self._on_worker_finished)
+        self._pipeline_worker.failed.connect(self._on_worker_failed)
+        self._pipeline_worker.cancelled.connect(self._on_worker_cancelled)
+        self._pipeline_worker.start()
+
+    @Slot()
+    def stopPipeline(self) -> None:
+        if self._pipeline_worker and self._pipeline_worker.isRunning():
+            self._pipeline_worker.request_stop()
+            self._set_status("Đang gửi lệnh dừng tác vụ pipeline...")
+
+    def _on_worker_log(self, step: str, message: str) -> None:
+        self._live_logs.append({"step": step, "message": message})
+        if len(self._live_logs) > 250:
+            self._live_logs = self._live_logs[-250:]
+        self.liveDataChanged.emit()
+
+    def _on_worker_step_started(self, step: str, label: str) -> None:
+        self._current_step = step
+        self.runStateChanged.emit()
+        self._set_status(label)
+
+    def _on_worker_step_completed(self, step: str, payload_json: str) -> None:
+        data = json.loads(payload_json)
+        if data.get("slide_plan"):
+            self._push_undo()
+            self._project["slide_plan"] = data["slide_plan"]
+            self.slidesChanged.emit()
+            self.selectedSlideChanged.emit()
+
+    def _on_worker_slide_progress(self, slide_index: int, _total: int, slide_json: str) -> None:
+        self._current_processing_slide = slide_index
+        self.runStateChanged.emit()
+        try:
+            slide_obj = json.loads(slide_json)
+            plan = self._project.get("slide_plan")
+            if isinstance(plan, dict) and isinstance(plan.get("slides"), list):
+                while len(plan["slides"]) <= slide_index:
+                    plan["slides"].append({})
+                plan["slides"][slide_index] = slide_obj
+                self.slidesChanged.emit()
+                if slide_index == self._selected_slide_index:
+                    self.selectedSlideChanged.emit()
+        except Exception:
+            pass
+
+    def _on_worker_diff(self, diff_json: str) -> None:
+        try:
+            self._live_diff = json.loads(diff_json)
+            self.liveDataChanged.emit()
+        except Exception:
+            pass
+
+    def _on_worker_usage(self, usage_json: str) -> None:
+        try:
+            self._live_usage = json.loads(usage_json)
+            self.liveDataChanged.emit()
+        except Exception:
+            pass
+
+    def _on_worker_outline_ready(self, outline: str) -> None:
+        self._outline_draft = outline
+        self._awaiting_outline_approval = True
+        self.liveDataChanged.emit()
+
+    def _on_worker_finished(self, result_json: str) -> None:
+        result = json.loads(result_json)
+        self._is_running = False
+        self._current_step = "done"
+        self._current_processing_slide = -1
+
+        if result.get("usage"):
+            self._live_usage = result["usage"]
+            # Cập nhật hệ số hiệu chỉnh heuristic nếu có
+            cal = self._live_usage.get("calibration_factor")
+            if isinstance(cal, (int, float)):
+                self._budget_cfg.calibration_factor = float(cal)
+                self._config = save_config(budget=self._budget_cfg.to_dict())
+            updated_prj = append_usage_history(self._project["id"], self._live_usage)
+            self._project["usage_history"] = updated_prj.get("usage_history", [])
+            self._project["last_usage"] = self._live_usage
+
+        if result.get("awaiting_outline_approval"):
+            self._pending_outline_outputs = result.get("outputs") or {}
+            self._outline_draft = result.get("outline") or ""
+            self._awaiting_outline_approval = True
+            self.runStateChanged.emit()
+            self.liveDataChanged.emit()
+            self._set_status("Đã lập dàn ý xong — hãy duyệt hoặc chỉnh dàn ý rồi bấm Tiếp tục.")
+            self.toastEmitted.emit("info", "Dàn ý đã sẵn sàng để duyệt trước khi viết chi tiết.")
+            return
+
+        if result.get("slide_plan"):
+            self._pending_before_plan = copy.deepcopy(result.get("before_plan") or self._project.get("slide_plan"))
+            self._pending_proposed_plan = copy.deepcopy(result["slide_plan"])
+            self._diff_decisions = {}
+            self._push_undo()
+            self._project["slide_plan"] = result["slide_plan"]
+            self._selected_slide_index = min(
+                self._selected_slide_index, max(0, len(result["slide_plan"].get("slides") or []) - 1)
+            )
+        if result.get("qa"):
+            self._qa_report = result["qa"]
+            self._project["last_qa"] = self._qa_report
+
+        self._autosave()
+        self.runStateChanged.emit()
+        self.slidesChanged.emit()
+        self.selectedSlideChanged.emit()
+        self.liveDataChanged.emit()
+        tot = int(self._live_usage.get("total_tokens") or 0)
+        self._set_status(f"Hoàn tất pipeline — tổng {tot:,} token ({self._live_usage.get('usage_label', '')}).")
+        self.toastEmitted.emit("ok", f"Hoàn tất tạo/cập nhật báo cáo ({tot:,} token).")
+
+    def _on_worker_budget_exceeded(self, err_json: str) -> None:
+        err = json.loads(err_json)
+        self._is_running = False
+        self._current_step = "budget_stopped"
+        self._current_processing_slide = -1
+        self.runStateChanged.emit()
+        msg = f"{err.get('message', 'Vượt trần ngân sách token.')} {err.get('hint', '')}".strip()
+        self._live_logs.append({"step": "budget", "message": msg})
+        self.liveDataChanged.emit()
+        self._set_status(msg)
+        self.toastEmitted.emit("warn", msg)
+
+    def _on_worker_failed(self, err_json: str) -> None:
+        err = json.loads(err_json)
+        self._is_running = False
+        self._current_step = "error"
+        self._current_processing_slide = -1
+        self.runStateChanged.emit()
+        msg = f"{err.get('message', 'Lỗi pipeline')} {err.get('hint', '')}".strip()
+        self._live_logs.append({"step": "error", "message": msg})
+        self.liveDataChanged.emit()
+        self._set_status(msg)
+        self.toastEmitted.emit("error", msg)
+
+    def _on_worker_cancelled(self, message: str) -> None:
+        self._is_running = False
+        self._current_step = "cancelled"
+        self._current_processing_slide = -1
+        self.runStateChanged.emit()
+        self._live_logs.append({"step": "cancel", "message": message})
+        self.liveDataChanged.emit()
+        self._set_status(message)
+        self.toastEmitted.emit("info", message)
+
+    # ---------------------- SLOTS: EXPORT ----------------------
+
+    @Slot(str)
+    def exportReport(self, output_dir_raw: str) -> None:
+        out_dir = _url_to_local_path(output_dir_raw) or str(Path.home() / "IndustrialReportExports")
+        plan = self._project.get("slide_plan")
+        if not isinstance(plan, dict) or not plan.get("slides"):
+            self.toastEmitted.emit("warn", "Chưa có slide nào để xuất.")
+            return
+        src_path: Optional[Path] = None
+        src_pptx = self._project.get("source_pptx")
+        if self.reportMode in ("edit_pptx", "translate_pptx") and isinstance(src_pptx, dict) and src_pptx.get("file_id"):
+            src_path = get_uploaded_blob_path(str(src_pptx["file_id"]))
+
+        manifest = build_export_manifest(
+            slide_plan=plan,
+            sources=list(self._project.get("references") or []),
+            model=self._config.model,
+            usage=self._live_usage,
+            diff=self._live_diff,
+            user_prompt=self.userPrompt,
+            mode=self.reportMode,
+            optimization_mode=self.optimizationMode,
+            creativity_level=self.creativityLevel,
+        )
+        qa_md = format_qa_report_markdown(self._qa_report or None, plan)
+
+        # Nếu đang ở chế độ Dịch PPTX và đã có bản dịch -> xuất trực tiếp bản dịch giữ nguyên layout + mã ngôn ngữ đích
+        if self.reportMode == "translate_pptx" and self._last_translation_result and src_path is not None:
+            tgt_lang = str(self._last_translation_result.get("target_lang") or "en")
+            final_pptx = rebuild_translated_pptx_with_decisions(
+                src_path.read_bytes(), self._last_translation_result, self._diff_decisions
+            )
+            stem = ReportSettings.from_dict(self.reportSettings).format_output_stem(str(plan.get("title") or "deck"))
+            out_path = Path(out_dir)
+            out_path.mkdir(parents=True, exist_ok=True)
+            fmt = str(self.reportSettings.get("export_format") or "zip").lower()
+            written: list[str] = []
+            if fmt in ("zip", "both"):
+                z_bytes, inner = export_translated_zip_bytes(
+                    final_pptx, base_stem=stem, target_lang=tgt_lang, manifest=manifest, qa_report_md=qa_md
+                )
+                zp = out_path / f"{stem}_{tgt_lang}.zip"
+                zp.write_bytes(z_bytes)
+                written.append(str(zp))
+            if fmt in ("pptx", "both"):
+                pp = out_path / f"{stem}_{tgt_lang}.pptx"
+                pp.write_bytes(final_pptx)
+                written.append(str(pp))
+            self._on_export_ok(json.dumps({"format": fmt, "files": written}, ensure_ascii=False))
+            return
+
+        self._set_status(f"Đang xuất báo cáo ({self.reportSettings.get('export_format', 'pptx').upper()})...")
+        self._export_worker = ExportWorker(
+            out_dir,
+            copy.deepcopy(plan),
+            dict(self.reportSettings),
+            source_pptx_path=src_path,
+            manifest=manifest,
+            qa_report_md=qa_md,
+            parent=self,
+        )
+        self._export_worker.finishedOk.connect(self._on_export_ok)
+        self._export_worker.failed.connect(self._on_export_failed)
+        self._export_worker.start()
+
+    def _on_export_ok(self, res_json: str) -> None:
+        data = json.loads(res_json)
+        files = data.get("files") or []
+        fmt = str(data.get("format", "pptx")).upper()
+        note = " (PPTX dựng thuần RAM — 0 file .pptx trên đĩa)" if fmt == "ZIP" else ""
+        summary = f"Xuất {fmt} thành công{note}: {', '.join(files)}"
+        self._last_export_info = summary
+        self._set_status(summary)
+        self.toastEmitted.emit("ok", summary)
+
+    def _on_export_failed(self, msg: str) -> None:
+        self._set_status(msg)
+        self.toastEmitted.emit("error", msg)
+
+    @Slot(str)
+    def exportMarkdownTo(self, path_raw: str) -> None:
+        target = Path(_url_to_local_path(path_raw))
+        plan = self._project.get("slide_plan")
+        if not isinstance(plan, dict):
+            return
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(export_markdown(plan), encoding="utf-8")
+        self._set_status(f"Đã xuất Markdown: {target}")
+        self.toastEmitted.emit("ok", f"Đã lưu Markdown tại {target.name}")
+
+    @Slot(str)
+    def exportHtmlTo(self, path_raw: str) -> None:
+        target = Path(_url_to_local_path(path_raw))
+        plan = self._project.get("slide_plan")
+        if not isinstance(plan, dict):
+            return
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(export_html(plan), encoding="utf-8")
+        self._set_status(f"Đã xuất HTML (in PDF): {target}")
+        self.toastEmitted.emit("ok", f"Đã lưu HTML in PDF tại {target.name}")
+
+    @Slot(str)
+    def exportUsageCsvTo(self, path_raw: str) -> None:
+        target = Path(_url_to_local_path(path_raw))
+        csv_text = export_usage_history_csv(
+            self._project.get("usage_history") or [],
+            project_name=str(self._project.get("name") or ""),
+        )
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(csv_text, encoding="utf-8-sig")
+        self._set_status(f"Đã xuất CSV lịch sử token: {target}")
+        self.toastEmitted.emit("ok", f"Đã xuất CSV usage tại {target.name}")
+
+    # ---------------------- HELPERS ----------------------
+
+    def _set_status(self, msg: str) -> None:
+        self._status_message = msg
+        self.statusChanged.emit()
+
+    def _emit_all_project_signals(self) -> None:
+        self.projectsChanged.emit()
+        self.currentProjectChanged.emit()
+        self.settingsChanged.emit()
+        self.slidesChanged.emit()
+        self.selectedSlideChanged.emit()
+        self.referencesChanged.emit()
+        self.undoRedoChanged.emit()
+        self.snapshotsChanged.emit()
+        self.liveDataChanged.emit()
+        self._recompute_token_estimate()

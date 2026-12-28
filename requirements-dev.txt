@@ -1,0 +1,4 @@
+# Development, testing & Windows packaging dependencies (Python 3.11+)
+-r requirements.txt
+pytest==8.3.4
+pyinstaller>=6.10.0,<7.0

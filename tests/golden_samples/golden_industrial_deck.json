@@ -1,0 +1,238 @@
+{
+  "ir_version": "2.0",
+  "title": "[DỮ LIỆU MẪU] Báo cáo Vận hành & Cải tiến Xưởng Cơ khí Q4",
+  "subtitle": "DỮ LIỆU MẪU — Golden Regression Deck (14 archetype công nghiệp chuẩn ISA-101)",
+  "theme": "industrial-steel-dark",
+  "is_demo": true,
+  "slides": [
+    {
+      "layout": "cover",
+      "variant": "standard",
+      "title": "[DỮ LIỆU MẪU] Báo cáo Vận hành & Cải tiến Xưởng Q4",
+      "conclusion": "",
+      "bullets": [
+        "Phạm vi: 4 dây chuyền gia công CNC & ép thủy lực (DỮ LIỆU MẪU)",
+        "Đối tượng: Ban Giám đốc & Quản lý vận hành",
+        "Định chuẩn: 14 archetype công nghiệp, PPTX native chỉnh sửa được"
+      ],
+      "notes": "Slide bìa bộ kiểm thử hồi quy Golden Sample với đầy đủ 14 archetype.",
+      "source": "[Nguồn: DỮ LIỆU MẪU — Golden Sample]"
+    },
+    {
+      "layout": "agenda",
+      "variant": "standard",
+      "title": "Cấu trúc báo cáo từ KPI đến kế hoạch hành động",
+      "conclusion": "Mạch trình bày gồm 4 trọng tâm: hiện trạng OEE, phân tích nút thắt, hướng dẫn mã điều khiển và CAPA.",
+      "bullets": [
+        "1. Bảng chỉ số KPI cốt lõi & xu hướng hiệu suất 4 dây chuyền.",
+        "2. Dữ liệu vận hành chi tiết & luồng xử lý sự cố 4 bước.",
+        "3. Mã nguồn giám sát rung động PLC & so sánh Trước/Sau cải tiến.",
+        "4. Ma trận rủi ro kèm Owner/Deadline & quyết định 7–14–30 ngày."
+      ],
+      "notes": "Giới thiệu mạch logic điều hành trong 30 giây.",
+      "source": "[Nguồn: DỮ LIỆU MẪU]"
+    },
+    {
+      "layout": "kpi",
+      "variant": "hero_stat_3",
+      "title": "Chuyền 2 kéo OEE xưởng xuống 79.4% (-2.6đ% vs KH)",
+      "conclusion": "Cần ưu tiên xử lý dừng máy Chuyền 2 (19.5h) để đưa OEE về ngưỡng mục tiêu ≥82.0%.",
+      "kpis": [
+        {"label": "OEE Toàn Xưởng", "value": "79.4", "unit": "%", "delta": "-2.6đ% vs KH 82%", "rag": "amber"},
+        {"label": "Sản Lượng Tháng", "value": "14,820", "unit": "sp", "delta": "+3.1% vs T-1", "rag": "green"},
+        {"label": "Dừng Máy Ngoài KH", "value": "42.5", "unit": "giờ", "delta": "+11.0h vs ngưỡng", "rag": "red"},
+        {"label": "Tỷ Lệ Phế Phẩm", "value": "1.65", "unit": "%", "delta": "-0.25đ% vs T-1", "rag": "green"}
+      ],
+      "bullets": [
+        "DỮ LIỆU MẪU kiểm định biến thể Hero Stat 3+1 trên lưới 12 cột."
+      ],
+      "notes": "Nhấn mạnh con số 79.4% và điểm đỏ 42.5 giờ dừng máy.",
+      "source": "[Nguồn: oee_q4_sample.csv]"
+    },
+    {
+      "layout": "chart",
+      "variant": "split_right_notes",
+      "title": "OEE Chuyền 2 thấp hơn mục tiêu 10.5 điểm phần trăm",
+      "conclusion": "Chuyền 1 đạt 84.2% vượt chuẩn, trong khi Chuyền 2 chỉ đạt 71.5% do dừng máy lặp lại.",
+      "chart": {
+        "type": "column",
+        "title": "OEE theo dây chuyền vs Mục tiêu (%)",
+        "categories": ["Chuyền 1", "Chuyền 2", "Chuyền 3", "Chuyền 4"],
+        "series": [
+          {"name": "Thực tế (%)", "values": [84.2, 71.5, 81.8, 80.1]},
+          {"name": "Mục tiêu (%)", "values": [82.0, 82.0, 82.0, 82.0]}
+        ]
+      },
+      "bullets": [
+        "Chuyền 1 dẫn đầu nhờ rút thời gian đổi khuôn SMED xuống 14 phút.",
+        "Chuyền 2 chiếm 46% tổng thời gian dừng ngoài kế hoạch."
+      ],
+      "notes": "Biểu đồ cột native chỉnh sửa trực tiếp dữ liệu trong PowerPoint.",
+      "source": "[Nguồn: oee_q4_sample.csv]"
+    },
+    {
+      "layout": "table",
+      "variant": "striped",
+      "title": "Phân rã dữ liệu vận hành chi tiết theo 6 dây chuyền",
+      "conclusion": "Hai khu vực PR-02 và CNC-04 chiếm hơn 60% tổng thời gian gián đoạn trong kỳ.",
+      "table": {
+        "headers": ["Thiết bị", "Sản lượng", "OEE (%)", "Downtime (h)", "PPM", "Trạng thái"],
+        "rows": [
+          ["CNC-01", "4,120", "84.2%", "6.0", "1,120", "ĐẠT"],
+          ["CNC-02", "3,890", "81.8%", "8.5", "1,640", "CẢNH BÁO"],
+          ["CNC-04", "3,210", "71.5%", "19.5", "2,840", "NGUY CƠ"],
+          ["PR-01", "3,600", "80.1%", "8.5", "1,490", "CẢNH BÁO"],
+          ["PR-02", "2,980", "73.0%", "15.5", "2,310", "NGUY CƠ"],
+          ["PK-01", "4,450", "87.4%", "4.0", "890", "ĐẠT"]
+        ]
+      },
+      "bullets": [
+        "Cột số căn phải dùng font monospace để đối chiếu nhanh."
+      ],
+      "notes": "Kiểm tra khả năng đọc bảng dày 6 cột × 6 hàng không tràn chữ.",
+      "source": "[Nguồn: production_log_sample.xlsx]"
+    },
+    {
+      "layout": "code",
+      "variant": "code_left_explain_right",
+      "title": "Hướng dẫn hàm giám sát rung động trục chính CNC-04",
+      "conclusion": "Hàm `check_vibration_alarm` tự khóa cấp phôi khi RMS vượt 3.5 mm/s trong 3 chu kỳ liên tiếp.",
+      "right_title": "Tham số & Luồng xử lý",
+      "code_block": {
+        "language": "python",
+        "filename": "plc_vibration_guard.py",
+        "code": "def check_vibration_alarm(samples_rms, limit=3.5, window=3):\n    \"\"\"Trả về trạng thái RAG dựa trên độ rung RMS (mm/s).\"\"\"\n    recent = samples_rms[-window:]\n    if len(recent) < window:\n        return \"amber\", \"CHUA_DU_MAU\"\n    if all(v > limit for v in recent):\n        return \"red\", \"KHOA_CAP_PHOI_CNC04\"\n    peak = max(recent)\n    if peak > limit * 0.85:\n        return \"amber\", \"CANH_BAO_MON_DAO\"\n    return \"green\", \"BINH_THUONG\""
+      },
+      "bullets": [
+        "Tham số `limit=3.5`: ngưỡng RMS ISO 10816-3 cho trục chính nhóm II.",
+        "Tham số `window=3`: chống báo giả do nhiễu tức thời khi vào dao.",
+        "Đầu ra `red` kích tín hiệu interlock dừng cấp phôi an toàn.",
+        "Cảnh báo `amber` ở 85% ngưỡng giúp thay dao trước khi phát sinh phế phẩm."
+      ],
+      "notes": "Slide mẫu cho layout code giữ đúng thụt lề 4 khoảng trắng.",
+      "source": "[Nguồn: plc_vibration_guard.py | L1-L12]"
+    },
+    {
+      "layout": "process",
+      "variant": "stepped_cards",
+      "title": "Quy trình phản ứng sự cố dừng máy trong 15 phút",
+      "conclusion": "Chuẩn hóa 4 bước phân tuyến giúp giảm MTTR trung bình từ 48 phút xuống dưới 32 phút.",
+      "steps": [
+        {"step": "01", "title": "Cảnh báo Andon", "detail": "PLC ghi mã lỗi + gửi tín hiệu tổ bảo trì trong <2 phút.", "rag": "green"},
+        {"step": "02", "title": "Khoanh vùng", "detail": "Kiểm tra áp suất dầu, cảm biến phôi & cách ly lô nghi ngờ.", "rag": "amber"},
+        {"step": "03", "title": "Khắc phục tạm", "detail": "Thay cụm dự phòng tại tủ phụ tùng nhanh gần chuyền.", "rag": "amber"},
+        {"step": "04", "title": "Xác nhận QA", "detail": "Đo kiểm 5 sản phẩm đầu sau sửa trước khi chạy lại tốc độ chuẩn.", "rag": "green"}
+      ],
+      "notes": "Kiểm định layout quy trình 4 bước ngang.",
+      "source": "[Nguồn: sop_andon_v2.md]"
+    },
+    {
+      "layout": "timeline",
+      "variant": "horizontal_track",
+      "title": "Lộ trình nâng cấp cảm biến & SCADA 4 tuần",
+      "conclusion": "Hoàn tất nghiệm thu SAT trước cuối tuần 50 mà không ảnh hưởng sản lượng đơn hàng chính.",
+      "milestones": [
+        {"date": "Tuần 47", "title": "Khảo sát & BOM", "detail": "Chốt mã cảm biến quang & van tỷ lệ.", "rag": "green"},
+        {"date": "Tuần 48", "title": "Lắp đặt Chuyền 2", "detail": "Thi công vào ca bảo dưỡng Chủ nhật.", "rag": "amber"},
+        {"date": "Tuần 49", "title": "Tích hợp PLC", "detail": "Nạp hàm interlock & log về SCADA.", "rag": "amber"},
+        {"date": "Tuần 50", "title": "Nghiệm thu SAT", "detail": "Đánh giá OEE ≥82% & bàn giao SOP.", "rag": "green"}
+      ],
+      "notes": "Kiểm định layout timeline 4 mốc gate.",
+      "source": "[Nguồn: project_plan_q4.xlsx]"
+    },
+    {
+      "layout": "comparison",
+      "variant": "balanced_50_50",
+      "title": "Đối chiếu Trước và Sau tối ưu đường chạy dao CNC-04",
+      "conclusion": "Cải tiến rút chu kỳ gia công 14.5% và giảm nhiệt ổ trục 10.5°C trong thử nghiệm 300 mẫu.",
+      "left_title": "Trước cải tiến (Chuẩn cũ)",
+      "left_bullets": [
+        "Thời gian chu kỳ 42.0 giây/sản phẩm; nút thắt toàn chuyền.",
+        "Nhiệt ổ trục đạt 68.0°C (vượt ngưỡng khuyến nghị 65°C).",
+        "Độ rung RMS 4.8 mm/s gây mòn dao nhanh và sai kích thước."
+      ],
+      "right_title": "Sau cải tiến (Thử nghiệm đạt chuẩn)",
+      "right_bullets": [
+        "Chu kỳ giảm còn 35.9 giây (-14.5%), tăng công suất ca thêm 11%.",
+        "Nhiệt ổ trục ổn định 57.5°C nhờ tăng áp suất tưới nguội.",
+        "Độ rung RMS giảm còn 2.9 mm/s; Cpk tăng từ 1.18 lên 1.42."
+      ],
+      "notes": "So sánh đối xứng Trước/Sau với số liệu đo kiểm cụ thể.",
+      "source": "[Nguồn: trial_cnc04_report.docx]"
+    },
+    {
+      "layout": "two-col",
+      "variant": "asymmetric_60_40",
+      "title": "Phân tích nguyên nhân gốc 4M1E & điểm đạt vận hành",
+      "conclusion": "Hai nguyên nhân chính đến từ cảm biến mòn (Machine) và thiếu kỹ thuật viên ca đêm (Man).",
+      "left_title": "Nguyên nhân gốc 4M1E tại Chuyền 2",
+      "left_bullets": [
+        "Machine: Cảm biến quang cấp phôi bám dầu gây dừng giả 11 lần/tháng.",
+        "Man: Ca đêm chỉ có 1 kỹ thuật viên phụ trách đồng thời 4 chuyền.",
+        "Method: Chưa có chu trình hâm nóng trục chính 6 phút sau dừng dài."
+      ],
+      "right_title": "Điểm đạt cần duy trì",
+      "right_bullets": [
+        "142 ngày liên tiếp không tai nạn lao động mất ngày công (LTI).",
+        "Tỷ lệ tuân thủ bảo trì phòng ngừa PM đạt 94.5%."
+      ],
+      "notes": "Kiểm định biến thể bất đối xứng 60/40 trên lưới 12 cột.",
+      "source": "[Nguồn: rca_meeting_notes.md]"
+    },
+    {
+      "layout": "risk-action",
+      "variant": "matrix_table",
+      "title": "Ma trận rủi ro trọng yếu & kế hoạch hành động CAPA",
+      "conclusion": "Ba rủi ro mức cao đều đã gán Owner và hạn hoàn tất trong 14 ngày tới.",
+      "risks": [
+        {"risk": "Cảm biến Chuyền 2 lặp lỗi", "impact": "Mất 19.5h sản xuất", "rag": "red", "action": "Thay cảm biến IP67 + nắp chắn dầu", "owner": "Phòng Bảo trì", "deadline": "Tuần 48"},
+        {"risk": "Thiếu bạc đạn dự phòng CNC-04", "impact": "Nguy cơ dừng máy 3 tuần", "rag": "red", "action": "Đặt bổ sung 2 bộ kho chiến lược", "owner": "Mua hàng & Bảo trì", "deadline": "Tuần 48"},
+        {"risk": "Lệch dung sai 4% mẫu đầu ca", "impact": "Tăng PPM lên 2,840", "rag": "amber", "action": "Thêm chu trình hâm trục chính 6p", "owner": "Kỹ thuật CNC", "deadline": "Tuần 49"}
+      ],
+      "notes": "Kiểm định bảng rủi ro đủ 6 cột bắt buộc.",
+      "source": "[Nguồn: capa_tracker_q4.xlsx]"
+    },
+    {
+      "layout": "image-caption",
+      "variant": "image_left_60",
+      "title": "Sơ đồ bố trí cảm biến & điểm đo nhiệt tủ điện PR-02",
+      "conclusion": "Gắn thêm 2 điểm đo nhiệt hồng ngoại giúp cảnh báo sớm quá áp van tỷ lệ trước khi dừng máy.",
+      "image_caption": "[DỮ LIỆU MẪU — KHUNG SƠ ĐỒ BỐ TRÍ CẢM BIẾN PR-02 & ĐIỂM ĐO NHIỆT]",
+      "caption_title": "Thông số lắp đặt hiện trường",
+      "bullets": [
+        "Vị trí S1: Ngõ vào cụm van tỷ lệ thủy lực (ngưỡng ≤ 60°C).",
+        "Vị trí S2: Ổ trục chính CNC-04 (cảm biến rung 3 trục IEPE).",
+        "Chu kỳ lấy mẫu gửi về SCADA: 500 ms qua Modbus TCP."
+      ],
+      "notes": "Kiểm định layout ảnh và chú thích kỹ thuật.",
+      "source": "[Nguồn: layout_pr02_diagram.png]"
+    },
+    {
+      "layout": "conclusion",
+      "variant": "standard",
+      "title": "Kết luận & Đề xuất phê duyệt mốc 7–14–30 ngày",
+      "conclusion": "Hoàn tất 3 hành động trọng tâm dự kiến nâng OEE lên ≥82.5% và giảm downtime xuống dưới 25h/tháng.",
+      "bullets": [
+        "7 ngày: Phê duyệt thay cảm biến Chuyền 2 và đặt 2 bộ bạc đạn dự phòng.",
+        "14 ngày: Nạp hàm interlock rung động `check_vibration_alarm` cho CNC-04.",
+        "30 ngày: Đánh giá lại OEE toàn xưởng và nhân rộng chu trình hâm trục chính."
+      ],
+      "notes": "Chốt các quyết định cần Ban Giám đốc duyệt ngay trong cuộc họp.",
+      "source": "[Nguồn: Tổng hợp Golden Sample]"
+    },
+    {
+      "layout": "appendix",
+      "variant": "dense_mono",
+      "title": "Phụ lục định nghĩa công thức & danh mục tài liệu nguồn",
+      "conclusion": "",
+      "bullets": [
+        "OEE = Availability × Performance × Quality (chuẩn SEMI E10 / ISO 22400).",
+        "MTBF = Tổng thời gian chạy / Số lần dừng sự cố; MTTR = Tổng thời gian sửa / Số sự cố.",
+        "Nguồn dữ liệu: oee_q4_sample.csv, production_log_sample.xlsx, plc_vibration_guard.py.",
+        "Ghi chú: Toàn bộ số liệu trong bộ Golden Sample là DỮ LIỆU MẪU phục vụ kiểm thử hồi quy."
+      ],
+      "notes": "Phụ lục tham chiếu công thức và truy ngược nguồn.",
+      "source": "[Nguồn: DỮ LIỆU MẪU]"
+    }
+  ]
+}

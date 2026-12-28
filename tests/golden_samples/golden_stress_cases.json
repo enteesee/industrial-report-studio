@@ -1,0 +1,52 @@
+{
+  "ir_version": "2.0",
+  "title": "[DỮ LIỆU MẪU] Bộ ca khó kiểm thử tràn chữ, bảng lệch cột và code dài",
+  "subtitle": "Golden Stress Cases — SPEC 21",
+  "theme": "industrial-steel-dark",
+  "is_demo": true,
+  "slides": [
+    {
+      "layout": "cover",
+      "title": "[DỮ LIỆU MẪU] Stress Test Tràn Chữ & Số Liệu Nhiều",
+      "conclusion": "",
+      "bullets": ["Kiểm tra QC bằng code phát hiện lỗi tràn và tự sửa kỹ thuật."],
+      "notes": "Bìa stress test.",
+      "source": "[Nguồn: DỮ LIỆU MẪU]"
+    },
+    {
+      "layout": "table",
+      "title": "Tiêu đề cố tình viết cực kỳ dài vượt ngưỡng 95 ký tự để kiểm tra bộ QC bằng code tự động rút gọn an toàn không làm vỡ khung tiêu đề slide",
+      "conclusion": "Bảng 9 cột có dòng lệch số cột để kiểm tra cả cảnh báo tràn bảng lẫn tự cân bằng số cột.",
+      "table": {
+        "headers": ["Máy", "Ca 1", "Ca 2", "Ca 3", "OEE", "PPM", "MTBF", "MTTR", "RAG"],
+        "rows": [
+          ["CNC-01", "1200", "1180", "1150", "84.2%"],
+          ["CNC-02", "1100", "1050", "980", "71.5%", "2840", "140h", "55p", "NGUY CƠ", "THUA_COT"]
+        ]
+      },
+      "bullets": ["Ý 1", "Ý 2", "Ý 3", "Ý 4", "Ý 5", "Ý 6", "Ý 7", "Ý 8 vượt giới hạn 7 bullet"],
+      "notes": "Ca khó bảng nhiều cột & nhiều bullet.",
+      "source": "[Nguồn: DỮ LIỆU MẪU]"
+    },
+    {
+      "layout": "code",
+      "title": "Khối mã nguồn rất dài (>22 dòng) kiểm tra cảnh báo & tách slide",
+      "conclusion": "Đoạn code dài hơn giới hạn 18 dòng cần được format có dấu tiếp nối hoặc tách làm 2 slide.",
+      "code_block": {
+        "language": "python",
+        "filename": "long_plc_driver.py",
+        "code": "class PlcTelemetryDriver:\n    def __init__(self, host, port=502):\n        self.host = host\n        self.port = port\n        self.connected = False\n\n    def poll_all_registers(self, register_map, timeout_ms=500, retries=3, strict_validation=True, extra_verbose_logging=False):\n        results = {}\n        for idx, reg in enumerate(register_map):\n            val = reg.get('raw', 0) * reg.get('scale', 1.0)\n            results[reg['tag']] = round(val, 4)\n        line_12 = 12\n        line_13 = 13\n        line_14 = 14\n        line_15 = 15\n        line_16 = 16\n        line_17 = 17\n        line_18 = 18\n        line_19 = 19\n        line_20 = 20\n        line_21 = 21\n        line_22 = 22\n        line_23 = 23\n        line_24 = 24\n        return results"
+      },
+      "notes": "Ca khó code dài 25 dòng + dòng >92 ký tự.",
+      "source": "[Nguồn: long_plc_driver.py]"
+    },
+    {
+      "layout": "conclusion",
+      "title": "Kết luận kiểm thử ca khó",
+      "conclusion": "Bộ QC code phát hiện đúng tràn chữ, bảng lệch cột và code dài mà không tốn token AI.",
+      "bullets": ["Hoàn tất kiểm định stress cases."],
+      "notes": "Kết thúc stress test.",
+      "source": "[Nguồn: DỮ LIỆU MẪU]"
+    }
+  ]
+}

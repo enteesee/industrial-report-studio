@@ -1,0 +1,234 @@
+# Industrial Report Studio
+
+Ứng dụng desktop chạy cục bộ (**Python 3.11+ · PySide6 / Qt Quick QML**) để lập, sửa có phạm vi, dịch và áp phong cách báo cáo công nghiệp/kỹ thuật nhiều chi tiết bằng agent AI qua API OpenAI-compatible (mặc định gợi ý **Qwen 3.8 Flash** — `qwen3.8-flash`), xuất **PPTX native chỉnh sửa được** hoặc **ZIP chứa PPTX dựng thuần RAM** (không ghi bất kỳ file `.pptx` nào xuống đĩa).
+
+---
+
+## 1. Ảnh chụp giao diện & Thư viện Theme công nghiệp
+
+### Giao diện chính (Tối — Thép Cam ISA-101 & Sáng — Phòng Điều Hành)
+
+| Chế độ Tối (1360×820 — KPI & Prompt tự do) | Chế độ Sáng (1360×820 — Biểu đồ Native) |
+| :---: | :---: |
+| ![Desktop Dark](docs/images/app-desktop-dark.png) | ![Desktop Light](docs/images/app-desktop-light.png) |
+
+| Slide Mã nguồn & Hướng dẫn (`code`) | Cửa sổ gọn (900×600 — không tràn chữ) |
+| :---: | :---: |
+| ![Code Slide](docs/images/app-code-slide.png) | ![Compact 900x600](docs/images/app-compact-900x600.png) |
+
+| Quản lý Kỹ năng `.md` (Agent Skills) | Style Reference, 6 Theme & 14 Archetype |
+| :---: | :---: |
+| ![Skills Manager](docs/images/app-settings-skills.png) | ![Themes and Archetypes](docs/images/app-settings-themes-archetypes.png) |
+
+### Xem trước 6 Theme công nghiệp tích hợp
+
+| Thép Cam (ISA-101) | Xanh Kỹ Thuật | Than Chì Tối Giản |
+| :---: | :---: | :---: |
+| ![Thép Cam](docs/images/theme-industrial-steel-dark.png) | ![Xanh Kỹ Thuật](docs/images/theme-engineering-navy.png) | ![Than Chì](docs/images/theme-graphite-mono.png) |
+
+| Sáng Phòng Điều Hành | An Toàn Vàng Công Nghiệp | Titan Xanh Dầu |
+| :---: | :---: | :---: |
+| ![Sáng Phòng Điều Hành](docs/images/theme-control-room-light.png) | ![An Toàn Vàng](docs/images/theme-safety-amber.png) | ![Titan Xanh Dầu](docs/images/theme-precision-teal.png) |
+
+---
+
+## 2. Tính năng cốt lõi & Triết lý thiết kế
+
+### Bốn chế độ làm việc ngang hàng + Prompt tự do mọi tính năng
+1. **Sửa slide có sẵn (`edit_pptx` — Patch có phạm vi + Code)**:
+   - Bản gốc immutable; chọn phạm vi slide (`1,3-5`, `all`, khóa slide không sửa), 4 mức quyền (`Chỉ sửa chữ` → `Nội dung & Số liệu` → `Nội dung + Bố cục` → `Thiết kế lại`), khóa logo/footer/header/màu/master.
+   - Kết hợp đồng thời deck cũ + **file mã nguồn** (`.py/.js/.ts/.java/.c/.cpp/.cs/.sql/.sh/.json/.yaml...`) + Excel/CSV/tài liệu + ảnh mẫu. Tự lập chỉ mục hàm/lớp bằng Python (0 token), trích đoạn code liên quan và dựng layout `code` giữ đúng thụt lề.
+   - Hỗ trợ chèn/xóa/gộp/tách slide, mẫu lệnh sửa sẵn + lưu prompt preset, diff trước/sau kèm **Accept / Reject từng slide**.
+2. **Tạo mới từ kho nhiều file (`create_from_files` — Grounded)**:
+   - Source Registry quản lý `source_id`, SHA-256, vai trò (`primary`, `data`, `technical`, `code`, `style_reference`, `content_pptx`, `regulation`), độ ưu tiên, bật/tắt theo slide và trích dẫn truy ngược `[Nguồn: tên]`.
+3. **Tạo mới từ mô tả tự do (`create_from_text` — Concept)**:
+   - Dựng dàn ý + báo cáo từ mô tả text, gắn nhãn `[ASSUMPTION]` và tách rõ `fact / estimate / forecast` khi chưa có tài liệu gốc; chuyển thẳng sang Patch khi bổ sung dữ liệu thật.
+4. **Dịch tài liệu PPTX (`translate_pptx`)**:
+   - Tự nhận diện ngôn ngữ nguồn (hoặc chọn tay), chọn ngôn ngữ đích (VI/EN/ZH/JA/KO/FR/DE/ES hoặc nhập mã tùy ý), giữ nguyên bố cục/ảnh/bảng/biểu đồ, giữ nguyên số liệu/đơn vị/mã thiết bị/tên riêng.
+   - Glossary thuật ngữ (theo project + toàn app) + danh sách **Không dịch**; tự co cỡ chữ & nới hộp an toàn khi văn bản giãn dài + phát cảnh báo tràn; cache bản dịch theo SHA-256 (chạy lại 0 API call); xuất PPTX/ZIP kèm mã ngôn ngữ đích.
+
+- **Prompt tự do tùy chọn hiện rõ dưới slide**: áp dụng cho mọi tính năng (Sửa, Tạo mới, Dịch, Style Reference). Bỏ trống sẽ chạy theo mặc định không hỏi lại; có nhập sẽ ưu tiên áp dụng trong phạm vi khóa và ghi lại trong nhật ký chạy + `manifest.json`.
+
+### Style Reference (Ảnh mẫu & PPTX mẫu)
+- Trích bảng màu chủ đạo bằng **Pillow** (0 token) từ 1 hoặc nhiều ảnh mẫu, hoặc đọc Theme XML / shape / font trực tiếp từ PPTX mẫu.
+- Nếu model/provider hỗ trợ Vision (`image_url` base64 OpenAI-compatible), ảnh chỉ gửi **1 lần** ở bước phân tích rồi cache theo SHA-256; nếu API từ chối ảnh, tự động fallback về bảng màu Pillow và thông báo rõ giới hạn (không giả vờ đã xem ảnh).
+- Cho xem trước, chỉnh tay màu/font, chọn mức giống (`Giống chặt` / `Lấy cảm hứng` / `Chỉ lấy màu`), lưu theme dùng lại và xuất/nhập `theme.json`.
+
+### Bù model yếu & Cân bằng sáng tạo (Qwen 3.8 Flash)
+- **Model không tự viết tọa độ hay XML**: chỉ chọn **archetype** (14 nhóm bố cục) + điền **Slide IR v2.0 JSON** chặt; Python renderer tất định + lưới 12 cột quyết định độ sắc nét và tỷ lệ tương phản WCAG.
+- **Skill kiểu sách nấu ăn (`skills/*.md`)**: giới hạn ký tự đo được cho từng slot, ví dụ Tốt/Xấu few-shot, anti-pattern cấm, checklist tự kiểm JSON, Critic Rubric 5 tiêu chí.
+- **Quản lý Skill `.md` chuẩn Agent Skills**: hỗ trợ YAML frontmatter (`name`, `description`, `license`, `compatibility`, `steps`, `modes`, `priority`, `metadata`) lẫn file không frontmatter; **Progressive Disclosure** (chỉ nạp metadata để chọn, chỉ nạp thân skill của bước đang chạy); lưu skill user ngoài repo; **tuyệt đối không chạy code/script trong skill**.
+- **Guardrail là khung, không phải lồng**: chỉnh mức sáng tạo **Chặt chẽ / Cân bằng / Sáng tạo**; model được đề xuất biến thể (`variant`) hợp lệ, renderer kiểm định lưới & tương phản trước khi áp dụng.
+- **Kiểm soát & Tối ưu Token**: tính KPI bằng Python trước AI (`app/kpi_engine.py`), cache 3 tầng (hash file, hash phân tích theo prompt/model, provider cache), phân tầng 5 ngưỡng nguồn (`<20k` → `>1M`), `max_tokens` theo artifact, model routing (model rẻ tùy chọn), QC hình học bằng code 0 token trước -> chỉ gọi AI sửa slide fail tối đa 1–2 vòng; bộ **Golden Samples** (`tests/golden_samples/`) hồi quy 14 archetype × 6 theme.
+
+### Xuất PPTX / ZIP thuần RAM + SQLite cục bộ
+- Setting định dạng `pptx` | `zip` | `both`, hỗ trợ kích thước `16:9`, `4:3`, `16:10`, `A4 ngang`, `A4 dọc`, `Tùy chỉnh` (inch/cm), header/footer/số trang/logo/nhãn bảo mật/speaker notes.
+- Chế độ **`zip`**: dựng `.pptx` hoàn toàn trong `io.BytesIO` và đóng thẳng vào `.zip` kèm `manifest.json` (hash nguồn, model, token, diff, user prompt — không chứa tài liệu nội bộ) + `qa_report.md` — **tuyệt đối không ghi file `.pptx` tạm xuống đĩa**.
+- Lưu trữ cục bộ kết hợp JSON project + SQLite (`~/.industrial-report-studio/studio.db`).
+
+---
+
+## 3. Yêu cầu môi trường & Cài đặt (Python 3.11)
+
+- **Môi trường mục tiêu công ty**: **Python 3.11** (Windows 10/11 64-bit), ghim cứng `python-pptx==1.0.2`, `PySide6==6.8.3`, `Pillow==13.0.0`.
+- Mã nguồn tuân thủ chặt cú pháp Python 3.11 (`requires-python = ">=3.11"`, không dùng `datetime.UTC`, không PEP 695 `type X = ...`, kiểm định tự động bằng `ast.parse(..., feature_version=(3, 11))`).
+- **Lưu ý giới hạn môi trường kiểm thử**: Bộ test và ảnh chụp offscreen hiện chạy trên **Python 3.12.3 (Linux)** kèm kiểm toán AST 3.11 và kiểm metadata `Requires-Python` của mọi dependency. Khi triển khai tại máy công ty chạy Python 3.11 Windows, chạy lại `pytest -q` 1 lần để xác nhận cuối.
+
+### Cài đặt trên Windows (PowerShell — Python 3.11)
+
+```powershell
+git clone https://github.com/enteesee/industrial-report-studio.git
+cd industrial-report-studio
+
+# 1. Tạo và kích hoạt môi trường ảo Python 3.11
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+
+# 2. Cài dependency chạy ứng dụng
+pip install -r requirements.txt
+
+# 3. (Tùy chọn cho test & đóng gói .exe) Cài dependency phát triển
+pip install -r requirements-dev.txt
+
+# 4. Chạy ứng dụng desktop
+python run.py
+# hoặc:
+python -m app
+```
+
+### Cài đặt trên Linux
+
+```bash
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+
+# Nếu chạy test/build:
+pip install -r requirements-dev.txt
+
+python run.py
+```
+
+### Kiểm tra nhanh sau cài đặt
+
+```bash
+# 1. Kiểm tra import mọi module chính & thư viện (không cần mở cửa sổ)
+python -c "import PySide6.QtQml, pptx, PIL, openpyxl, docx, pypdf, httpx; import app.pipeline, app.translate, app.style_reference; print('OK')"
+
+# 2. Chạy toàn bộ bộ kiểm thử tự động (offscreen)
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software pytest -q
+```
+
+---
+
+## 4. Cấu hình API OpenAI-compatible (Qwen 3.8 Flash)
+
+Mở hộp thoại **Cài đặt → API & Token**:
+- **Base URL** (ví dụ Alibaba Cloud Model Studio / DashScope):
+  - Bắc Kinh: `https://dashscope.aliyuncs.com/compatible-mode/v1`
+  - Singapore / International: `https://dashscope-intl.aliyuncs.com/compatible-mode/v1`
+  - Hoặc bất kỳ endpoint/proxy OpenAI-compatible nào (`http://.../v1`).
+- **API Key**: lưu cục bộ **ngoài repo** tại `~/.industrial-report-studio/config.json` (quyền `chmod 600` trên POSIX), không log và không trả key đầy đủ về UI (chỉ hiện `••••••••xxxx`). Có thể dùng biến môi trường `IRS_API_KEY` / `DASHSCOPE_API_KEY` / `OPENAI_API_KEY`.
+- **Model chính**: mặc định gợi ý `qwen3.8-flash` (hỗ trợ tải danh sách `/models` và nhập tay). **Model phụ giá rẻ** (tùy chọn): dùng cho model routing (tóm tắt chunk, QC đơn giản).
+- Khi chưa có API key, bấm **Khung mẫu** để tạo báo cáo `DỮ LIỆU MẪU` offline và test xuất PPTX/ZIP ngay.
+
+---
+
+## 5. Đóng gói `.exe` Windows (PyInstaller & Lưu ý LGPLv3)
+
+Trong `.venv` Python 3.11 Windows đã cài `requirements-dev.txt`:
+
+```powershell
+pyinstaller --clean --noconfirm industrial_report_studio.spec
+```
+
+File thực thi xuất ra tại `dist\IndustrialReportStudio\IndustrialReportStudio.exe`.
+
+> **Lưu ý tuân thủ giấy phép LGPLv3 của PySide6 / Qt 6**: Spec mặc định sử dụng chế độ **thư mục rời (`COLLECT` / `--onedir`, không đóng gói `--onefile`)** để các thư viện động Qt (`Qt6*.dll`, `PySide6`) nằm tách biệt, giúp người dùng cuối có thể tự thay thế thư viện Qt tương thích theo đúng yêu cầu của LGPLv3. Khi phân phối bản đóng gói, cần đính kèm file `LICENSE` của dự án và thông báo giấy phép LGPLv3 của Qt.
+
+---
+
+## 6. Lỗi thường gặp & Cách khắc phục
+
+| Hiện tượng / Lỗi | Nguyên nhân | Cách khắc phục |
+| --- | --- | --- |
+| `ImportError: libEGL.so.1: cannot open shared object file` (Linux headless / container / CI) | Máy Linux tối giản chưa cài thư viện EGL runtime mà `PySide6.QtGui` cần liên kết động | Cài runtime hệ thống: `sudo apt-get update && sudo apt-get install -y libegl1 libegl-mesa0 libopengl0 libxcb-cursor0` rồi chạy test với `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software pytest -q`. |
+| Lỗi `401 / 403` khi gọi Qwen DashScope | Sai vùng (region) Base URL so với nơi tạo API key (Beijing vs Singapore/Intl) | Đổi đúng Base URL theo region của key rồi bấm **Test kết nối**. |
+| Máy công ty chặn ghi file `.pptx` lên ổ đĩa | Chính sách DLP / Endpoint Security chặn đuôi `.pptx` | Ở cột phải mục **Xuất file**, chọn **ZIP chứa PPTX**. Ứng dụng dựng PPTX hoàn toàn trong RAM (`io.BytesIO`) và chỉ ghi file `.zip`. |
+| Style Reference báo API không nhận ảnh Vision | Model hoặc proxy hiện tại không hỗ trợ `image_url` | Ứng dụng tự động dùng bảng màu trích từ Pillow; kiểm tra và tinh chỉnh màu/font trực tiếp trong khung xem trước trước khi bấm **Áp phong cách**. |
+| Sửa file `.pptx` có sẵn bị mất SmartArt / animation / đối tượng OLE | Giới hạn của thư viện `python-pptx` trên các slide được vẽ lại | Chỉ chọn sửa các slide cần thay đổi (slide không chọn giữ nguyên; deck không sửa gì trả nguyên byte gốc). Cảnh báo cũng được ghi rõ trong `manifest.json` và `qa_report.md`. |
+| Font giao diện khác máy mẫu | Máy chưa cài `Inter` / `JetBrains Mono` | Ứng dụng tự fallback sang `IBM Plex Sans` / `Segoe UI` / `DejaVu Sans` và `IBM Plex Mono` / `Consolas` / `DejaVu Sans Mono` — đều hỗ trợ đầy đủ dấu tiếng Việt. |
+
+---
+
+## 7. Cấu trúc thư mục
+
+```text
+industrial-report-studio/
+├── LICENSE                         # Giấy phép MIT của dự án
+├── run.py                          # Điểm khởi chạy ứng dụng desktop
+├── industrial_report_studio.spec   # Spec PyInstaller (--onedir tuân thủ LGPLv3)
+├── requirements.txt                # Runtime dependencies (ghim Python 3.11+)
+├── requirements-dev.txt            # Dev/Test/Packaging dependencies
+├── pyproject.toml
+├── app/
+│   ├── __main__.py                 # Khởi động desktop PySide6/QML
+│   ├── config.py                   # Cấu hình cục bộ ngoài repo (mask key, chmod 600)
+│   ├── ai_client.py                # OpenAI-compatible, retry, streaming usage, vision image_url
+│   ├── token_budget.py             # Ước lượng token, 5 ngưỡng nguồn, artifact max_tokens, routing, CSV
+│   ├── cache.py                    # Cache SHA-256 + cache tầng 2 + invalidation từng phần
+│   ├── kpi_engine.py               # Tính KPI & phát hiện bất thường bằng Python (0 token)
+│   ├── code_context.py             # Chỉ mục AST/regex mã nguồn, trích đoạn & format khối code
+│   ├── design_system.py            # Grid 12 cột, 14 archetype, variant validator WCAG, mức sáng tạo, theme.json
+│   ├── slide_ir.py                 # Slide IR v2.0 (slide_id, citations, 4 quyền sửa, locks, diff Accept/Reject)
+│   ├── source_registry.py          # Source Registry (SHA-256, vai trò, ưu tiên, lọc theo slide)
+│   ├── storage_db.py               # Kho SQLite cục bộ (projects, sources, slides, versions, ai_runs, cache, glossaries)
+│   ├── style_reference.py          # Trích phong cách từ ảnh (Pillow + Vision) & PPTX mẫu
+│   ├── translate.py                # Dịch PPTX giữ layout, glossary/DNT, chống tràn chữ, cache dịch, ZIP RAM
+│   ├── prompt_presets.py           # Mẫu lệnh sửa sẵn & lưu prompt preset tùy biến
+│   ├── qc_code.py                  # QC hình học/schema/số liệu 0 token + qa_report.md
+│   ├── ingest.py                   # Đọc đa định dạng (tài liệu, bảng, PPTX, code, ảnh) & chunking
+│   ├── settings.py                 # Setting báo cáo đa kích thước + Preset CRUD
+│   ├── templates.py                # 9 mẫu báo cáo, 14 layout, 6 theme công nghiệp, khung mẫu offline
+│   ├── projects.py                 # Quản lý project, snapshot phiên bản, usage history (đồng bộ SQLite)
+│   ├── pipeline.py                 # Pipeline tối ưu token (3 luồng, sửa slide fail có trần, merge/split)
+│   ├── pptx_export.py              # Xuất PPTX native & ZIP thuần RAM (+ manifest.json, qa_report.md)
+│   ├── skills_loader.py            # Quản lý Skill .md chuẩn Agent Skills (progressive disclosure)
+│   └── ui/
+│       ├── desktop.py              # Khởi chạy QQmlApplicationEngine & chọn font fallback tiếng Việt
+│       ├── bridge.py               # StudioBridge (QObject / Property / Signal / Slot)
+│       ├── workers.py              # QThread workers (Pipeline / Translate / StyleRef / API / Ingest / Export)
+│       └── qml/                    # Main, LeftDock, SlidePreview, SlideEditor, RightInspector, SettingsDrawer, ThemePreviewCard, IconGlyph
+├── skills/                         # 01..05*.md chuẩn Agent Skills (YAML frontmatter + cookbook rules)
+├── docs/                           # SPEC.md, RESEARCH.md, images/
+└── tests/                          # Bộ kiểm thử pytest + tests/golden_samples/
+```
+
+---
+
+## 8. Nguồn tham khảo & Giấy phép mã nguồn mở
+
+Mã nguồn của dự án này phát hành theo giấy phép **MIT** (xem [LICENSE](LICENSE)). Dự án học hỏi kiến trúc và quy trình (không sao chép mã nguồn) từ:
+- **ISA-101 High-Performance HMI**: nguyên tắc thiết kế giao diện kỹ thuật ít nhiễu, nền xám phân lớp, màu bão hòa dành cho cảnh báo.
+- **PPT Master** (`hugohe3/ppt-master`, MIT): quy trình tách dàn ý/design spec → dựng slide native editable → speaker notes → QC.
+- **Presenton** (`presenton/presenton`, Apache-2.0): layout theo schema, chọn theme bằng preview trực quan, BYOK OpenAI-compatible.
+- **PPTAgent** (`icip-cas/PPTAgent`, MIT): pipeline plan → implement → reflect/QC.
+- **Nova**: dự án tham khảo người dùng nêu trong spec (đã ghi chú trong `docs/RESEARCH.md`, không sao chép tài nguyên hay mã nguồn).
+
+### Danh sách thư viện bên thứ ba
+
+| Thư viện | Phiên bản | Mục đích | Giấy phép |
+| --- | --- | --- | --- |
+| PySide6 (Qt for Python) | `6.8.3` | Giao diện desktop Qt 6 / QML | LGPLv3 / GPLv2+ |
+| python-pptx | `1.0.2` | Đọc / sửa / dựng PPTX native editable | MIT |
+| Pillow | `13.0.0` | Trích bảng màu từ ảnh mẫu Style Reference | MIT-CMU (HPND) |
+| httpx | `0.28.1` | HTTP client async OpenAI-compatible + streaming | BSD-3-Clause |
+| openpyxl | `3.1.5` | Đọc bảng tính Excel `.xlsx` | MIT |
+| python-docx | `1.1.2` | Đọc tài liệu Word `.docx` | MIT |
+| pypdf | `5.1.0` | Trích văn bản từ `.pdf` | BSD-3-Clause |
+| pytest (dev) | `8.3.4` | Kiểm thử tự động | MIT |
+| PyInstaller (dev) | `>=6.10.0,<7.0` | Đóng gói `.exe` Windows | GPLv2+ (with bootloader exception) |
+
+Font ưu tiên tham chiếu: Inter / IBM Plex Sans / JetBrains Mono / IBM Plex Mono (SIL OFL 1.1) kèm fallback font hệ thống đầy đủ tiếng Việt. Toàn bộ dữ liệu mẫu đi kèm đều gắn nhãn **DỮ LIỆU MẪU**; ứng dụng không chứa API key hay thông tin công ty thật và không gửi dữ liệu ra ngoài ngoại trừ Base URL API do người dùng cấu hình.

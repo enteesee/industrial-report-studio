@@ -1,0 +1,1770 @@
+"""Pipeline tạo/sửa báo cáo tối ưu token (3 chế độ, duyệt dàn ý, cache chunk, QC code trước AI, kiểm soát ngân sách)."""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import json
+import re
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Awaitable, Callable, Optional
+
+from app.ai_client import AIClientError, OpenAICompatibleClient
+from app.cache import compute_sha256_text, get_cached_analysis, set_cached_analysis
+from app.code_context import extract_relevant_code_segments, format_code_block_for_slide
+from app.design_system import resolve_archetype_and_layout, resolve_creativity_level
+from app.ingest import (
+    ChunkingReport,
+    build_extractive_chunk_digest,
+    build_reference_chunks,
+    retrieve_relevant_chunks,
+)
+from app.qc_code import run_code_qc
+from app.skills_loader import get_skill_for_step
+from app.slide_ir import (
+    PERMISSION_LEVELS,
+    normalize_locks,
+    normalize_permission,
+    parse_slide_scope,
+    upgrade_plan_to_ir,
+)
+from app.source_registry import filter_sources_for_slide
+from app.templates import (
+    ALL_LAYOUTS,
+    DEFAULT_THEME_ID,
+    VALID_LAYOUTS,
+    VALID_RAG,
+    get_template,
+    resolve_theme,
+)
+from app.token_budget import (
+    BudgetConfig,
+    BudgetExceededError,
+    BudgetTracker,
+    classify_token_strategy,
+    compute_artifact_max_tokens,
+    route_model_for_task,
+)
+
+PIPELINE_STEPS = ("planner", "analyst", "writer", "designer", "qa")
+VALID_OPTIMIZATION_MODES = ("economy", "balanced", "quality")
+VALID_AI_PERMISSIONS = ("text_only", "content", "layout", "redesign", "text_and_layout", "full")
+
+STEP_LABELS = {
+    "planner": "Bước 1 — Planner (Lập dàn ý & cấu trúc slide)",
+    "analyst": "Bước 2 — Analyst (Phân tích số liệu & KPI)",
+    "writer": "Bước 3 — Writer (Soạn nội dung điều hành)",
+    "designer": "Bước 4 — Designer (Tạo Slide Plan JSON)",
+    "code_qc": "QC Code (Kiểm tra số liệu, tràn chữ & schema bằng Python)",
+    "qa": "Bước 5 — QA Reviewer (Kiểm định & hiệu chỉnh bằng AI)",
+}
+
+EventCallback = Callable[[str, dict[str, Any]], Awaitable[None]]
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+class PipelineCancelledError(Exception):
+    """Ngoại lệ khi người dùng bấm nút Dừng hủy tác vụ pipeline."""
+
+
+class PipelineParseError(Exception):
+    """Lỗi khi JSON từ Designer hoặc QA bị hỏng không thể phân tích."""
+
+    def __init__(self, step: str, message: str, raw_snippet: str = "") -> None:
+        super().__init__(message)
+        self.step = step
+        self.message = message
+        self.raw_snippet = raw_snippet[:500]
+
+
+def extract_json_object(raw_text: str, step: str = "designer") -> dict[str, Any]:
+    """
+    Parse JSON chịu lỗi: bóc code fence ```json ... ```, cắt chữ thừa xung quanh,
+    báo lỗi rõ ràng kèm trích đoạn nếu JSON thực sự hỏng.
+    """
+    text = (raw_text or "").strip()
+    if not text:
+        raise PipelineParseError(step, f"Bước {step} trả về nội dung rỗng thay vì JSON.")
+
+    try:
+        parsed = json.loads(text)
+        if isinstance(parsed, dict):
+            return parsed
+    except json.JSONDecodeError:
+        pass
+
+    fence_matches = re.findall(r"```(?:json)?\s*([\s\S]*?)```", text, flags=re.IGNORECASE)
+    for block in fence_matches:
+        candidate = block.strip()
+        try:
+            parsed = json.loads(candidate)
+            if isinstance(parsed, dict):
+                return parsed
+        except json.JSONDecodeError:
+            continue
+
+    first_brace = text.find("{")
+    last_brace = text.rfind("}")
+    if first_brace != -1 and last_brace > first_brace:
+        candidate = text[first_brace : last_brace + 1]
+        try:
+            parsed = json.loads(candidate)
+            if isinstance(parsed, dict):
+                return parsed
+        except json.JSONDecodeError:
+            cleaned = re.sub(r",\s*([}\]])", r"\1", candidate)
+            try:
+                parsed = json.loads(cleaned)
+                if isinstance(parsed, dict):
+                    return parsed
+            except json.JSONDecodeError as exc:
+                raise PipelineParseError(
+                    step,
+                    f"JSON từ bước {step} không hợp lệ ({exc.msg} tại dòng {exc.lineno}, cột {exc.colno}).",
+                    raw_snippet=candidate,
+                ) from exc
+
+    raise PipelineParseError(
+        step,
+        f"Không tìm thấy đối tượng JSON hợp lệ trong phản hồi của bước {step}.",
+        raw_snippet=text,
+    )
+
+
+def _normalize_rag(val: Any) -> str:
+    cleaned = str(val or "").strip().lower()
+    if cleaned in VALID_RAG:
+        return cleaned
+    if cleaned in ("đạt", "ok", "xanh", "good", "pass", "low"):
+        return "green"
+    if cleaned in ("nguy cơ", "đỏ", "cao", "critical", "high", "fail", "error"):
+        return "red"
+    return "amber"
+
+
+def _normalize_float(val: Any) -> float:
+    if isinstance(val, (int, float)):
+        return float(val)
+    cleaned = re.sub(r"[^0-9.\-]", "", str(val or "").replace(",", ""))
+    try:
+        return float(cleaned)
+    except ValueError:
+        return 0.0
+
+
+def normalize_slide(slide: dict[str, Any], index: int = 0) -> dict[str, Any]:
+    """Chuẩn hóa 1 slide (hỗ trợ đủ 14 layout gồm `code` + Slide IR v2.0) cho UI QML và PPTX native."""
+    if not isinstance(slide, dict):
+        slide = {}
+
+    raw_layout = str(slide.get("layout") or slide.get("archetype") or "agenda").strip().lower()
+    if raw_layout in ALL_LAYOUTS:
+        layout = raw_layout
+    else:
+        _arch, mapped = resolve_archetype_and_layout(raw_layout)
+        layout = mapped if raw_layout and mapped in ALL_LAYOUTS else ("cover" if index == 0 else "agenda")
+
+    bullets = [str(b).strip() for b in (slide.get("bullets") or []) if str(b).strip()]
+    left_bullets = [str(b).strip() for b in (slide.get("left_bullets") or []) if str(b).strip()]
+    right_bullets = [str(b).strip() for b in (slide.get("right_bullets") or []) if str(b).strip()]
+
+    kpis: list[dict[str, str]] = []
+    for item in slide.get("kpis") or []:
+        if not isinstance(item, dict):
+            continue
+        kpis.append(
+            {
+                "label": str(item.get("label") or "Chỉ số").strip(),
+                "value": str(item.get("value") if item.get("value") is not None else "—").strip(),
+                "unit": str(item.get("unit") or "").strip(),
+                "delta": str(item.get("delta") or "").strip(),
+                "rag": _normalize_rag(item.get("rag")),
+            }
+        )
+
+    steps_norm: list[dict[str, str]] = []
+    for i_st, st in enumerate(slide.get("steps") or [], start=1):
+        if not isinstance(st, dict):
+            continue
+        steps_norm.append(
+            {
+                "step": str(st.get("step") or f"0{i_st}").strip(),
+                "title": str(st.get("title") or f"Bước {i_st}").strip(),
+                "detail": str(st.get("detail") or "").strip(),
+                "rag": _normalize_rag(st.get("rag")),
+            }
+        )
+
+    milestones_norm: list[dict[str, str]] = []
+    for i_ms, ms in enumerate(slide.get("milestones") or [], start=1):
+        if not isinstance(ms, dict):
+            continue
+        milestones_norm.append(
+            {
+                "date": str(ms.get("date") or f"Mốc {i_ms}").strip(),
+                "title": str(ms.get("title") or f"Giai đoạn {i_ms}").strip(),
+                "detail": str(ms.get("detail") or "").strip(),
+                "rag": _normalize_rag(ms.get("rag")),
+            }
+        )
+
+    table_norm: Optional[dict[str, Any]] = None
+    raw_table = slide.get("table")
+    if isinstance(raw_table, dict):
+        headers = [str(h).strip() for h in (raw_table.get("headers") or []) if str(h).strip()]
+        rows_raw = raw_table.get("rows") or []
+        norm_rows: list[list[str]] = []
+        col_count = len(headers)
+        for row in rows_raw:
+            if not isinstance(row, list):
+                continue
+            vals = [str(c if c is not None else "").strip() for c in row]
+            if col_count == 0 and vals:
+                col_count = len(vals)
+                headers = [f"Cột {i + 1}" for i in range(col_count)]
+            if col_count > 0:
+                if len(vals) < col_count:
+                    vals.extend([""] * (col_count - len(vals)))
+                elif len(vals) > col_count:
+                    vals = vals[:col_count]
+                norm_rows.append(vals)
+        if headers:
+            table_norm = {"headers": headers[:8], "rows": [r[:8] for r in norm_rows[:12]]}
+
+    chart_norm: Optional[dict[str, Any]] = None
+    raw_chart = slide.get("chart")
+    if isinstance(raw_chart, dict):
+        ctype = str(raw_chart.get("type") or "column").strip().lower()
+        if ctype not in ("column", "line", "pie"):
+            ctype = "column"
+        categories = [str(c).strip() for c in (raw_chart.get("categories") or []) if str(c).strip()]
+        series_list: list[dict[str, Any]] = []
+        for s in raw_chart.get("series") or []:
+            if not isinstance(s, dict):
+                continue
+            raw_vals = s.get("values") or []
+            if not isinstance(raw_vals, list):
+                continue
+            vals = [_normalize_float(v) for v in raw_vals]
+            if ctype == "pie":
+                vals = [abs(v) for v in vals]
+            series_list.append(
+                {
+                    "name": str(s.get("name") or "Chuỗi").strip(),
+                    "values": vals,
+                }
+            )
+        if categories and series_list:
+            cat_len = len(categories)
+            for s in series_list:
+                if len(s["values"]) < cat_len:
+                    s["values"].extend([0.0] * (cat_len - len(s["values"])))
+                elif len(s["values"]) > cat_len:
+                    s["values"] = s["values"][:cat_len]
+            if ctype == "pie":
+                series_list = series_list[:1]
+            chart_norm = {
+                "type": ctype,
+                "title": str(raw_chart.get("title") or "").strip(),
+                "categories": categories,
+                "series": series_list,
+            }
+
+    risks: list[dict[str, str]] = []
+    for r in slide.get("risks") or []:
+        if not isinstance(r, dict):
+            continue
+        risks.append(
+            {
+                "risk": str(r.get("risk") or "").strip(),
+                "impact": str(r.get("impact") or "").strip(),
+                "rag": _normalize_rag(r.get("rag")),
+                "action": str(r.get("action") or "").strip(),
+                "owner": str(r.get("owner") or "chưa có dữ liệu").strip(),
+                "deadline": str(r.get("deadline") or "chưa có dữ liệu").strip(),
+            }
+        )
+
+    code_block_norm: Optional[dict[str, Any]] = None
+    raw_cb = slide.get("code_block")
+    if isinstance(raw_cb, dict) and str(raw_cb.get("code") or "").strip():
+        fmt_cb = format_code_block_for_slide(
+            str(raw_cb.get("code") or ""),
+            language=str(raw_cb.get("language") or "python"),
+        )
+        code_block_norm = {
+            "language": fmt_cb["language"],
+            "filename": str(raw_cb.get("filename") or "").strip(),
+            "code": fmt_cb["code"],
+            "line_count": fmt_cb["line_count"],
+            "truncated": fmt_cb["truncated"],
+            "should_split": fmt_cb["should_split"],
+        }
+    elif layout == "code" and str(slide.get("code") or "").strip():
+        fmt_cb = format_code_block_for_slide(str(slide.get("code") or ""), language=str(slide.get("language") or "python"))
+        code_block_norm = {
+            "language": fmt_cb["language"],
+            "filename": str(slide.get("filename") or "").strip(),
+            "code": fmt_cb["code"],
+            "line_count": fmt_cb["line_count"],
+            "truncated": fmt_cb["truncated"],
+            "should_split": fmt_cb["should_split"],
+        }
+
+    result: dict[str, Any] = {
+        "layout": layout,
+        "variant": str(slide.get("variant") or "").strip(),
+        "title": str(slide.get("title") or f"Slide {index + 1}").strip(),
+        "conclusion": str(slide.get("conclusion") or "").strip(),
+        "bullets": bullets,
+        "left_title": str(slide.get("left_title") or "").strip(),
+        "left_bullets": left_bullets,
+        "right_title": str(slide.get("right_title") or "").strip(),
+        "right_bullets": right_bullets,
+        "kpis": kpis,
+        "steps": steps_norm,
+        "milestones": milestones_norm,
+        "table": table_norm,
+        "chart": chart_norm,
+        "code_block": code_block_norm,
+        "risks": risks,
+        "image_path": str(slide.get("image_path") or "").strip(),
+        "image_caption": str(slide.get("image_caption") or "").strip(),
+        "caption_title": str(slide.get("caption_title") or "").strip(),
+        "citations": slide.get("citations") if isinstance(slide.get("citations"), list) else [],
+        "locks": slide.get("locks") if isinstance(slide.get("locks"), dict) else {"locked": False, "locked_elements": []},
+        "overflow_policy": str(slide.get("overflow_policy") or "auto_shrink").strip(),
+        "notes": str(slide.get("notes") or "").strip(),
+        "source": str(slide.get("source") or "").strip(),
+    }
+    if slide.get("slide_id"):
+        result["slide_id"] = str(slide["slide_id"])
+    if "original_slide_index" in slide and slide["original_slide_index"] is not None:
+        result["original_slide_index"] = int(slide["original_slide_index"])
+    if "edited" in slide:
+        result["edited"] = bool(slide["edited"])
+    if "images_count" in slide:
+        result["images_count"] = int(slide.get("images_count") or 0)
+    if isinstance(slide.get("boxes"), list):
+        result["boxes"] = copy.deepcopy(slide["boxes"])
+    return result
+
+
+def normalize_slide_plan(
+    plan: dict[str, Any],
+    *,
+    default_title: str = "Báo cáo Công nghiệp",
+    default_theme: Any = DEFAULT_THEME_ID,
+    creativity: str = "balanced",
+) -> dict[str, Any]:
+    if not isinstance(plan, dict):
+        plan = {}
+    raw_slides = plan.get("slides")
+    if not isinstance(raw_slides, list):
+        raw_slides = []
+
+    slides = [normalize_slide(s, idx) for idx, s in enumerate(raw_slides)]
+    out: dict[str, Any] = {
+        "title": str(plan.get("title") or default_title).strip(),
+        "subtitle": str(plan.get("subtitle") or "").strip(),
+        "theme": resolve_theme(plan.get("theme") or default_theme),
+        "slides": slides,
+    }
+    for extra_key in ("source_pptx_id", "source_pptx_name", "template_id", "is_demo", "deck_id", "locks"):
+        if extra_key in plan and plan[extra_key] is not None:
+            out[extra_key] = plan[extra_key]
+    return upgrade_plan_to_ir(out, creativity=creativity)
+
+
+def merge_selected_slides_only(
+    original_plan: dict[str, Any],
+    edited_plan: dict[str, Any],
+    selected_indices: list[int],
+    *,
+    ai_permission: str = "layout",
+    edit_regions: Optional[list[str]] = None,
+    deck_locks: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
+    """
+    BẢO TOÀN TUYỆT ĐỐI cho Chế độ Patch PPTX (SPEC 14 & 17):
+    - Slide KHÔNG được chọn hoặc nằm trong `locked_slide_indices` giữ nguyên 100% (`edited=False`).
+    - Hỗ trợ đầy đủ 4 mức quyền: `text_only`, `content`, `layout` (`text_and_layout`), `redesign` (`full`).
+    - Tôn trọng khóa đối tượng (`lock_colors`, `lock_footer`, `lock_header`, `lock_logo`, `lock_master`).
+    """
+    orig_slides = copy.deepcopy(original_plan.get("slides") or [])
+    new_slides = edited_plan.get("slides") or []
+    locks = normalize_locks(deck_locks if deck_locks is not None else original_plan.get("locks"))
+    locked_set = set(locks.get("locked_slide_indices") or [])
+
+    valid_selected = sorted({i for i in selected_indices if 0 <= i < len(orig_slides) and i not in locked_set})
+    if not valid_selected and not locked_set:
+        valid_selected = list(range(len(orig_slides)))
+
+    by_orig_idx: dict[int, dict[str, Any]] = {}
+    extra_inserted_slides: list[dict[str, Any]] = []
+    for s in new_slides:
+        if isinstance(s, dict) and s.get("original_slide_index") is not None:
+            try:
+                oidx = int(s["original_slide_index"])
+                if oidx not in by_orig_idx:
+                    by_orig_idx[oidx] = s
+                else:
+                    extra_inserted_slides.append(s)
+            except (TypeError, ValueError):
+                extra_inserted_slides.append(s)
+        elif isinstance(s, dict) and s.get("insert_after") is not None:
+            extra_inserted_slides.append(s)
+
+    allowed_regions = set(edit_regions) if edit_regions else None
+    perm = normalize_permission(ai_permission)
+    perm_spec = PERMISSION_LEVELS[perm]
+
+    merged_slides: list[dict[str, Any]] = []
+    for idx, orig in enumerate(orig_slides):
+        slide_locked = bool((orig.get("locks") or {}).get("locked")) if isinstance(orig.get("locks"), dict) else False
+        if idx not in valid_selected or idx in locked_set or slide_locked:
+            preserved = copy.deepcopy(orig)
+            preserved["edited"] = False
+            if "original_slide_index" not in preserved:
+                preserved["original_slide_index"] = idx
+            merged_slides.append(preserved)
+            continue
+
+        candidate: Optional[dict[str, Any]] = None
+        if idx in by_orig_idx:
+            candidate = by_orig_idx[idx]
+        elif len(new_slides) == len(valid_selected):
+            pos = valid_selected.index(idx)
+            candidate = new_slides[pos]
+        elif len(new_slides) == len(orig_slides):
+            candidate = new_slides[idx]
+
+        if candidate is not None:
+            norm = normalize_slide(candidate, idx)
+            final_slide = copy.deepcopy(orig)
+
+            if perm == "text_only":
+                text_keys = ("title", "conclusion", "bullets", "left_title", "left_bullets", "right_title", "right_bullets", "notes", "source")
+                for k in text_keys:
+                    if allowed_regions is None or k in allowed_regions or (k.endswith("_bullets") and "bullets" in allowed_regions):
+                        if norm.get(k) not in (None, "", []):
+                            final_slide[k] = norm[k]
+            elif perm == "content":
+                data_keys = (
+                    "title", "conclusion", "bullets", "left_title", "left_bullets", "right_title", "right_bullets",
+                    "kpis", "table", "chart", "risks", "steps", "milestones", "code_block", "citations", "notes", "source",
+                )
+                for k in data_keys:
+                    if allowed_regions is None or k in allowed_regions or (k.endswith("_bullets") and "bullets" in allowed_regions):
+                        if norm.get(k) not in (None, "", []):
+                            final_slide[k] = norm[k]
+                final_slide["layout"] = orig.get("layout", norm["layout"])
+            else:
+                if allowed_regions is not None:
+                    final_slide["layout"] = norm["layout"]
+                    if norm.get("variant"):
+                        final_slide["variant"] = norm["variant"]
+                    for k in ("title", "conclusion", "bullets", "kpis", "table", "chart", "risks", "steps", "milestones", "code_block", "citations", "notes", "source"):
+                        if k in allowed_regions:
+                            final_slide[k] = norm[k]
+                    if "bullets" in allowed_regions:
+                        final_slide["left_title"] = norm["left_title"]
+                        final_slide["left_bullets"] = norm["left_bullets"]
+                        final_slide["right_title"] = norm["right_title"]
+                        final_slide["right_bullets"] = norm["right_bullets"]
+                else:
+                    final_slide = norm
+
+            if locks.get("lock_footer") and orig.get("source"):
+                final_slide["source"] = orig["source"]
+
+            final_slide["original_slide_index"] = orig.get("original_slide_index", idx)
+            final_slide["edited"] = True
+            if orig.get("slide_id"):
+                final_slide["slide_id"] = orig["slide_id"]
+            if "images_count" in orig and "images_count" not in final_slide:
+                final_slide["images_count"] = orig["images_count"]
+            merged_slides.append(final_slide)
+        else:
+            preserved = copy.deepcopy(orig)
+            preserved["edited"] = False
+            merged_slides.append(preserved)
+
+    if perm_spec["can_edit_layout"] and extra_inserted_slides:
+        for ins in extra_inserted_slides:
+            norm_ins = normalize_slide(ins, len(merged_slides))
+            norm_ins["edited"] = True
+            norm_ins.pop("original_slide_index", None)
+            pos = ins.get("insert_after")
+            if isinstance(pos, int) and 0 <= pos < len(merged_slides):
+                merged_slides.insert(pos + 1, norm_ins)
+            else:
+                merged_slides.append(norm_ins)
+
+    merged = copy.deepcopy(original_plan)
+    merged["slides"] = merged_slides
+    merged["locks"] = locks
+    if edited_plan.get("title") and len(valid_selected) == len(orig_slides):
+        merged["title"] = edited_plan["title"]
+    if edited_plan.get("subtitle") and len(valid_selected) == len(orig_slides):
+        merged["subtitle"] = edited_plan["subtitle"]
+    if locks.get("lock_colors") and original_plan.get("theme"):
+        merged["theme"] = copy.deepcopy(original_plan["theme"])
+    return merged
+
+
+def insert_slide_at(plan: dict[str, Any], slide_data: dict[str, Any], index: Optional[int] = None) -> dict[str, Any]:
+    """Chèn slide mới vào vị trí chọn (SPEC 17)."""
+    out = copy.deepcopy(plan)
+    slides = list(out.get("slides") or [])
+    pos = len(slides) if index is None else max(0, min(len(slides), int(index)))
+    norm = normalize_slide(slide_data, pos)
+    norm["edited"] = True
+    slides.insert(pos, norm)
+    out["slides"] = slides
+    return upgrade_plan_to_ir(out)
+
+
+def delete_slide_at(plan: dict[str, Any], index: int) -> dict[str, Any]:
+    """Xóa slide tại vị trí chọn, tôn trọng khóa slide (SPEC 17)."""
+    out = copy.deepcopy(plan)
+    slides = list(out.get("slides") or [])
+    locks = normalize_locks(out.get("locks"))
+    if len(slides) <= 1 or not (0 <= index < len(slides)):
+        return out
+    if index in set(locks.get("locked_slide_indices") or []):
+        raise ValueError(f"Slide {index + 1} đang bị khóa, không thể xóa.")
+    slides.pop(index)
+    out["slides"] = slides
+    return upgrade_plan_to_ir(out)
+
+
+def merge_slides(plan: dict[str, Any], index_a: int, index_b: int) -> dict[str, Any]:
+    """Gộp 2 slide thành 1 slide hai cột cân đối (SPEC 17)."""
+    out = copy.deepcopy(plan)
+    slides = list(out.get("slides") or [])
+    if not (0 <= index_a < len(slides) and 0 <= index_b < len(slides)) or index_a == index_b:
+        return out
+    first_i, second_i = sorted((index_a, index_b))
+    sa, sb = slides[first_i], slides[second_i]
+
+    merged_slide = copy.deepcopy(sa)
+    merged_slide["layout"] = "two-col"
+    merged_slide["archetype"] = "split_diag"
+    merged_slide["variant"] = "balanced_50_50"
+    merged_slide.pop("code_block", None)
+    merged_slide["title"] = f"{sa.get('title', 'Phần 1')} & {sb.get('title', 'Phần 2')}"[:75]
+    merged_slide["conclusion"] = (
+        f"{sa.get('conclusion', '')} {sb.get('conclusion', '')}".strip()[:145]
+        or "Tổng hợp hai nội dung liên quan trong cùng một trang trình chiếu."
+    )
+    merged_slide["left_title"] = str(sa.get("title") or "Phần 1")[:45]
+    merged_slide["left_bullets"] = list(sa.get("bullets") or sa.get("left_bullets") or [sa.get("conclusion", "")])[:5]
+    merged_slide["right_title"] = str(sb.get("title") or "Phần 2")[:45]
+    merged_slide["right_bullets"] = list(sb.get("bullets") or sb.get("right_bullets") or [sb.get("conclusion", "")])[:5]
+    merged_slide["notes"] = " | ".join(x for x in (sa.get("notes", ""), sb.get("notes", "")) if x)
+    merged_slide["source"] = " · ".join(dict.fromkeys(x for x in (sa.get("source", ""), sb.get("source", "")) if x))
+    merged_slide["edited"] = True
+
+    slides[first_i] = merged_slide
+    slides.pop(second_i)
+    out["slides"] = slides
+    return upgrade_plan_to_ir(out)
+
+
+def split_slide(plan: dict[str, Any], index: int) -> dict[str, Any]:
+    """Tách 1 slide dài (bullet, bảng hoặc khối code dài) thành 2 slide cân đối (SPEC 17)."""
+    out = copy.deepcopy(plan)
+    slides = list(out.get("slides") or [])
+    if not (0 <= index < len(slides)):
+        return out
+    orig = copy.deepcopy(slides[index])
+    part1 = copy.deepcopy(orig)
+    part2 = copy.deepcopy(orig)
+    part2.pop("original_slide_index", None)
+    part2.pop("slide_id", None)
+
+    base_title = str(orig.get("title") or f"Slide {index + 1}")
+    part1["title"] = f"{base_title} (1/2)"[:75]
+    part2["title"] = f"{base_title} (2/2)"[:75]
+    part1["edited"] = True
+    part2["edited"] = True
+
+    if orig.get("layout") == "code" and isinstance(orig.get("code_block"), dict):
+        lines = str(orig["code_block"].get("code") or "").splitlines()
+        mid = max(1, len(lines) // 2)
+        part1["code_block"]["code"] = "\n".join(lines[:mid])
+        part2["code_block"]["code"] = "\n".join(lines[mid:])
+    elif isinstance(orig.get("table"), dict) and len(orig["table"].get("rows") or []) >= 2:
+        rows = list(orig["table"]["rows"])
+        mid = max(1, len(rows) // 2)
+        part1["table"]["rows"] = rows[:mid]
+        part2["table"]["rows"] = rows[mid:]
+    else:
+        bullets = list(orig.get("bullets") or [])
+        if len(bullets) >= 2:
+            mid = max(1, (len(bullets) + 1) // 2)
+            part1["bullets"] = bullets[:mid]
+            part2["bullets"] = bullets[mid:]
+
+    slides[index] = part1
+    slides.insert(index + 1, part2)
+    out["slides"] = slides
+    return upgrade_plan_to_ir(out)
+
+
+def compute_plan_diff(
+    before_plan: Optional[dict[str, Any]],
+    after_plan: Optional[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Tạo tóm tắt diff trước/sau từng slide cho Live View."""
+    if not after_plan:
+        return []
+    after_slides = after_plan.get("slides") or []
+    before_slides = (before_plan.get("slides") or []) if isinstance(before_plan, dict) else []
+
+    diffs: list[dict[str, Any]] = []
+    for idx, new_s in enumerate(after_slides):
+        if idx >= len(before_slides):
+            diffs.append(
+                {
+                    "slide_index": idx,
+                    "status": "added",
+                    "title": new_s.get("title", f"Slide {idx + 1}"),
+                    "before_title": "",
+                    "after_title": new_s.get("title", ""),
+                    "summary": f"Tạo mới slide {idx + 1} (layout: {new_s.get('layout')})",
+                }
+            )
+            continue
+
+        old_s = before_slides[idx]
+        changes: list[str] = []
+        if old_s.get("title") != new_s.get("title"):
+            changes.append("tiêu đề")
+        if old_s.get("layout") != new_s.get("layout"):
+            changes.append(f"layout ({old_s.get('layout')}→{new_s.get('layout')})")
+        if old_s.get("conclusion") != new_s.get("conclusion"):
+            changes.append("kết luận")
+        if old_s.get("bullets") != new_s.get("bullets"):
+            changes.append("bullet")
+        if old_s.get("kpis") != new_s.get("kpis"):
+            changes.append("KPI")
+        if old_s.get("table") != new_s.get("table"):
+            changes.append("bảng")
+        if old_s.get("chart") != new_s.get("chart"):
+            changes.append("biểu đồ")
+        if old_s.get("steps") != new_s.get("steps") or old_s.get("milestones") != new_s.get("milestones"):
+            changes.append("quy trình/lộ trình")
+        if old_s.get("risks") != new_s.get("risks"):
+            changes.append("rủi ro/hành động")
+        if old_s.get("notes") != new_s.get("notes"):
+            changes.append("speaker notes")
+
+        if changes:
+            diffs.append(
+                {
+                    "slide_index": idx,
+                    "status": "modified",
+                    "title": new_s.get("title", f"Slide {idx + 1}"),
+                    "before_title": old_s.get("title", ""),
+                    "after_title": new_s.get("title", ""),
+                    "before_conclusion": old_s.get("conclusion", ""),
+                    "after_conclusion": new_s.get("conclusion", ""),
+                    "summary": f"Slide {idx + 1}: cập nhật {', '.join(changes)}",
+                }
+            )
+        else:
+            diffs.append(
+                {
+                    "slide_index": idx,
+                    "status": "unchanged",
+                    "title": new_s.get("title", f"Slide {idx + 1}"),
+                    "before_title": old_s.get("title", ""),
+                    "after_title": new_s.get("title", ""),
+                    "summary": f"Slide {idx + 1}: giữ nguyên",
+                }
+            )
+    return diffs
+
+
+def _check_cancel(cancel_event: Optional[Any]) -> None:
+    """Hỗ trợ cả asyncio.Event và threading.Event (cho QThread worker)."""
+    if cancel_event is not None and cancel_event.is_set():
+        raise PipelineCancelledError("Người dùng đã dừng tác vụ pipeline.")
+
+
+async def _emit(
+    callback: Optional[EventCallback],
+    event_type: str,
+    payload: dict[str, Any],
+) -> None:
+    if callback is not None:
+        await callback(event_type, payload)
+
+
+def _build_minimal_edit_context(
+    existing_slide_plan: dict[str, Any],
+    selected_indices: list[int],
+    edit_instructions: str,
+    ai_permission: str,
+    edit_regions: Optional[list[str]],
+) -> str:
+    """
+    SPEC 12.4: Sửa slide CHỈ gửi các slide được chọn + ngữ cảnh tối thiểu
+    (tiêu đề bộ slide + tóm tắt 1 dòng của slide kề trước/sau), TUYỆT ĐỐI không gửi cả deck!
+    """
+    orig_slides = existing_slide_plan.get("slides") or []
+    total = len(orig_slides)
+    selected_set = set(selected_indices)
+
+    selected_payload = [
+        {
+            "original_slide_index": idx,
+            "slide_number": idx + 1,
+            "slide": orig_slides[idx],
+        }
+        for idx in selected_indices
+    ]
+
+    # Chỉ lấy tóm tắt 1 dòng (tiêu đề + layout) của slide kề liền trước/sau mỗi slide được chọn
+    neighbor_indices: set[int] = set()
+    for idx in selected_indices:
+        if idx - 1 >= 0 and (idx - 1) not in selected_set:
+            neighbor_indices.add(idx - 1)
+        if idx + 1 < total and (idx + 1) not in selected_set:
+            neighbor_indices.add(idx + 1)
+
+    neighbor_lines = [
+        f"- Slide kề {n_idx + 1} (chỉ tham khảo ngữ cảnh, KHÔNG sửa): "
+        f"[{orig_slides[n_idx].get('layout')}] {str(orig_slides[n_idx].get('title') or '')[:80]}"
+        for n_idx in sorted(neighbor_indices)
+    ]
+
+    perm = normalize_permission(ai_permission)
+    perm_desc = {
+        "text_only": "MỨC 1 — CHỈ SỬA CHỮ (khóa layout, KPI, bảng & biểu đồ gốc)",
+        "content": "MỨC 2 — NỘI DUNG & SỐ LIỆU (cập nhật chữ/bảng/KPI/code, GIỮ NGUYÊN layout gốc)",
+        "layout": "MỨC 3 — NỘI DUNG + BỐ CỤC trong các slide được chọn",
+        "redesign": "MỨC 4 — THIẾT KẾ LẠI TOÀN DIỆN trong các slide được chọn",
+    }.get(perm, "MỨC 3 — NỘI DUNG + BỐ CỤC")
+
+    region_note = (
+        f"Vùng được phép sửa: {', '.join(edit_regions)}"
+        if edit_regions
+        else "Vùng được phép sửa: toàn bộ trường của slide chọn"
+    )
+
+    lines = [
+        "=== CHẾ ĐỘ SỬA SLIDE PPTX (NGỮ CẢNH TỐI THIỂU — TỐI ƯU TOKEN) ===",
+        f"Bộ slide: {existing_slide_plan.get('title') or existing_slide_plan.get('source_pptx_name', 'deck.pptx')} (Tổng {total} slide)",
+        f"Chỉ số slide ĐƯỢC CHỌN SỬA (0-based): {selected_indices}",
+        f"Mức quyền AI: {perm_desc} | {region_note}",
+        f"Yêu cầu sửa của người dùng:\n{edit_instructions or 'Cải thiện cấu trúc, rõ số liệu và kết luận cho các slide được chọn.'}",
+    ]
+    if neighbor_lines:
+        lines.append("Slide kề (1 dòng ngữ cảnh):\n" + "\n".join(neighbor_lines))
+    lines.append(
+        "Chi tiết JSON CHỈ các slide cần sửa:\n"
+        + json.dumps(selected_payload, ensure_ascii=False, indent=2)
+    )
+    lines.append(
+        "LUẬT CỨNG: Trả về mảng `slides` CHỈ gồm các slide được chọn sửa kèm đúng `original_slide_index`."
+    )
+    return "\n\n".join(lines)
+
+
+async def summarize_chunks_if_needed(
+    *,
+    client: OpenAICompatibleClient,
+    model: str,
+    temperature: float,
+    max_tokens: int,
+    chunk_report: ChunkingReport,
+    optimization_mode: str = "balanced",
+    retrieval_query: str = "",
+    cancel_event: Optional[Any] = None,
+    emit_cb: Optional[EventCallback] = None,
+    budget_tracker: Optional[BudgetTracker] = None,
+    cache_dir: Optional[Path] = None,
+    use_cache: bool = True,
+) -> tuple[str, int]:
+    """
+    Tóm tắt phân cấp & truy hồi đoạn liên quan cho tài liệu dài; dùng cache SHA-256 trên đĩa local
+    để chạy lại cùng nguồn đạt CACHE HIT (0 token AI). Trả về (text_prepared, cache_hits_count).
+    """
+    if chunk_report.chunk_count == 0:
+        return "", 0
+
+    chunks = list(chunk_report.chunks)
+    if retrieval_query and len(chunks) > 4:
+        top_k = 3 if optimization_mode == "economy" else (5 if optimization_mode == "balanced" else 8)
+        chunks = retrieve_relevant_chunks(chunks, retrieval_query, top_k=top_k)
+        await _emit(
+            emit_cb,
+            "log",
+            {
+                "step": "chunking",
+                "message": f"Truy hồi {len(chunks)}/{chunk_report.chunk_count} chunk liên quan nhất để tiết kiệm token.",
+            },
+        )
+
+    if not chunk_report.needs_chunk_summary and len(chunks) <= 1:
+        return "\n\n".join(c["text"] for c in chunks), 0
+
+    await _emit(
+        emit_cb,
+        "chunking",
+        {
+            "message": (
+                f"Xử lý {len(chunks)}/{chunk_report.chunk_count} chunk ({chunk_report.total_chars:,} ký tự, "
+                f"~{chunk_report.estimated_tokens:,} token ước tính)."
+            ),
+            "chunk_count": chunk_report.chunk_count,
+            "active_chunks": len(chunks),
+            "total_chars": chunk_report.total_chars,
+            "estimated_tokens": chunk_report.estimated_tokens,
+            "context_warning": chunk_report.context_warning,
+        },
+    )
+
+    digests: list[str] = []
+    cache_hits = 0
+    ai_summarize_limit = 0 if optimization_mode == "economy" else (3 if optimization_mode == "balanced" else 6)
+
+    for idx, chunk in enumerate(chunks, start=1):
+        _check_cancel(cancel_event)
+        chunk_text = str(chunk["text"])
+        chunk_hash = compute_sha256_text(f"{optimization_mode}::{chunk_text}")
+
+        if use_cache:
+            cached = get_cached_analysis(chunk_hash, namespace="chunk_summary", cache_dir=cache_dir)
+            if isinstance(cached, dict) and cached.get("digest"):
+                cache_hits += 1
+                await _emit(
+                    emit_cb,
+                    "log",
+                    {
+                        "step": "chunking",
+                        "message": f"[CACHE HIT] Chunk {idx}/{len(chunks)} ([Nguồn: {chunk['source_name']}]) — 0 token AI",
+                    },
+                )
+                digests.append(str(cached["digest"]))
+                continue
+
+        if idx <= ai_summarize_limit:
+            sys_prompt = (
+                "Bạn là bộ trích xuất dữ liệu công nghiệp. Tóm tắt ngắn gọn đoạn tài liệu sau "
+                "bằng tiếng Việt, GIỮ NGUYÊN MỌI CON SỐ, ĐƠN VỊ, KPI, BẢNG, SỰ CỐ, NGUYÊN NHÂN, "
+                "HÀNH ĐỘNG và nhãn `[Nguồn: ...]` ở đầu đoạn. KHÔNG bịa thêm số liệu."
+            )
+            try:
+                est_in = 0
+                if budget_tracker is not None:
+                    est_in = budget_tracker.check_before_call("chunking", sys_prompt + "\n" + chunk_text)
+                res = await client.chat_completion(
+                    messages=[
+                        {"role": "system", "content": sys_prompt},
+                        {"role": "user", "content": chunk_text},
+                    ],
+                    model=model,
+                    temperature=min(0.2, temperature),
+                    max_tokens=min(900, max_tokens),
+                )
+                if budget_tracker is not None:
+                    budget_tracker.record_call(
+                        step=f"chunk_{idx}",
+                        model=res.model,
+                        usage=res.usage,
+                        latency_ms=res.latency_ms,
+                        estimated_prompt_tokens=est_in,
+                    )
+                    await _emit(
+                        emit_cb,
+                        "usage",
+                        {"step": f"chunk_{idx}", "step_usage": res.usage, "total_usage": budget_tracker.to_summary()},
+                    )
+                digest_text = (
+                    f"[Nguồn: {chunk['source_name']} | Tóm tắt phần {chunk['part']}/{chunk['parts_total']}]\n"
+                    f"{res.content.strip()}"
+                )
+                if use_cache:
+                    set_cached_analysis(chunk_hash, {"digest": digest_text}, namespace="chunk_summary", cache_dir=cache_dir)
+                digests.append(digest_text)
+                continue
+            except AIClientError:
+                pass
+
+        # Trích xuất bằng code (0 token AI) và cache lại
+        digest_text = build_extractive_chunk_digest(chunk, max_chars=1200)
+        if use_cache:
+            set_cached_analysis(chunk_hash, {"digest": digest_text}, namespace="chunk_summary", cache_dir=cache_dir)
+        digests.append(digest_text)
+
+    return "\n\n".join(digests), cache_hits
+
+
+async def run_pipeline(
+    *,
+    client: OpenAICompatibleClient,
+    model: str,
+    cheap_model: str = "",
+    temperature: float = 0.25,
+    max_tokens: int = 4096,
+    mode: str = "create_from_text",
+    optimization_mode: str = "balanced",
+    creativity_level: str = "balanced",
+    template_id: str = "production",
+    title: str = "",
+    objective: str = "",
+    audience: str = "Ban Giám đốc & Quản lý vận hành",
+    slide_count: int = 8,
+    theme: Any = DEFAULT_THEME_ID,
+    references: Optional[list[dict[str, Any]]] = None,
+    free_text: str = "",
+    user_prompt: str = "",
+    existing_slide_plan: Optional[dict[str, Any]] = None,
+    selected_slide_indices: Optional[list[int]] = None,
+    scope_expr: str = "",
+    edit_instructions: str = "",
+    ai_permission: str = "layout",
+    edit_regions: Optional[list[str]] = None,
+    deck_locks: Optional[dict[str, Any]] = None,
+    steps: Optional[list[str]] = None,
+    prior_outputs: Optional[dict[str, Any]] = None,
+    stop_after_outline: bool = False,
+    approved_outline: Optional[str] = None,
+    max_repair_rounds: int = 1,
+    budget_config: Optional[BudgetConfig | dict[str, Any]] = None,
+    use_streaming: bool = False,
+    use_cache: bool = True,
+    cache_dir: Optional[Path] = None,
+    skills_dir: Optional[Path] = None,
+    user_skills_dir: Optional[Path] = None,
+    cancel_event: Optional[Any] = None,
+    emit_cb: Optional[EventCallback] = None,
+) -> dict[str, Any]:
+    """
+    Chạy pipeline tối ưu token (SPEC 14, 17, 19, 21, 22):
+    - Ba luồng: Patch (`edit_pptx`), Grounded (`create_from_files`), Concept (`create_from_text`).
+    - 4 mức quyền sửa + khóa đối tượng + trích đoạn code bằng Python trước AI.
+    - Prompt tự do người dùng thắng mặc định + mức sáng tạo Chặt chẽ/Cân bằng/Sáng tạo.
+    - Model routing (model rẻ cho chunk/format, model chính cho strategy/writing/repair), max_tokens theo artifact.
+    - QC bằng code 0 token trước -> chỉ gọi AI sửa các slide fail tối đa 1–2 vòng.
+    """
+    opt_mode = optimization_mode if optimization_mode in VALID_OPTIMIZATION_MODES else "balanced"
+    crea = resolve_creativity_level(creativity_level)
+    norm_locks = normalize_locks(deck_locks if deck_locks is not None else (existing_slide_plan or {}).get("locks"))
+    combined_user_prompt = (user_prompt or "").strip()
+    effective_edit_instr = (
+        f"{combined_user_prompt}\n{edit_instructions}".strip()
+        if combined_user_prompt and edit_instructions and combined_user_prompt != edit_instructions.strip()
+        else (combined_user_prompt or edit_instructions or "").strip()
+    )
+
+    bcfg = (
+        budget_config
+        if isinstance(budget_config, BudgetConfig)
+        else BudgetConfig.from_dict(budget_config if isinstance(budget_config, dict) else {"max_output_tokens": max_tokens})
+    )
+    effective_max_tokens = min(int(max_tokens), int(bcfg.max_output_tokens))
+
+    run_id = f"run_{uuid.uuid4().hex[:10]}"
+    tracker = BudgetTracker(config=bcfg, run_id=run_id, model=model)
+
+    if steps:
+        requested_steps = [s.lower() for s in steps if s.lower() in PIPELINE_STEPS]
+    elif stop_after_outline:
+        requested_steps = ["planner"]
+    elif opt_mode == "economy":
+        requested_steps = ["planner", "designer"]
+    elif opt_mode == "balanced":
+        requested_steps = ["planner", "analyst", "writer", "designer", "qa"]
+    else:
+        requested_steps = list(PIPELINE_STEPS)
+
+    if approved_outline and "planner" in requested_steps and not stop_after_outline:
+        requested_steps = [s for s in requested_steps if s != "planner"]
+
+    tpl = get_template(template_id)
+    resolved_theme = resolve_theme(theme)
+
+    is_edit_mode = mode == "edit_pptx" and isinstance(existing_slide_plan, dict) and bool(
+        existing_slide_plan.get("slides")
+    )
+    selected_indices: list[int] = []
+    if is_edit_mode and existing_slide_plan is not None:
+        total_orig = len(existing_slide_plan.get("slides") or [])
+        locked_slides = norm_locks.get("locked_slide_indices") or []
+        if selected_slide_indices is not None:
+            selected_indices = sorted({int(i) for i in selected_slide_indices if 0 <= int(i) < total_orig and int(i) not in set(locked_slides)})
+        elif scope_expr:
+            selected_indices = parse_slide_scope(scope_expr, total_orig, locked_indices=locked_slides)
+        else:
+            selected_indices = [i for i in range(total_orig) if i not in set(locked_slides)]
+        if not selected_indices and not locked_slides:
+            selected_indices = list(range(total_orig))
+
+    raw_refs = list(references or [])
+    if is_edit_mode and len(selected_indices) == 1:
+        active_refs = filter_sources_for_slide(raw_refs, slide_index=selected_indices[0])
+    else:
+        active_refs = filter_sources_for_slide(raw_refs, slide_index=None)
+
+    code_query = " ".join(x for x in (title, objective, effective_edit_instr, combined_user_prompt) if x)
+    processed_refs: list[dict[str, Any]] = []
+    for ref in active_refs:
+        item = copy.deepcopy(ref)
+        if item.get("role") == "code" and str(item.get("content") or item.get("text") or "").strip():
+            raw_code = str(item.get("content") or item.get("text") or "")
+            sliced = extract_relevant_code_segments(raw_code, code_query, filename=str(item.get("name") or "code.py"))
+            item["content"] = (
+                f"[MÃ NGUỒN {sliced['filename']} | Ngôn ngữ: {sliced['language']} | Vị trí: {sliced['locator']}]\n"
+                f"```{sliced['language']}\n{sliced['excerpt']}\n```"
+            )
+        processed_refs.append(item)
+
+    chunk_report = build_reference_chunks(
+        processed_refs,
+        free_text=free_text,
+        prefer_compact_kpi=True,
+    )
+    token_strategy = classify_token_strategy(chunk_report.estimated_tokens)
+
+    step_logs: list[dict[str, Any]] = []
+    outputs: dict[str, Any] = copy.deepcopy(prior_outputs or {})
+    if approved_outline:
+        outputs["planner"] = approved_outline
+
+    for log_line in chunk_report.log_lines:
+        await _emit(emit_cb, "log", {"step": "ingest", "message": log_line})
+    await _emit(
+        emit_cb,
+        "log",
+        {"step": "strategy", "message": f"Chiến lược nguồn: {token_strategy['label']} | Sáng tạo: {crea['label']}"},
+    )
+    if combined_user_prompt:
+        await _emit(
+            emit_cb,
+            "log",
+            {"step": "user_prompt", "message": f"Prompt tự do ưu tiên: {combined_user_prompt[:200]}"},
+        )
+
+    _check_cancel(cancel_event)
+
+    retrieval_query_parts = [title, objective, effective_edit_instr]
+    if is_edit_mode and existing_slide_plan is not None:
+        for s_idx in selected_indices:
+            s_obj = existing_slide_plan["slides"][s_idx]
+            retrieval_query_parts.append(str(s_obj.get("title") or ""))
+    retrieval_query = " ".join(p for p in retrieval_query_parts if p).strip()
+
+    chunk_model = route_model_for_task("chunk_summary", primary_model=model, cheap_model=cheap_model)
+    prepared_reference_text, chunk_cache_hits = await summarize_chunks_if_needed(
+        client=client,
+        model=chunk_model,
+        temperature=min(0.15, temperature),
+        max_tokens=compute_artifact_max_tokens("summary", count=1, user_cap=effective_max_tokens, optimization_mode=opt_mode),
+        chunk_report=chunk_report,
+        optimization_mode=opt_mode,
+        retrieval_query=retrieval_query,
+        cancel_event=cancel_event,
+        emit_cb=emit_cb,
+        budget_tracker=tracker,
+        cache_dir=cache_dir,
+        use_cache=use_cache,
+    )
+
+    if is_edit_mode and existing_slide_plan is not None:
+        mode_header = _build_minimal_edit_context(
+            existing_slide_plan=existing_slide_plan,
+            selected_indices=selected_indices,
+            edit_instructions=effective_edit_instr,
+            ai_permission=ai_permission,
+            edit_regions=edit_regions,
+        )
+    else:
+        is_concept = (mode in ("create_from_text", "create")) and not processed_refs
+        mode_label = (
+            "LUỒNG GROUNDED — TẠO MỚI TỪ KHO FILE THAM CHIẾU"
+            if mode == "create_from_files"
+            else "LUỒNG CONCEPT — TẠO MỚI TỪ MÔ TẢ VĂN BẢN TỰ DO"
+        )
+        concept_rule = (
+            "\nQUY TẮC CONCEPT: Mọi con số giả định/ước tính chưa có tài liệu gốc BẮT BUỘC gắn nhãn `[ASSUMPTION]` và ghi rõ phân loại `fact / estimate / forecast`."
+            if is_concept
+            else ""
+        )
+        user_directive_block = (
+            f"\nCHỈ ĐẠO ƯU TIÊN TỪ NGƯỜI DÙNG (THẮNG MẶC ĐỊNH TRONG KHUNG KHÓA):\n{combined_user_prompt}"
+            if combined_user_prompt
+            else ""
+        )
+        mode_header = (
+            f"=== {mode_label} (Tối ưu: {opt_mode} | Sáng tạo: {crea['label']}) ===\n"
+            f"Loại mẫu: {tpl['name']} ({tpl['id']})\n"
+            f"Hướng dẫn mẫu: {tpl['prompt_guidance']}\n"
+            f"KPI gợi ý: {', '.join(tpl['suggested_kpis'])}\n"
+            f"Tiêu đề mong muốn: {title or '(đề xuất tiêu đề công nghiệp phù hợp)'}\n"
+            f"Mục tiêu báo cáo: {objective or 'Trình bày hiện trạng, phân tích số liệu và kế hoạch hành động'}\n"
+            f"Đối tượng đọc: {audience or 'Ban Giám đốc & Quản lý vận hành'}\n"
+            f"Số slide mục tiêu: {slide_count}\n"
+            f"Theme mục tiêu: {resolved_theme['id']}\n"
+            f"Bố cục hợp lệ: {', '.join(ALL_LAYOUTS)}"
+            f"{concept_rule}{user_directive_block}\n"
+        )
+
+    before_initial_plan = copy.deepcopy(existing_slide_plan) if is_edit_mode else None
+
+    source_block = (
+        prepared_reference_text
+        if prepared_reference_text
+        else "(Không có file tham chiếu; dựa trên mô tả yêu cầu ở trên và ghi rõ 'chưa có dữ liệu' nếu thiếu số liệu.)"
+    )
+    if opt_mode == "economy" and len(source_block) > 4500:
+        source_block = source_block[:4500] + "\n...[đã rút gọn ngữ cảnh ở chế độ Tiết kiệm]"
+
+    slide_plan: Optional[dict[str, Any]] = (
+        copy.deepcopy(existing_slide_plan) if is_edit_mode else copy.deepcopy(outputs.get("slide_plan"))
+    )
+    qa_report: Optional[dict[str, Any]] = outputs.get("qa")
+    code_qc_report: Optional[dict[str, Any]] = None
+
+    for step in requested_steps:
+        _check_cancel(cancel_event)
+
+        # Trước bước QA (hoặc ngay sau Designer): chạy QC bằng code trước (0 token)
+        if step == "qa":
+            if slide_plan is not None and code_qc_report is None:
+                code_qc_report = run_code_qc(
+                    slide_plan,
+                    source_texts=[source_block] if prepared_reference_text else [],
+                )
+                slide_plan = code_qc_report["revised_slide_plan"]
+                outputs["slide_plan"] = slide_plan
+                await _emit(
+                    emit_cb,
+                    "log",
+                    {"step": "code_qc", "message": code_qc_report["summary"]},
+                )
+                step_logs.append(
+                    {
+                        "step": "code_qc",
+                        "label": STEP_LABELS["code_qc"],
+                        "status": "completed",
+                        "latency_ms": 1,
+                        "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "is_estimated": False},
+                        "qa_score": code_qc_report["score"],
+                        "issues_count": len(code_qc_report["issues"]),
+                        "timestamp": _utc_now_iso(),
+                    }
+                )
+                # Ở chế độ `balanced`: nếu Code QC đã đạt >= 88 điểm và không có lỗi nặng, bỏ qua gọi AI QA để tiết kiệm token!
+                if opt_mode == "balanced" and not steps and code_qc_report["passed"] and code_qc_report["score"] >= 88:
+                    qa_report = {k: v for k, v in code_qc_report.items() if k != "revised_slide_plan"}
+                    outputs["qa"] = qa_report
+                    await _emit(
+                        emit_cb,
+                        "log",
+                        {
+                            "step": "qa",
+                            "message": "Chế độ Cân bằng: QC bằng code đạt chuẩn (>=88đ) — bỏ qua bước gọi AI QA để tiết kiệm token.",
+                        },
+                    )
+                    continue
+
+        skill = get_skill_for_step(step, skills_dir=skills_dir, user_skills_dir=user_skills_dir, mode=mode)
+        step_label = STEP_LABELS.get(step, step)
+
+        await _emit(
+            emit_cb,
+            "step_started",
+            {
+                "step": step,
+                "label": step_label,
+                "skill": skill.filename,
+                "timestamp": _utc_now_iso(),
+            },
+        )
+        await _emit(
+            emit_cb,
+            "log",
+            {"step": step, "message": f"Bắt đầu {step_label} (skill: {skill.filename})"},
+        )
+
+        target_slides_n = len(selected_indices) if is_edit_mode else int(slide_count or 8)
+        artifact_kind = {
+            "planner": "outline",
+            "analyst": "content",
+            "writer": "content",
+            "designer": "design",
+            "qa": "qc",
+        }.get(step, "design")
+        step_max_tokens = compute_artifact_max_tokens(
+            artifact_kind,
+            count=max(1, target_slides_n),
+            user_cap=effective_max_tokens,
+            optimization_mode=opt_mode,
+        )
+        step_model = route_model_for_task(
+            "simple_qc" if (step == "qa" and opt_mode == "balanced") else step,
+            primary_model=model,
+            cheap_model=cheap_model,
+        )
+        step_temp = {
+            "planner": crea["temperature_planner"],
+            "analyst": min(0.15, temperature),
+            "writer": crea["temperature_writer"],
+            "designer": crea["temperature_designer"],
+            "qa": 0.1,
+        }.get(step, temperature)
+
+        if step == "planner":
+            user_prompt = (
+                f"{mode_header}\n"
+                f"=== KHO TÀI LIỆU THAM CHIẾU (TRÍCH DẪN [Nguồn: tên]) ===\n{source_block}\n\n"
+                "Hãy lập dàn ý & đặc tả cấu trúc từng slide ngắn gọn. Mỗi slide ghi rõ layout phù hợp và nguồn `[Nguồn: tên]`."
+            )
+            response_format = None
+        elif step == "analyst":
+            user_prompt = (
+                f"{mode_header}\n"
+                f"=== DÀN Ý TỪ PLANNER ===\n{outputs.get('planner', '(chưa chạy bước Planner)')}\n\n"
+                f"=== KHO TÀI LIỆU THAM CHIẾU ===\n{source_block}\n\n"
+                "Hãy trích xuất KPI, dữ liệu biểu đồ, bảng số liệu và bất thường. "
+                "Tuyệt đối không bịa số; ghi rõ `[Nguồn: tên]` hoặc `chưa có dữ liệu`."
+            )
+            response_format = None
+        elif step == "writer":
+            user_prompt = (
+                f"{mode_header}\n"
+                f"=== DÀN Ý TỪ PLANNER ===\n{outputs.get('planner', '')}\n\n"
+                f"=== PHÂN TÍCH TỪ ANALYST ===\n{outputs.get('analyst', '')}\n\n"
+                "Hãy soạn thảo chi tiết nội dung từng slide theo mạch Tổng quan → Số liệu → Nguyên nhân → Rủi ro → Hành động (Owner/Deadline), "
+                "kèm speaker notes ngắn và trích dẫn `[Nguồn: tên]`."
+            )
+            response_format = None
+        elif step == "designer":
+            edit_json_note = (
+                f"\nLƯU Ý SỬA PPTX: Mảng `slides` CHỈ chứa các slide được chọn ({selected_indices}) kèm đúng `original_slide_index`."
+                if is_edit_mode
+                else ""
+            )
+            draft_source = (
+                f"=== BẢN THẢO TỪ WRITER ===\n{outputs.get('writer', '')}\n\n=== PHÂN TÍCH ===\n{outputs.get('analyst', '')}"
+                if outputs.get("writer")
+                else f"=== DÀN Ý ===\n{outputs.get('planner', '')}\n\n=== NGUỒN DỮ LIỆU ===\n{source_block}"
+            )
+            user_prompt = (
+                f"{mode_header}\n"
+                f"{draft_source}\n\n"
+                f"Hãy xuất DUY NHẤT một JSON gọn hợp lệ đúng schema Slide Plan với `theme: \"{resolved_theme['id']}\"`."
+                f"{edit_json_note}"
+            )
+            response_format = {"type": "json_object"}
+        else:  # qa
+            # Trong chế độ sửa 1 slide, QA cũng CHỈ kiểm định các slide được chọn!
+            if is_edit_mode and slide_plan is not None:
+                selected_only_for_qa = {
+                    "title": slide_plan.get("title"),
+                    "subtitle": slide_plan.get("subtitle"),
+                    "theme": slide_plan.get("theme"),
+                    "slides": [
+                        slide_plan["slides"][i]
+                        for i in selected_indices
+                        if i < len(slide_plan.get("slides") or [])
+                    ],
+                }
+                plan_for_qa = selected_only_for_qa
+            else:
+                plan_for_qa = slide_plan or outputs.get("designer_json") or {}
+
+            code_issues_note = (
+                f"\n=== CẢNH BÁO TỪ QC CODE ===\n{json.dumps(code_qc_report.get('issues', []), ensure_ascii=False)}"
+                if code_qc_report and code_qc_report.get("issues")
+                else ""
+            )
+            user_prompt = (
+                f"{mode_header}\n"
+                f"=== KHO TÀI LIỆU THAM CHIẾU GỐC ===\n{source_block}\n"
+                f"{code_issues_note}\n\n"
+                f"=== SLIDE PLAN JSON TỪ DESIGNER ===\n{json.dumps(plan_for_qa, ensure_ascii=False)}\n\n"
+                "Hãy kiểm định chất lượng và trả về DUY NHẤT JSON gồm `passed`, `score`, `summary`, `issues`, `checklist`, `revised_slide_plan`."
+            )
+            response_format = {"type": "json_object"}
+
+        # Kiểm soát ngân sách TRƯỚC khi gọi AI
+        full_prompt_text = skill.content + "\n" + user_prompt
+        est_in = tracker.check_before_call(step, full_prompt_text)
+
+        try:
+            res = await client.chat_completion(
+                messages=[
+                    {"role": "system", "content": skill.content},
+                    {"role": "user", "content": user_prompt},
+                ],
+                model=step_model,
+                temperature=step_temp,
+                max_tokens=step_max_tokens,
+                response_format=response_format,
+                stream=use_streaming,
+            )
+        except AIClientError as err:
+            entry = {
+                "step": step,
+                "label": step_label,
+                "status": "error",
+                "error": err.to_dict(),
+                "timestamp": _utc_now_iso(),
+            }
+            step_logs.append(entry)
+            await _emit(emit_cb, "step_error", entry)
+            raise
+
+        _check_cancel(cancel_event)
+
+        # Ghi nhận usage thật/ước tính và kiểm soát ngân sách sau cuộc gọi
+        tracker.record_call(
+            step=step,
+            model=res.model,
+            usage=res.usage,
+            latency_ms=res.latency_ms,
+            estimated_prompt_tokens=est_in,
+        )
+        usage_snapshot = tracker.to_summary()
+        await _emit(
+            emit_cb,
+            "usage",
+            {"step": step, "step_usage": res.usage, "total_usage": usage_snapshot},
+        )
+
+        if step in ("planner", "analyst", "writer"):
+            outputs[step] = res.content
+            step_logs.append(
+                {
+                    "step": step,
+                    "label": step_label,
+                    "status": "completed",
+                    "latency_ms": res.latency_ms,
+                    "usage": res.usage,
+                    "chars": len(res.content),
+                    "preview": res.content[:400],
+                    "timestamp": _utc_now_iso(),
+                }
+            )
+            await _emit(
+                emit_cb,
+                "step_completed",
+                {
+                    "step": step,
+                    "label": step_label,
+                    "latency_ms": res.latency_ms,
+                    "usage": res.usage,
+                    "preview": res.content[:500],
+                },
+            )
+            if step == "planner" and stop_after_outline:
+                await _emit(
+                    emit_cb,
+                    "outline_ready",
+                    {"outline": res.content, "usage": usage_snapshot},
+                )
+                return {
+                    "ok": True,
+                    "awaiting_outline_approval": True,
+                    "outline": res.content,
+                    "mode": mode,
+                    "optimization_mode": opt_mode,
+                    "selected_slide_indices": selected_indices,
+                    "chunking": chunk_report.to_dict(include_chunks=False),
+                    "chunk_cache_hits": chunk_cache_hits,
+                    "steps": step_logs,
+                    "outputs": outputs,
+                    "slide_plan": slide_plan,
+                    "qa": qa_report,
+                    "usage": usage_snapshot,
+                }
+
+        elif step == "designer":
+            parsed_plan = extract_json_object(res.content, step="designer")
+            before_plan = copy.deepcopy(slide_plan)
+            normalized = normalize_slide_plan(
+                parsed_plan,
+                default_title=title or tpl["name"],
+                default_theme=resolved_theme,
+                creativity=creativity_level,
+            )
+            if is_edit_mode and existing_slide_plan is not None:
+                normalized = merge_selected_slides_only(
+                    existing_slide_plan,
+                    normalized,
+                    selected_indices,
+                    ai_permission=ai_permission,
+                    edit_regions=edit_regions,
+                    deck_locks=norm_locks,
+                )
+                if not norm_locks.get("lock_colors"):
+                    normalized["theme"] = resolved_theme
+
+            if "qa" not in requested_steps:
+                code_qc_report = run_code_qc(
+                    normalized,
+                    source_texts=[source_block] if prepared_reference_text else [],
+                )
+                normalized = code_qc_report["revised_slide_plan"]
+
+                repair_rounds_done = 0
+                capped_rounds = max(0, min(2, int(max_repair_rounds)))
+                while (
+                    repair_rounds_done < capped_rounds
+                    and not code_qc_report["passed"]
+                    and code_qc_report.get("failed_slide_indices")
+                ):
+                    _check_cancel(cancel_event)
+                    fail_indices = [
+                        fi for fi in code_qc_report["failed_slide_indices"]
+                        if fi < len(normalized.get("slides") or [])
+                        and (not is_edit_mode or fi in selected_indices)
+                    ]
+                    if not fail_indices:
+                        break
+                    repair_rounds_done += 1
+                    fail_slides = [{"slide_index": fi, "slide": normalized["slides"][fi]} for fi in fail_indices]
+                    fail_issues = [i for i in code_qc_report["issues"] if i.get("slide_index") in fail_indices and not i.get("fixed")]
+                    repair_prompt = (
+                        "CHỈ sửa các slide fail QC sau đây cho gọn, đúng schema và hết lỗi; trả về DUY NHẤT JSON "
+                        "{\"slides\": [{\"slide_index\": <int>, ...}]}:\n"
+                        f"Lỗi cần sửa: {json.dumps(fail_issues, ensure_ascii=False)}\n"
+                        f"Các slide fail: {json.dumps(fail_slides, ensure_ascii=False)}"
+                    )
+                    est_rep = tracker.check_before_call(f"repair_r{repair_rounds_done}", repair_prompt)
+                    rep_res = await client.chat_completion(
+                        messages=[
+                            {"role": "system", "content": "Bạn là bộ sửa lỗi JSON Slide IR chính xác. Chỉ trả JSON gọn cho các slide fail."},
+                            {"role": "user", "content": repair_prompt},
+                        ],
+                        model=model,
+                        temperature=0.1,
+                        max_tokens=compute_artifact_max_tokens("repair", count=len(fail_indices), user_cap=effective_max_tokens),
+                        response_format={"type": "json_object"},
+                    )
+                    tracker.record_call(
+                        step=f"repair_r{repair_rounds_done}",
+                        model=rep_res.model,
+                        usage=rep_res.usage,
+                        latency_ms=rep_res.latency_ms,
+                        estimated_prompt_tokens=est_rep,
+                    )
+                    try:
+                        rep_json = extract_json_object(rep_res.content, step=f"repair_r{repair_rounds_done}")
+                        for fixed_item in rep_json.get("slides") or []:
+                            if isinstance(fixed_item, dict) and isinstance(fixed_item.get("slide_index"), int):
+                                fidx = fixed_item["slide_index"]
+                                if fidx in fail_indices:
+                                    cand_s = fixed_item.get("slide") if isinstance(fixed_item.get("slide"), dict) else fixed_item
+                                    norm_fixed = normalize_slide(cand_s, fidx)
+                                    norm_fixed["edited"] = True
+                                    if "original_slide_index" in normalized["slides"][fidx]:
+                                        norm_fixed["original_slide_index"] = normalized["slides"][fidx]["original_slide_index"]
+                                    normalized["slides"][fidx] = norm_fixed
+                    except PipelineParseError:
+                        break
+                    code_qc_report = run_code_qc(
+                        normalized,
+                        source_texts=[source_block] if prepared_reference_text else [],
+                    )
+                    normalized = code_qc_report["revised_slide_plan"]
+                    await _emit(
+                        emit_cb,
+                        "log",
+                        {"step": f"repair_r{repair_rounds_done}", "message": f"Vòng sửa AI #{repair_rounds_done} cho {len(fail_indices)} slide fail -> điểm QC mới: {code_qc_report['score']}/100"},
+                    )
+
+                qa_report = {k: v for k, v in code_qc_report.items() if k != "revised_slide_plan"}
+                qa_report["repair_rounds"] = repair_rounds_done
+                outputs["qa"] = qa_report
+                await _emit(emit_cb, "log", {"step": "code_qc", "message": code_qc_report["summary"]})
+
+            for idx, s in enumerate(normalized.get("slides") or []):
+                _check_cancel(cancel_event)
+                await _emit(
+                    emit_cb,
+                    "slide_progress",
+                    {
+                        "step": "designer",
+                        "slide_index": idx,
+                        "total_slides": len(normalized["slides"]),
+                        "slide": s,
+                        "edited": bool(s.get("edited", True)),
+                    },
+                )
+                await asyncio.sleep(0)
+
+            diff_items = compute_plan_diff(before_plan, normalized)
+            slide_plan = normalized
+            outputs["designer"] = res.content
+            outputs["designer_json"] = normalized
+            outputs["slide_plan"] = normalized
+
+            step_logs.append(
+                {
+                    "step": step,
+                    "label": step_label,
+                    "status": "completed",
+                    "latency_ms": res.latency_ms,
+                    "usage": res.usage,
+                    "slides_count": len(normalized.get("slides") or []),
+                    "diff": diff_items,
+                    "timestamp": _utc_now_iso(),
+                }
+            )
+            await _emit(emit_cb, "diff", {"step": "designer", "changes": diff_items})
+            await _emit(
+                emit_cb,
+                "step_completed",
+                {
+                    "step": step,
+                    "label": step_label,
+                    "latency_ms": res.latency_ms,
+                    "usage": res.usage,
+                    "slide_plan": normalized,
+                },
+            )
+
+        elif step == "qa":
+            parsed_qa = extract_json_object(res.content, step="qa")
+            before_plan = copy.deepcopy(slide_plan)
+            revised = parsed_qa.get("revised_slide_plan")
+            if isinstance(revised, dict) and isinstance(revised.get("slides"), list) and revised["slides"]:
+                norm_revised = normalize_slide_plan(
+                    revised,
+                    default_title=(slide_plan or {}).get("title") or title or tpl["name"],
+                    default_theme=resolved_theme,
+                    creativity=creativity_level,
+                )
+                if is_edit_mode and existing_slide_plan is not None:
+                    norm_revised = merge_selected_slides_only(
+                        existing_slide_plan,
+                        norm_revised,
+                        selected_indices,
+                        ai_permission=ai_permission,
+                        edit_regions=edit_regions,
+                        deck_locks=norm_locks,
+                    )
+                    if not norm_locks.get("lock_colors"):
+                        norm_revised["theme"] = resolved_theme
+
+                for idx, s in enumerate(norm_revised.get("slides") or []):
+                    _check_cancel(cancel_event)
+                    await _emit(
+                        emit_cb,
+                        "slide_progress",
+                        {
+                            "step": "qa",
+                            "slide_index": idx,
+                            "total_slides": len(norm_revised["slides"]),
+                            "slide": s,
+                            "edited": bool(s.get("edited", True)),
+                        },
+                    )
+                    await asyncio.sleep(0)
+
+                slide_plan = norm_revised
+                outputs["slide_plan"] = norm_revised
+
+            diff_items = compute_plan_diff(before_plan, slide_plan)
+            qa_report = {
+                "engine": "ai_qa",
+                "passed": bool(parsed_qa.get("passed", True)),
+                "score": int(parsed_qa.get("score", 90))
+                if isinstance(parsed_qa.get("score"), (int, float))
+                else 90,
+                "summary": str(parsed_qa.get("summary") or "Hoàn tất kiểm định QA.").strip(),
+                "issues": parsed_qa.get("issues") if isinstance(parsed_qa.get("issues"), list) else [],
+                "checklist": parsed_qa.get("checklist") if isinstance(parsed_qa.get("checklist"), list) else [],
+                "code_qc_score": code_qc_report["score"] if code_qc_report else None,
+            }
+            outputs["qa"] = qa_report
+
+            step_logs.append(
+                {
+                    "step": step,
+                    "label": step_label,
+                    "status": "completed",
+                    "latency_ms": res.latency_ms,
+                    "usage": res.usage,
+                    "qa_score": qa_report["score"],
+                    "issues_count": len(qa_report["issues"]),
+                    "diff": diff_items,
+                    "timestamp": _utc_now_iso(),
+                }
+            )
+            await _emit(emit_cb, "diff", {"step": "qa", "changes": diff_items})
+            await _emit(
+                emit_cb,
+                "step_completed",
+                {
+                    "step": step,
+                    "label": step_label,
+                    "latency_ms": res.latency_ms,
+                    "usage": res.usage,
+                    "qa": qa_report,
+                    "slide_plan": slide_plan,
+                },
+            )
+
+    final_diff = compute_plan_diff(before_initial_plan, slide_plan) if is_edit_mode else []
+    return {
+        "ok": True,
+        "awaiting_outline_approval": False,
+        "mode": "edit_pptx" if is_edit_mode else mode,
+        "optimization_mode": opt_mode,
+        "creativity_level": crea["id"],
+        "user_prompt": combined_user_prompt,
+        "token_strategy": token_strategy,
+        "selected_slide_indices": selected_indices,
+        "chunking": chunk_report.to_dict(include_chunks=False),
+        "chunk_cache_hits": chunk_cache_hits,
+        "steps": step_logs,
+        "outputs": {
+            "planner": outputs.get("planner", ""),
+            "analyst": outputs.get("analyst", ""),
+            "writer": outputs.get("writer", ""),
+        },
+        "before_plan": before_initial_plan,
+        "slide_plan": slide_plan,
+        "diff": final_diff,
+        "qa": qa_report,
+        "usage": tracker.to_summary(),
+    }
+
+
+@dataclass
+class PipelineJob:
+    """Theo dõi trạng thái 1 lượt chạy nền (dùng cho test/worker độc lập UI)."""
+
+    id: str
+    status: str = "queued"
+    created_at: str = field(default_factory=_utc_now_iso)
+    updated_at: str = field(default_factory=_utc_now_iso)
+    events: list[dict[str, Any]] = field(default_factory=list)
+    result: Optional[dict[str, Any]] = None
+    error: Optional[dict[str, Any]] = None
+    cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
+    task: Optional[asyncio.Task[Any]] = None
+    _done: bool = False
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "status": self.status,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+            "events_count": len(self.events),
+            "result": self.result,
+            "error": self.error,
+        }
+
+
+class JobManager:
+    """Quản lý tác vụ chạy nền không phụ thuộc web/FastAPI (dùng cho core + desktop worker)."""
+
+    def __init__(self, max_jobs: int = 30) -> None:
+        self._jobs: dict[str, PipelineJob] = {}
+        self._max_jobs = max_jobs
+
+    def get_job(self, job_id: str) -> Optional[PipelineJob]:
+        return self._jobs.get(job_id)
+
+    async def _publish(self, job: PipelineJob, event_type: str, data: dict[str, Any]) -> None:
+        evt = {
+            "id": len(job.events) + 1,
+            "event": event_type,
+            "data": data,
+            "timestamp": _utc_now_iso(),
+        }
+        job.events.append(evt)
+        job.updated_at = evt["timestamp"]
+
+    def start_job(
+        self,
+        runner: Callable[[asyncio.Event, EventCallback], Awaitable[dict[str, Any]]],
+    ) -> PipelineJob:
+        job_id = f"job_{uuid.uuid4().hex[:12]}"
+        job = PipelineJob(id=job_id, status="running")
+        self._jobs[job_id] = job
+
+        async def _emit_cb(event_type: str, data: dict[str, Any]) -> None:
+            await self._publish(job, event_type, data)
+
+        async def _driver() -> None:
+            await self._publish(
+                job, "job_started", {"job_id": job.id, "status": "running", "timestamp": _utc_now_iso()}
+            )
+            try:
+                result = await runner(job.cancel_event, _emit_cb)
+                if job.cancel_event.is_set():
+                    job.status = "cancelled"
+                    await self._publish(
+                        job, "job_cancelled", {"job_id": job.id, "message": "Đã dừng tác vụ theo yêu cầu người dùng."}
+                    )
+                else:
+                    job.status = "completed"
+                    job.result = result
+                    await self._publish(
+                        job, "job_completed", {"job_id": job.id, "status": "completed", "result": result}
+                    )
+            except (PipelineCancelledError, asyncio.CancelledError):
+                job.status = "cancelled"
+                await self._publish(
+                    job, "job_cancelled", {"job_id": job.id, "message": "Đã dừng tác vụ theo yêu cầu người dùng."}
+                )
+            except BudgetExceededError as err:
+                job.status = "budget_stopped"
+                job.error = err.to_dict()
+                await self._publish(job, "budget_exceeded", {"job_id": job.id, "error": job.error})
+            except AIClientError as err:
+                job.status = "error"
+                job.error = err.to_dict()
+                await self._publish(job, "job_error", {"job_id": job.id, "error": job.error})
+            except PipelineParseError as err:
+                job.status = "error"
+                job.error = {
+                    "code": "INVALID_PIPELINE_JSON",
+                    "step": err.step,
+                    "message": err.message,
+                    "hint": "Thử chạy lại bước này hoặc giảm temperature (0.1–0.2).",
+                    "snippet": err.raw_snippet,
+                }
+                await self._publish(job, "job_error", {"job_id": job.id, "error": job.error})
+            except Exception as exc:
+                job.status = "error"
+                job.error = {"code": "PIPELINE_ERROR", "message": str(exc)}
+                await self._publish(job, "job_error", {"job_id": job.id, "error": job.error})
+            finally:
+                job._done = True
+
+        job.task = asyncio.create_task(_driver())
+        return job
+
+    async def cancel_job(self, job_id: str) -> Optional[dict[str, Any]]:
+        job = self._jobs.get(job_id)
+        if job is None:
+            return None
+        if job._done:
+            return job.snapshot()
+        job.cancel_event.set()
+        job.status = "cancelled"
+        if job.task is not None and not job.task.done():
+            job.task.cancel()
+            try:
+                await job.task
+            except asyncio.CancelledError:
+                pass
+        return job.snapshot()
