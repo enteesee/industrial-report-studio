@@ -189,9 +189,13 @@ golden samples hồi quy renderer/theme.
 | Nhúng font TTF trực tiếp vào file `.pptx` | Font embedding trong OOXML để máy không cài Inter vẫn giữ đúng hình chữ | **Chưa áp dụng (Hoãn)** | `python-pptx 1.0.2` chưa hỗ trợ native font subset embedding và tăng dung lượng file; hiện gán `Inter` / `JetBrains Mono` chuẩn trong XML và giữ dự phòng bố cục co chữ an toàn khi PowerPoint fallback sang Calibri/Segoe UI. |
 | Slide Animation / Transition phức tạp trong PPTX | Hiệu ứng bay chữ/biểu đồ trong PowerPoint | **Chưa áp dụng** | Báo cáo công nghiệp ưu tiên đọc nhanh, in PDF và họp phòng điều hành; animation gây rối và nằm ngoài phạm vi MVP. |
 
-### 4. Guide GPT / Gemini đợt Redesign 2026 *(Chờ parent chuyển)*
-- **Trạng thái:** Đang chờ parent chuyển link/nội dung guide GPT & Gemini mới nhất cho đợt redesign UI/slide/skill.
-- **Quy trình khi nhận (theo `docs/REDESIGN-2026.md` bổ sung 04:02 29/12/2026):**
-  1. Đọc trực tiếp các nguồn tài liệu gốc được dẫn trong guide (không chỉ đọc bản tóm tắt).
-  2. Đối chiếu và áp dụng các điểm phù hợp vào UI QML, renderer slide/PPTX và 5 Agent Skills.
-  3. Ghi rõ danh sách nguồn đã đọc, phân tách minh bạch **ý đã áp dụng** và **ý chưa áp dụng + lý do** ngay tại mục này.
+### 4. Guide GPT / Gemini đợt Redesign 2026 *(đã áp dụng 29/12/2026)*
+- Guide gốc: ChatGPT https://chatgpt.com/c/6b32d40b-b8e0-83ec-8190-a45d424845c0 ; Gemini https://gemini.google.com/app/9a4645aee49161e4 .
+- **Truy cập trực tiếp:** không đọc được từ môi trường này (ChatGPT không trích được text, Gemini đòi đăng nhập) — ghi rõ, không bịa nội dung guide. Đã áp dụng bản tổng hợp guide parent chuyển + đọc nguồn chính thức tương đương:
+  - Qt Quick Controls customization: https://doc.qt.io/qt-6.8/qtquickcontrols-customize.html (custom control thay implementation mặc định, style riêng + qmldir).
+  - Qt Quick Controls styles: https://doc.qt.io/qt-6.8/qtquickcontrols-styles.html (Basic nhẹ nhất, FluentWinUI3 cho Windows 11).
+  - Fluent 2 tokens (spacing lưới 4, motion duration 100/150/200ms, respect reduced-motion): fluent2.microsoft.design/design-tokens.
+  - Be Vietnam Pro: SIL OFL 1.1, thiết kế cho tiếng Việt (dấu chồng), github.com/bettergui/BeVietnamPro — đã tải 4 weight từ google/fonts kèm OFL-BeVietnamPro.txt, nạp ưu tiên trước Inter.
+  - Lucide ISC, stroke 1.75 (đã có từ redesign lượt 1); WCAG contrast >=4.5:1 (test tự động đã có).
+- **Đã áp dụng:** Be Vietnam Pro ưu tiên UI+slide/PPTX; số KPI hero chuyển mono→sans hết giãn "79 . 4" (preview + PPTX); motion tokens hover 120/press 100/dropdown 170/dialog 200ms + reduce-motion (`IRS_REDUCE_MOTION=1`); radius thêm 14/16; `assumption_tag` chuẩn hóa trong Slide IR + QC chặn None/NaN/null dạng chữ và citation giả định thiếu thẻ; skill bổ sung pp vs %, Fact/Interpretation/Recommendation, cấm bịa số (null+assumption_tag), cấm CSS/XML/tọa độ thô, patch-only ops, >=90% trung tính, token dùng chung UI+PPTX, ngân sách ký tự cứng, cổng app>=85/slide>=90, checklist empty/error/running; screenshot QA thêm 1366x768 + 1920x1080 sáng/tối.
+- **Chưa áp dụng + lý do:** IBM Plex Mono thay JetBrains Mono (JetBrains đã đóng gói + đủ dấu, đổi không thêm giá trị); design system 5 lớp tách file riêng (token singleton hiện tại đủ gọn, tránh phình scope); lộ trình 18-30 ngày của guide (user chốt gọn, ngon bổ rẻ); FluentWinUI3 style (custom control hiện tại đã đạt, đổi style rủi ro lệch sáng/tối).

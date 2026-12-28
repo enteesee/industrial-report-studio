@@ -162,3 +162,8 @@ Mỗi slide trong dàn ý phải chọn đúng archetype và cam kết đạt **
 3. Không lặp `layout` quá 2 slide liền kề và mọi slide đều ghi rõ mật độ tối thiểu?
 4. Mọi slide đều có `[Nguồn: ...]` hoặc `[ASSUMPTION]` / `[THIẾU DỮ LIỆU]`?
 5. Độ dài đầu ra gọn (60–130 token/slide) theo đúng định dạng bảng Markdown chuẩn.
+
+## Patch-only & output contract (guide Gemini 29/12/2026)
+- Sửa slide = patch ops có phạm vi (replace_text / update_kpi / swap_layout / add_insight) trên slide đích, không tái tạo cả deck.
+- Output đúng schema JSON, không kèm CSS/XML/tọa độ; trường thiếu dữ liệu để `null` + `assumption_tag`.
+- Validate bằng code trước khi render; chỉ sửa slide fail QC, tối đa 1–2 vòng.

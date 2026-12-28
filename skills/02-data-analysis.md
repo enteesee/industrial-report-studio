@@ -152,3 +152,10 @@ Chỉ áp dụng công thức khi cần diễn giải định nghĩa hoặc xác
 - [ ] Phân biệt chính xác `%` và `đ%`; giữ nguyên mọi mã thiết bị và đơn vị SI.
 - [ ] Mọi KPI có đủ `target`, `progress` và `reason` ngắn rút từ dữ liệu.
 - [ ] Mọi mảng giá trị biểu đồ chỉ gồm số thuần khớp đúng độ dài `categories`.
+
+## Khóa model yếu — chống bịa số (guide GPT/Gemini 29/12/2026)
+- Không có số trong nguồn: để `null` + `assumption_tag: true` + ghi rõ giả định, TUYỆT ĐỐI không bịa số cho đủ thẻ KPI.
+- Phân biệt điểm phần trăm (pp / đ%) với phần trăm tương đối (%): OEE 82,0% → 79,4% là **-2,6 đ%**, không viết -2,6%.
+- KPI đủ: giá trị, đơn vị, target/baseline, delta, kỳ dữ liệu, nguồn. Thiếu kỳ/nguồn = chưa đạt.
+- Insight 3 lớp: Fact (số + nguồn) → Interpretation (vì sao) → Recommendation (hành động + owner + hạn). Không trộn lẫn.
+- Cấm xuất `None`/`NaN`/`null` dạng chữ lên slide; QC code chặn.

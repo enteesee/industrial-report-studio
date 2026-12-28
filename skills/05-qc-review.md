@@ -149,3 +149,8 @@ Trả về **DUY NHẤT một đối tượng JSON hợp lệ**:
 - [ ] `passed` chỉ bằng `true` khi `score >= 85`, mọi thành phần `>= 15` và không còn lỗi `high` chưa sửa.
 - [ ] `revised_slide_plan` giữ nguyên số lượng và thứ tự slide gốc (chỉ sửa các slide lỗi), hợp lệ Slide IR v2.0.
 - [ ] Không có lời giải thích hay markdown thừa ngoài khối JSON duy nhất.
+
+## Cổng điểm & checklist trạng thái (guide GPT/Gemini 29/12/2026)
+- Cổng nghiệm thu: app >=85/100, slide >=90/100 mới xuất; dưới cổng sửa slide fail, không xuất nửa vời.
+- Checklist trạng thái: empty / error / running đều có thông điệp rõ, không màn hình trống, không `None`/`NaN`.
+- Screenshot QA: sáng/tối × 900x600, 1366x768, 1920x1080; tương phản chữ >=4.5:1 mọi trạng thái.

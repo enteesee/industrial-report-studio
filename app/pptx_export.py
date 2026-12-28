@@ -869,7 +869,7 @@ def _render_slide_content(
                     _add_rect(slide, hx, top, hw, 0.12, fill_rgb=_hex_to_rgb(rag_hex))
                     _add_textbox(slide, hx + 0.2, top + 0.24, hw - 0.4, 0.5, str(hero.get("label") or "KPI"), font_name=font_name, font_size=Pt(13.0), color=muted_rgb, bold=True)
                     hval = f"{hero.get('value', '—')} {hero.get('unit', '')}".strip()
-                    _add_textbox(slide, hx + 0.2, top + grid_h * 0.26, hw - 0.4, grid_h * 0.38, hval, font_name=mono_font, font_size=_fit_font_size(hval, 36, max_chars=9, min_pt=20), color=text_rgb, bold=True, valign=MSO_ANCHOR.MIDDLE)
+                    _add_textbox(slide, hx + 0.2, top + grid_h * 0.26, hw - 0.4, grid_h * 0.38, hval, font_name=font_name, font_size=_fit_font_size(hval, 36, max_chars=9, min_pt=20), color=text_rgb, bold=True, valign=MSO_ANCHOR.MIDDLE)
                     if hero.get("delta"):
                         _add_textbox(slide, hx + 0.2, top + grid_h * 0.68, hw - 0.4, 0.45, str(hero["delta"]), font_name=mono_font, font_size=Pt(11.0), color=muted_rgb)
                     _add_rag_chip(slide, hx + 0.2, top + grid_h - 0.44, 1.4, 0.30, str(hero.get("rag") or "amber"), font_name=mono_font)
@@ -883,7 +883,7 @@ def _render_slide_content(
                         _add_rect(slide, rx, sy, 0.10, sub_h, fill_rgb=_hex_to_rgb(srag))
                         _add_textbox(slide, rx + 0.20, sy + 0.10, rw * 0.55, 0.36, str(skpi.get("label") or "KPI"), font_name=font_name, font_size=Pt(11.0), color=muted_rgb, bold=True)
                         sval = f"{skpi.get('value', '—')} {skpi.get('unit', '')}".strip()
-                        _add_textbox(slide, rx + 0.20, sy + 0.46, rw * 0.55, max(0.45, sub_h - 0.56), sval, font_name=mono_font, font_size=_fit_font_size(sval, 22, max_chars=12, min_pt=13), color=text_rgb, bold=True, valign=MSO_ANCHOR.MIDDLE)
+                        _add_textbox(slide, rx + 0.20, sy + 0.46, rw * 0.55, max(0.45, sub_h - 0.56), sval, font_name=font_name, font_size=_fit_font_size(sval, 22, max_chars=12, min_pt=13), color=text_rgb, bold=True, valign=MSO_ANCHOR.MIDDLE)
                         if skpi.get("delta"):
                             _add_textbox(slide, rx + rw * 0.60, sy + 0.16, rw * 0.36, 0.42, str(skpi["delta"]), font_name=mono_font, font_size=Pt(9.5), color=muted_rgb, align=PP_ALIGN.RIGHT)
                         _add_rag_chip(slide, rx + rw - 1.38, sy + sub_h - 0.38, 1.24, 0.26, str(skpi.get("rag") or "amber"), font_name=mono_font)
@@ -917,11 +917,11 @@ def _render_slide_content(
                             slide, left + card_w - 1.18, cy + 0.19, 1.04, 0.25, rag_code, font_name=mono_font,
                         )
 
-                        # Hàng 2: Giá trị chính Mono lớn
+                        # Hàng 2: Giá trị chính sans lớn (mono làm giãn số kiểu 79 . 4)
                         val_str = f"{kpi.get('value', '—')} {kpi.get('unit', '')}".strip()
                         _add_textbox(
                             slide, left + 0.14, cy + 0.56, card_w - 0.28, 0.58,
-                            val_str, font_name=mono_font,
+                            val_str, font_name=font_name,
                             font_size=_fit_font_size(val_str, 24, max_chars=10, min_pt=14),
                             color=text_rgb, bold=True, valign=MSO_ANCHOR.MIDDLE,
                         )

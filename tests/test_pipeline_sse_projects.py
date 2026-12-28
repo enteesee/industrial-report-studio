@@ -323,6 +323,10 @@ def test_pyside6_qml_desktop_offscreen_live_view_and_screenshots(tmp_path: Path,
     _grab("desktop_wide_light_1360x820.png", 1360, 820, "light", 1)
     _grab("desktop_compact_900x600.png", 900, 600, "dark", 0)
     _grab("desktop_narrow_760x560.png", 760, 560, "dark", 1)
+    _grab("desktop_1366x768_dark.png", 1366, 768, "dark", 1)
+    _grab("desktop_1366x768_light.png", 1366, 768, "light", 1)
+    _grab("desktop_1920x1080_dark.png", 1920, 1080, "dark", 1)
+    _grab("desktop_1920x1080_light.png", 1920, 1080, "light", 1)
 
     # Chụp thêm tab Cài đặt & Thư viện 6 Theme Preview + biểu đồ native
     studio.generateDemoPlan()

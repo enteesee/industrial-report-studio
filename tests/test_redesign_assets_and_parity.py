@@ -32,6 +32,10 @@ SKILLS_DIR = REPO_ROOT / "skills"
 def test_bundled_fonts_and_ofl_licenses_exist_and_load() -> None:
     """Đảm bảo Inter & JetBrains Mono đóng gói thật (TTF hợp lệ) kèm đủ file license SIL OFL 1.1."""
     required_fonts = [
+        "BeVietnamPro-Regular.ttf",
+        "BeVietnamPro-Medium.ttf",
+        "BeVietnamPro-SemiBold.ttf",
+        "BeVietnamPro-Bold.ttf",
         "Inter-Regular.ttf",
         "Inter-Medium.ttf",
         "Inter-SemiBold.ttf",
@@ -48,7 +52,7 @@ def test_bundled_fonts_and_ofl_licenses_exist_and_load() -> None:
         assert len(raw) > 50_000, f"Font quá nhỏ bất thường: {fname}"
         assert raw[:4] in (b"\x00\x01\x00\x00", b"OTTO", b"true"), f"Header TTF/OTF không hợp lệ: {fname}"
 
-    for lic_name in ("OFL-Inter.txt", "OFL-JetBrainsMono.txt"):
+    for lic_name in ("OFL-BeVietnamPro.txt", "OFL-Inter.txt", "OFL-JetBrainsMono.txt"):
         lic_path = FONTS_DIR / lic_name
         assert lic_path.exists(), f"Thiếu file license font: {lic_name}"
         lic_txt = lic_path.read_text(encoding="utf-8")
@@ -57,6 +61,7 @@ def test_bundled_fonts_and_ofl_licenses_exist_and_load() -> None:
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
     _app = QGuiApplication.instance() or QGuiApplication([])
     loaded = register_bundled_fonts()
+    assert "Be Vietnam Pro" in loaded
     assert "Inter" in loaded
     assert "JetBrains Mono" in loaded
     all_families = set(QFontDatabase.families())
@@ -106,7 +111,7 @@ def test_six_themes_wcag_contrast_chart_palettes_and_bundled_fonts() -> None:
         palette = theme.get("chart_palette") or []
         assert len(palette) >= 5, f"Theme {tid} thiếu chart_palette ≥ 5 màu"
         assert len(set(palette)) == len(palette), f"Theme {tid} có màu trùng trong chart_palette"
-        assert theme["font_family"] == "Inter"
+        assert theme["font_family"] == "Be Vietnam Pro"
         assert theme["mono_font"] == "JetBrains Mono"
 
 

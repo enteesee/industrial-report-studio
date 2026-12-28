@@ -6,7 +6,7 @@
 
 ## 1. Ảnh chụp giao diện & Thư viện Theme công nghiệp
 
-### Giao diện Desktop chuẩn 2026 (Custom QML Controls · Inter + JetBrains Mono · Lucide SVG)
+### Giao diện Desktop chuẩn 2026 (Custom QML Controls · Be Vietnam Pro + JetBrains Mono · Lucide SVG)
 
 | Chế độ Tối (1360×820 — KPI Sparkline & Prompt tự do) | Chế độ Sáng (1360×820 — Biểu đồ + Target Line + Insight Rail) |
 | :---: | :---: |
@@ -159,7 +159,7 @@ File thực thi xuất ra tại `dist\IndustrialReportStudio\IndustrialReportStu
 | Máy công ty chặn ghi file `.pptx` lên ổ đĩa | Chính sách DLP / Endpoint Security chặn đuôi `.pptx` | Ở cột phải mục **Xuất file**, chọn **ZIP chứa PPTX**. Ứng dụng dựng PPTX hoàn toàn trong RAM (`io.BytesIO`) và chỉ ghi file `.zip`. |
 | Style Reference báo API không nhận ảnh Vision | Model hoặc proxy hiện tại không hỗ trợ `image_url` | Ứng dụng tự động dùng bảng màu trích từ Pillow; kiểm tra và tinh chỉnh màu/font trực tiếp trong khung xem trước trước khi bấm **Áp phong cách**. |
 | Sửa file `.pptx` có sẵn bị mất SmartArt / animation / đối tượng OLE | Giới hạn của thư viện `python-pptx` trên các slide được vẽ lại | Chỉ chọn sửa các slide cần thay đổi (slide không chọn giữ nguyên; deck không sửa gì trả nguyên byte gốc). Cảnh báo cũng được ghi rõ trong `manifest.json` và `qa_report.md`. |
-| Font giao diện khác máy mẫu | Máy chưa cài `Inter` / `JetBrains Mono` | Đã đóng gói sẵn bộ font chính thức **Inter** (Regular/Medium/SemiBold/Bold) và **JetBrains Mono** (SIL OFL 1.1) ngay trong `app/ui/assets/fonts/` cùng bộ icon SVG **Lucide** (ISC) — tự nạp lúc khởi động, đầy đủ dấu tiếng Việt trên mọi máy. |
+| Font giao diện khác máy mẫu | Máy chưa cài font giao diện | Đã đóng gói sẵn bộ font chính thức **Be Vietnam Pro** (ưu tiên tiếng Việt), **Inter** và **JetBrains Mono** (SIL OFL 1.1) ngay trong `app/ui/assets/fonts/` cùng bộ icon SVG **Lucide** (ISC) — tự nạp lúc khởi động, đầy đủ dấu tiếng Việt trên mọi máy. |
 
 ---
 
@@ -197,11 +197,11 @@ industrial-report-studio/
 │   ├── pptx_export.py              # Xuất PPTX native & ZIP thuần RAM (+ manifest.json, qa_report.md)
 │   ├── skills_loader.py            # Quản lý Skill .md chuẩn Agent Skills (progressive disclosure)
 │   └── ui/
-│       ├── desktop.py              # Khởi chạy QQmlApplicationEngine, nạp font Inter/JetBrains Mono & LucideIconProvider
+│       ├── desktop.py              # Khởi chạy QQmlApplicationEngine, nạp font Be Vietnam Pro/Inter/JetBrains Mono & LucideIconProvider
 │       ├── bridge.py               # StudioBridge (QObject / Property / Signal / Slot + UI_PALETTES 2026)
 │       ├── workers.py              # QThread workers (Pipeline / Translate / StyleRef / API / Ingest / Export)
 │       ├── assets/
-│       │   ├── fonts/              # Inter & JetBrains Mono TTF chính thức + OFL-Inter.txt / OFL-JetBrainsMono.txt
+│       │   ├── fonts/              # Be Vietnam Pro, Inter & JetBrains Mono TTF chính thức + OFL từng bộ
 │       │   └── icons/              # 40+ Lucide SVG đơn sắc nét mảnh + LICENSE-Lucide.txt (ISC)
 │       └── qml/                    # DesignTokens, StudioDropdown/Button/Switch/Segmented/TextField/ScrollBar/Chip, Main, LeftDock, RightInspector, SlidePreview, SlideEditor, SettingsDrawer, ThemePreviewCard
 ├── skills/                         # 01..05*.md chuẩn Agent Skills (YAML frontmatter + cookbook rules)

@@ -204,6 +204,7 @@ def upgrade_slide_to_ir(
                         "source_name": str(c.get("source_name") or c.get("source") or "").strip(),
                         "locator": str(c.get("locator") or "").strip(),
                         "claim_type": str(c.get("claim_type") or "fact").strip(),  # fact | estimate | forecast | assumption
+                        "assumption_tag": bool(c.get("assumption_tag")) or str(c.get("claim_type") or "").strip() == "assumption",
                     }
                 )
             elif isinstance(c, str) and c.strip():

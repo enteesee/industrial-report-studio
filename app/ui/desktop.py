@@ -1,4 +1,4 @@
-"""Khởi chạy ứng dụng desktop PySide6 + Qt Quick/QML (Inter + JetBrains Mono đóng gói kèm OFL + Lucide SVG)."""
+"""Khởi chạy ứng dụng desktop PySide6 + Qt Quick/QML (Be Vietnam Pro + Inter + JetBrains Mono đóng gói kèm OFL + Lucide SVG)."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from PySide6.QtSvg import QSvgRenderer
 
 from app.ui.bridge import StudioBridge
 
-UI_SANS_FALLBACKS = ("Inter", "IBM Plex Sans", "Segoe UI", "DejaVu Sans", "Liberation Sans")
+UI_SANS_FALLBACKS = ("Be Vietnam Pro", "Inter", "IBM Plex Sans", "Segoe UI", "DejaVu Sans", "Liberation Sans")
 UI_MONO_FALLBACKS = ("JetBrains Mono", "IBM Plex Mono", "Consolas", "DejaVu Sans Mono", "Liberation Mono")
 
 # Ánh xạ tên icon ngắn gọn trong QML sang tên tệp SVG Lucide chuẩn
@@ -93,7 +93,7 @@ def get_assets_dir() -> Path:
 
 
 def register_bundled_fonts() -> list[str]:
-    """Nạp toàn bộ font TTF đóng gói (Inter + JetBrains Mono) vào QFontDatabase, trả về danh sách family đã nạp."""
+    """Nạp toàn bộ font TTF đóng gói (Be Vietnam Pro + Inter + JetBrains Mono) vào QFontDatabase, trả về danh sách family đã nạp."""
     fonts_dir = get_assets_dir() / "fonts"
     loaded_families: list[str] = []
     if not fonts_dir.exists():

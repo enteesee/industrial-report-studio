@@ -1,7 +1,7 @@
 pragma Singleton
 import QtQuick
 
-// Tập trung toàn bộ Design Token 2026 (Linear / Raycast × ISA-101): spacing bội 4/8, radius 6/8/10/12, type scale, motion 140ms
+// Tập trung toàn bộ Design Token 2026 (Linear / Raycast × ISA-101): spacing bội 4/8, radius 8/10/12/14/16, type scale, motion 140ms
 QtObject {
     // Spacing scale (4px base grid)
     readonly property int sp1: 4
@@ -17,6 +17,8 @@ QtObject {
     readonly property int rMd: 8
     readonly property int rLg: 10
     readonly property int rXl: 12
+    readonly property int r2xl: 14
+    readonly property int r3xl: 16
     readonly property int rPill: 999
 
     // Typography scale (Desktop 2026: body 13-14, label 11-12, title 18-22)
@@ -28,10 +30,15 @@ QtObject {
     readonly property int fsTitle: 18
     readonly property int fsHero: 22
 
-    // Motion durations (ms)
-    readonly property int animInstant: 90
-    readonly property int animFast: 140
-    readonly property int animNormal: 180
+    // Motion durations (ms) — guide GPT/Fluent 2: hover 100-140, press 80-120, dropdown 150-190, dialog 180-220
+    property bool reduceMotion: false
+    readonly property int animPress: reduceMotion ? 0 : 100
+    readonly property int animHover: reduceMotion ? 0 : 120
+    readonly property int animDropdown: reduceMotion ? 0 : 170
+    readonly property int animDialog: reduceMotion ? 0 : 200
+    readonly property int animInstant: animPress
+    readonly property int animFast: animHover
+    readonly property int animNormal: animDropdown
 
     // Control heights
     readonly property int hSm: 28

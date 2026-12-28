@@ -16,6 +16,11 @@ ApplicationWindow {
     color: studio.palette.bg
 
     // Nạp trực tiếp bộ font đóng gói chính thức (Inter + JetBrains Mono OFL 1.1) qua FontLoader
+    Component.onCompleted: DesignTokens.reduceMotion = studio.reduceMotion
+    FontLoader { source: bundledFontsUrl + "/BeVietnamPro-Regular.ttf" }
+    FontLoader { source: bundledFontsUrl + "/BeVietnamPro-Medium.ttf" }
+    FontLoader { source: bundledFontsUrl + "/BeVietnamPro-SemiBold.ttf" }
+    FontLoader { source: bundledFontsUrl + "/BeVietnamPro-Bold.ttf" }
     FontLoader { source: bundledFontsUrl + "/Inter-Regular.ttf" }
     FontLoader { source: bundledFontsUrl + "/Inter-Medium.ttf" }
     FontLoader { source: bundledFontsUrl + "/Inter-SemiBold.ttf" }

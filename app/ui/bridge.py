@@ -225,7 +225,7 @@ class StudioBridge(QObject):
         super().__init__(parent)
         self._config = load_config()
         self._ui_theme: str = self._config.ui_theme or "dark"
-        self._ui_sans_font: str = "Inter"
+        self._ui_sans_font: str = "Be Vietnam Pro"
         self._ui_mono_font: str = "JetBrains Mono"
         self._available_models: list[str] = list(SUGGESTED_MODELS)
         if self._config.model and self._config.model not in self._available_models:
@@ -386,6 +386,11 @@ class StudioBridge(QObject):
     @Property(str, notify=uiThemeChanged)
     def sansFont(self) -> str:
         return self._ui_sans_font
+
+    @Property(bool, notify=uiThemeChanged)
+    def reduceMotion(self) -> bool:
+        import os
+        return os.environ.get("IRS_REDUCE_MOTION", "").strip() in ("1", "true", "yes")
 
     @Property(str, notify=uiThemeChanged)
     def monoFont(self) -> str:

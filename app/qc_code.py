@@ -71,6 +71,21 @@ def run_code_qc(
             }
         )
 
+    # Guide Gemini: không để None/NaN lọt lên slide; số giả định phải gắn assumption_tag
+    import json as _json
+    _raw = _json.dumps(slides, ensure_ascii=False, default=str)
+    for _bad in ("None", "NaN"):
+        if f'"{_bad}"' in _raw:
+            issues.append({"slide_index": 0, "severity": "high", "category": "data",
+                           "message": f"Phát hiện giá trị {_bad} trong slide plan — phải thay bằng null + assumption_tag hoặc bỏ trường.",
+                           "fixed": False})
+    for _i, _s in enumerate(slides):
+        if isinstance(_s, dict):
+            for _c in _s.get("citations") or []:
+                if isinstance(_c, dict) and _c.get("claim_type") == "assumption" and not _c.get("assumption_tag"):
+                    issues.append({"slide_index": _i, "severity": "medium", "category": "data",
+                                   "message": "Citation giả định chưa gắn assumption_tag.", "fixed": False})
+
     combined_source = "\n".join(t for t in (source_texts or []) if t).strip()
     source_numbers = _extract_number_tokens(combined_source) if combined_source else set()
 

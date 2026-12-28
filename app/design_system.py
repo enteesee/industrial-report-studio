@@ -395,7 +395,7 @@ def import_theme_json(raw_json: str) -> dict[str, Any]:
             for c in (colors.get("chart_palette") or data.get("chart_palette") or [])
             if isinstance(c, str) and len(c.strip().lstrip("#")) == 6
         ] or ["#F07822", "#5B8DEF", "#2EB872", "#E5B43B", "#8B9CB3"],
-        "font_family": str(typo.get("font_family") or data.get("font_family") or "Inter").strip(),
+        "font_family": str(typo.get("font_family") or data.get("font_family") or "Be Vietnam Pro").strip(),
         "mono_font": str(typo.get("mono_font") or data.get("mono_font") or "JetBrains Mono").strip(),
         "base_font_size": max(10, min(18, int(typo.get("base_font_size") or data.get("base_font_size") or 13))),
     }

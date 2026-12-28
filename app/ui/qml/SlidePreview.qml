@@ -104,7 +104,7 @@ Item {
         radius: 6
         clip: true
 
-        Behavior on border.color { ColorAnimation { duration: 150 } }
+        Behavior on border.color { ColorAnimation { duration: DesignTokens.animHover } }
 
         // Dải nhấn công nghiệp tinh tế trên cùng
         Rectangle {
@@ -439,7 +439,7 @@ Item {
                                         Text {
                                             text: String(modelData.value || "—")
                                             color: root.themeText
-                                            font.family: studio.monoFont
+                                            font.family: studio.sansFont
                                             font.pixelSize: Math.round(Math.max(16, Math.min(28, 25 * root.sc)))
                                             font.weight: Font.Bold
                                             font.letterSpacing: -0.6
@@ -709,7 +709,7 @@ Item {
                                     var ch = chartObj
                                     if (!ch || !ch.categories || !ch.series || ch.series.length === 0) {
                                         ctx.fillStyle = mutedHex
-                                        ctx.font = "11px " + sansF
+                                        ctx.font = '11px "' + sansF + '"'
                                         ctx.fillText("Chưa có dữ liệu biểu đồ", 12, 24)
                                         return
                                     }
@@ -722,8 +722,8 @@ Item {
                                     var unit = String(ch.unit || "")
 
                                     // Top title + inline legend (quote font families with spaces for Qt Canvas!)
-                                    var qSans = "'" + sansF + "'"
-                                    var qMono = "'" + monoF + "'"
+                                    var qSans = '"' + sansF + '"'
+                                    var qMono = '"' + monoF + '"'
                                     var topPad = 30
                                     var legendLeft = w - 4
                                     if (ctype !== "pie") {

@@ -162,3 +162,9 @@ Trả về **DUY NHẤT một đối tượng JSON hợp lệ**:
 2. Slide đầu là `cover`, slide cuối là `conclusion` hoặc `appendix` (chế độ tạo mới).
 3. Mọi trường số (`values`, `sparkline`, `progress`, `target_value`) là kiểu số thuần; mọi hàng bảng đủ cột.
 4. Không có slide rỗng/thưa; mọi slide nội dung đủ `conclusion`, `notes`, `source` và `citations`.
+
+## Token & ngân sách độ dài (guide GPT/Gemini 29/12/2026)
+- Token màu/spacing/radius/motion dùng chung UI app + PPTX; >=90% diện tích slide trung tính, accent cam chỉ điểm nhấn/trạng thái.
+- Ngân sách cứng: title ≤75 ký tự, conclusion ≤145, bullet ≤120, KPI reason ≤78, annotation ≤110, footer nguồn ≤95. Vượt = viết lại ngắn hơn, không co chữ.
+- Chart bắt buộc: trục + đơn vị, đường/vùng target, annotation điểm bất thường, nguồn + kỳ ở footer.
+- Cấm sinh CSS/XML/tọa độ thô: chỉ chọn archetype + điền slot theo schema, Python dựng hình.
