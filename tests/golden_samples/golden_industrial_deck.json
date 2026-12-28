@@ -238,15 +238,20 @@
     {
       "layout": "risk-action",
       "variant": "matrix_table",
-      "title": "Ma trận 4 rủi ro trọng yếu & Kế hoạch CAPA hoàn tất trong 14 ngày",
-      "conclusion": "Hai rủi ro mức ĐỎ đã khóa ngân sách dự phòng và giao Owner chịu trách nhiệm nghiệm thu tại Tuần 48.",
+      "title": "Ma trận 5 rủi ro trọng yếu & Kế hoạch CAPA hoàn tất trong 14 ngày",
+      "conclusion": "Ba rủi ro ưu tiên ĐỎ đã khóa ngân sách dự phòng và giao Owner chịu trách nhiệm nghiệm thu tại Tuần 48.",
       "risks": [
-        {"risk": "Cảm biến Chuyền 2 lặp lỗi bám dầu", "impact": "Mất 19.5h sản xuất / tháng", "rag": "red", "action": "Thay cảm biến IP67 + lắp nắp chắn dầu", "owner": "Phòng Bảo trì", "deadline": "Tuần 48"},
-        {"risk": "Thiếu bạc đạn dự phòng CNC-04", "impact": "Nguy cơ dừng máy 3 tuần", "rag": "red", "action": "Đặt bổ sung 2 bộ kho chiến lược Min-Max", "owner": "Mua hàng & Kho", "deadline": "Tuần 48"},
-        {"risk": "Lệch dung sai 4% mẫu đầu ca", "impact": "Đẩy PPM lên 2,840 (>2,000)", "rag": "amber", "action": "Bổ sung chu trình hâm trục chính 6p PLC", "owner": "Kỹ thuật CNC", "deadline": "Tuần 49"},
-        {"risk": "Chờ xuất phụ tùng kho ca đêm", "impact": "Kéo MTTR lên 48p (+8p)", "rag": "amber", "action": "Bố trí tủ vật tư nhanh 24/7 tại xưởng", "owner": "Kho & Sản xuất", "deadline": "Tuần 49"}
+        {"risk": "Cảm biến Chuyền 2 lặp lỗi bám dầu", "impact": "Mất 19.5h sản xuất/tháng (46% downtime)", "rag": "red", "action": "Thay cụm cảm biến IP67 + lắp nắp chắn dầu", "owner": "Phòng Bảo trì", "deadline": "Tuần 48"},
+        {"risk": "Quá áp cụm van tỷ lệ PR-02 ca đêm", "impact": "Mất 15.5h dừng máy & 2,310 PPM phế phẩm", "rag": "red", "action": "Thay van tỷ lệ mới + gắn cảm biến nhiệt 60°C", "owner": "Bảo trì & Tự động", "deadline": "Tuần 48"},
+        {"risk": "Thiếu bạc đạn dự phòng trục CNC-04", "impact": "Nguy cơ dừng máy kéo dài 3 tuần nếu hỏng", "rag": "red", "action": "Đặt bổ sung 2 bộ tồn kho chiến lược Min-Max", "owner": "Mua hàng & Kho", "deadline": "Tuần 48"},
+        {"risk": "Lệch dung sai 4% mẫu CNC đầu ca", "impact": "Đẩy PPM CNC-04 lên 2,840 (> ngưỡng 2,000)", "rag": "amber", "action": "Nạp chu trình hâm nóng trục chính 6p vào PLC", "owner": "Kỹ thuật CNC", "deadline": "Tuần 49"},
+        {"risk": "Chờ xuất phụ tùng kho vật tư ca đêm", "impact": "Kéo MTTR lên 48p (+16p so với SLA 32p)", "rag": "amber", "action": "Bố trí tủ vật tư tiêu hao nhanh 24/7 tại xưởng", "owner": "Kho & Sản xuất", "deadline": "Tuần 49"}
       ],
-      "notes": "Kiểm định bảng rủi ro đủ 6 cột bắt buộc kèm chip RAG rõ ràng.",
+      "bullets": [
+        "Cơ chế kiểm soát CAPA: Rà soát tiến độ sáng thứ Tư hằng tuần; hạng mục ĐỎ quá hạn >48h tự động leo thang GĐ Nhà máy.",
+        "Tiêu chí đóng rủi ro: Xác nhận chạy ổn định 72h liên tục sau khắc phục với OEE ≥82.5% và PPM ≤1,800."
+      ],
+      "notes": "Kiểm định bảng rủi ro mật độ cao đủ 6 cột bắt buộc kèm tóm tắt phân bố RAG và cơ chế kiểm soát CAPA.",
       "source": "[Nguồn: capa_tracker_q4.xlsx · Ban QA & Bảo trì · DỮ LIỆU MẪU]"
     },
     {

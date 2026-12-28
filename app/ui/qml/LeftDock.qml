@@ -76,10 +76,10 @@ Rectangle {
                     radius: DesignTokens.rMd
                     property bool active: studio.reportMode === modelData.id
                     color: active
-                           ? studio.palette.surfaceRaised
-                           : (modeMa.containsMouse ? studio.palette.surfaceHover : "transparent")
+                           ? (modeMa.containsMouse ? studio.palette.selectedHoverBg : studio.palette.selectedBg)
+                           : (modeMa.pressed ? studio.palette.surfaceActive : (modeMa.containsMouse ? studio.palette.surfaceHover : "transparent"))
                     border.width: active ? 1 : 0
-                    border.color: studio.palette.border
+                    border.color: studio.palette.selectedBorder
 
                     Behavior on color { ColorAnimation { duration: DesignTokens.animFast } }
 
@@ -102,13 +102,13 @@ Rectangle {
                         IconGlyph {
                             name: modelData.icon
                             width: 15; height: 15
-                            strokeColor: parent.parent.active ? studio.palette.accent : studio.palette.textMuted
+                            strokeColor: parent.parent.active ? studio.palette.selectedAccent : studio.palette.textMuted
                             strokeWidth: parent.parent.active ? 1.9 : 1.65
                         }
                         Text {
                             Layout.fillWidth: true
                             text: modelData.label
-                            color: parent.parent.active ? studio.palette.text : studio.palette.textSecondary
+                            color: parent.parent.active ? studio.palette.selectedText : studio.palette.textSecondary
                             font.family: studio.sansFont
                             font.pixelSize: 13
                             font.weight: parent.parent.active ? Font.DemiBold : Font.Normal
@@ -193,11 +193,16 @@ Rectangle {
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 10; anchors.rightMargin: 9
-                    spacing: 8
-                    IconGlyph { name: "slide"; width: 15; height: 15; strokeColor: studio.palette.accent }
+                    anchors.leftMargin: 9; anchors.rightMargin: 8
+                    spacing: 7
+                    IconGlyph {
+                        Layout.fillWidth: false
+                        name: "slide"; width: 15; height: 15
+                        strokeColor: studio.palette.accentFg
+                    }
                     Text {
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 36
                         text: (studio.currentProject.source_pptx && studio.currentProject.source_pptx.filename) || "Mở file .pptx gốc..."
                         color: studio.palette.text
                         font.family: studio.sansFont
@@ -207,16 +212,20 @@ Rectangle {
                     }
                     Rectangle {
                         visible: studio.slidesList.length > 0
-                        height: 18; radius: 4
-                        implicitWidth: slCountTxt.implicitWidth + 8
+                        Layout.fillWidth: false
+                        Layout.minimumWidth: slCountTxt.implicitWidth + 12
+                        Layout.preferredWidth: slCountTxt.implicitWidth + 12
+                        height: 19; radius: 4
                         color: studio.palette.accentSoft
+                        border.width: 1
+                        border.color: studio.palette.accentBorder
                         Text {
                             id: slCountTxt
                             anchors.centerIn: parent
-                            text: studio.slidesList.length + " sl"
-                            color: studio.palette.accent
+                            text: studio.slidesList.length + " slide"
+                            color: studio.palette.accentFg
                             font.family: studio.monoFont
-                            font.pixelSize: 9
+                            font.pixelSize: 10
                             font.weight: Font.Bold
                         }
                     }
@@ -257,8 +266,9 @@ Rectangle {
                         }
                         Text {
                             Layout.fillWidth: true
+                            Layout.minimumWidth: 40
                             text: modelData.name || "Nguồn"
-                            color: studio.palette.text
+                            color: modelData.enabled !== false ? studio.palette.text : studio.palette.disabledText
                             font.family: studio.sansFont
                             font.pixelSize: 12
                             elide: Text.ElideRight
@@ -266,17 +276,19 @@ Rectangle {
                         Rectangle {
                             property string tag: dock.badgeForSource(modelData)
                             visible: tag.length > 0
-                            height: 17; radius: 4
-                            implicitWidth: tagLbl.implicitWidth + 8
+                            Layout.fillWidth: false
+                            Layout.minimumWidth: tagLbl.implicitWidth + 10
+                            Layout.preferredWidth: tagLbl.implicitWidth + 10
+                            height: 18; radius: 4
                             color: studio.palette.badgeBg
                             Text {
                                 id: tagLbl
                                 anchors.centerIn: parent
                                 text: parent.tag
-                                color: studio.palette.textMuted
+                                color: studio.palette.textSecondary
                                 font.family: studio.monoFont
                                 font.pixelSize: 9
-                                font.weight: Font.Medium
+                                font.weight: Font.DemiBold
                             }
                         }
                     }

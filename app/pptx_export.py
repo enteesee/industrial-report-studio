@@ -584,14 +584,15 @@ def _render_native_table(
             run.font.size = cell_pt
 
             upper_val = val.upper()
+            is_light = bool(theme.get("is_light"))
             if upper_val in ("NGUY CƠ", "RED", "ĐỎ", "CRITICAL"):
-                run.font.color.rgb = _hex_to_rgb("#F85149")
+                run.font.color.rgb = _hex_to_rgb("#B91C1C" if is_light else "#F85149")
                 run.font.bold = True
             elif upper_val in ("CẢNH BÁO", "AMBER", "VÀNG", "WARNING"):
-                run.font.color.rgb = _hex_to_rgb("#D29922")
+                run.font.color.rgb = _hex_to_rgb("#8C5200" if is_light else "#D29922")
                 run.font.bold = True
             elif upper_val in ("ĐẠT", "GREEN", "XANH", "OK"):
-                run.font.color.rgb = _hex_to_rgb("#2EA043")
+                run.font.color.rgb = _hex_to_rgb("#147236" if is_light else "#2EA043")
                 run.font.bold = True
             else:
                 run.font.color.rgb = text_rgb
@@ -1253,19 +1254,22 @@ def _render_slide_content(
             tbl = slide_data.get("table")
             if isinstance(tbl, dict) and tbl.get("headers"):
                 bullets = slide_data.get("bullets") or []
-                tbl_h = avail_h - (0.82 if bullets else 0.05)
+                rows_list = tbl.get("rows") or []
+                # Khóa chiều cao hàng gọn gàng (~0.48 in/hàng), tránh hàng bảng cao rỗng dọc
+                max_tbl_h = avail_h - (0.95 if bullets else 0.08)
+                compact_tbl_h = min(max(1.5, max_tbl_h), 0.44 + max(1, len(rows_list)) * 0.48)
                 _render_native_table(
-                    slide, m, top, cw, max(1.8, tbl_h),
-                    tbl.get("headers") or [], tbl.get("rows") or [], theme,
+                    slide, m, top, cw, compact_tbl_h,
+                    tbl.get("headers") or [], rows_list, theme,
                     table_style=settings.table_style,
                     highlight_rows=tbl.get("highlight_rows"),
                 )
                 if bullets:
-                    strip_y = top + tbl_h + 0.10
-                    strip_h = max(0.55, bottom - strip_y)
+                    strip_y = top + compact_tbl_h + 0.14
+                    strip_h = min(1.05, max(0.62, bottom - strip_y))
                     _add_rect(slide, m, strip_y, cw, strip_h, fill_rgb=surface_alt_rgb, border_rgb=border_rgb, border_pt=0.5)
                     _add_bullets_box(
-                        slide, m + 0.12, strip_y + 0.04, cw - 0.24, strip_h - 0.08, bullets,
+                        slide, m + 0.12, strip_y + 0.06, cw - 0.24, strip_h - 0.12, bullets,
                         font_name=font_name, base_pt=10.0, color=text_rgb, accent=accent_rgb, max_items=2,
                     )
             else:
@@ -1320,6 +1324,33 @@ def _render_slide_content(
         elif layout == "risk-action":
             risks = slide_data.get("risks") or []
             if risks:
+                # 1. Dải tóm tắt 4 chỉ số rủi ro gọn phía trên bảng (khớp SlidePreview.qml)
+                red_cnt = sum(1 for r in risks if str(r.get("rag") or "").lower() == "red")
+                amber_cnt = sum(1 for r in risks if str(r.get("rag") or "").lower() == "amber")
+                owner_cnt = sum(1 for r in risks if str(r.get("owner") or "").strip())
+                strip_h = 0.52
+                gap = 0.14
+                stat_w = (cw - gap * 3) / 4.0
+                stat_items = [
+                    ("TỔNG RỦI RO", f"{len(risks)} hạng mục", theme["accent_color"]),
+                    ("MỨC ĐỎ (NGUY CƠ)", f"{red_cnt} ưu tiên nóng", "#B91C1C" if theme.get("is_light") else "#EF4444"),
+                    ("MỨC VÀNG (CẢNH BÁO)", f"{amber_cnt} cần theo dõi", "#8C5200" if theme.get("is_light") else "#EAB308"),
+                    ("PHÂN CÔNG OWNER", f"{owner_cnt}/{len(risks)} đã giao chốt", "#147236" if theme.get("is_light") else "#22C55E"),
+                ]
+                for idx, (s_lbl, s_val, s_col) in enumerate(stat_items):
+                    sx = m + idx * (stat_w + gap)
+                    _add_rect(slide, sx, top, stat_w, strip_h, fill_rgb=surface_rgb, border_rgb=border_rgb, border_pt=0.75)
+                    _add_rect(slide, sx, top, 0.06, strip_h, fill_rgb=_hex_to_rgb(s_col))
+                    _add_textbox(
+                        slide, sx + 0.12, top + 0.03, stat_w - 0.18, 0.20, s_lbl,
+                        font_name=font_name, font_size=Pt(7.5), color=muted_rgb, bold=True,
+                    )
+                    _add_textbox(
+                        slide, sx + 0.12, top + 0.22, stat_w - 0.18, 0.26, s_val,
+                        font_name=mono_font, font_size=Pt(11.0), color=text_rgb, bold=True,
+                    )
+
+                # 2. Bảng ma trận rủi ro chiều cao chặt (không kéo hàng rỗng dọc)
                 headers = ["Rủi ro / Vấn đề", "Tác động", "Mức", "Hành động khắc phục", "Owner", "Hạn"]
                 rows = []
                 for r in risks[:8]:
@@ -1335,13 +1366,32 @@ def _render_slide_content(
                             str(r.get("deadline") or "chưa có dữ liệu"),
                         ]
                     )
+                tbl_top = top + strip_h + 0.12
+                bullets = slide_data.get("bullets") or [
+                    "Cơ chế kiểm soát CAPA: Rà soát sáng thứ Tư hằng tuần; hạng mục ĐỎ quá hạn >48h tự động leo thang.",
+                    "Tiêu chí đóng rủi ro: Xác nhận chạy ổn định 72h liên tục sau khắc phục đạt ngưỡng OEE & PPM mục tiêu.",
+                ]
+                max_tbl_h = max(1.6, bottom - tbl_top - 0.92)
+                compact_tbl_h = min(max_tbl_h, 0.42 + len(rows) * 0.50)
                 _render_native_table(
-                    slide, m, top, cw, avail_h - 0.05, headers, rows, theme, table_style=settings.table_style
+                    slide, m, tbl_top, cw, compact_tbl_h, headers, rows, theme, table_style=settings.table_style
                 )
+
+                # 3. Dải kiểm soát CAPA phía dưới bảng
+                gov_top = tbl_top + compact_tbl_h + 0.12
+                gov_h = min(0.95, max(0.58, bottom - gov_top))
+                if gov_h >= 0.45:
+                    _add_rect(slide, m, gov_top, cw, gov_h, fill_rgb=surface_alt_rgb, border_rgb=border_rgb, border_pt=0.5)
+                    _add_bullets_box(
+                        slide, m + 0.12, gov_top + 0.05, cw - 0.24, gov_h - 0.10,
+                        bullets, font_name=font_name, base_pt=9.8, color=text_rgb, accent=accent_rgb, max_items=2,
+                    )
             elif isinstance(slide_data.get("table"), dict) and slide_data["table"].get("headers"):
                 tbl = slide_data["table"]
+                rows_list = tbl.get("rows") or []
+                compact_tbl_h = min(avail_h - 0.05, 0.44 + max(1, len(rows_list)) * 0.50)
                 _render_native_table(
-                    slide, m, top, cw, avail_h - 0.05, tbl["headers"], tbl.get("rows") or [],
+                    slide, m, top, cw, compact_tbl_h, tbl["headers"], rows_list,
                     theme, table_style=settings.table_style,
                 )
             else:

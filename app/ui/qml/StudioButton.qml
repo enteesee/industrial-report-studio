@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Custom 2026 Button (primary | secondary | ghost | danger | accentSoft) — không dùng style Qt mặc định
+// Custom 2026 Button (primary | secondary | ghost | danger | accentSoft | success) — WCAG AA mọi trạng thái
 Item {
     id: root
     property string text: ""
@@ -17,33 +17,37 @@ Item {
     property int horizontalPadding: iconOnly ? 0 : 12
     signal clicked()
 
+    activeFocusOnTab: root.enabled
     implicitHeight: DesignTokens.hMd
     implicitWidth: iconOnly ? implicitHeight : Math.max(60, contentRow.implicitWidth + horizontalPadding * 2)
+
+    Keys.onReturnPressed: if (root.enabled) root.clicked()
+    Keys.onSpacePressed: if (root.enabled) root.clicked()
 
     property bool hovered: ma.containsMouse && root.enabled
     property bool pressed: ma.pressed && root.enabled
 
     property color bgColor: {
-        if (!root.enabled) return variant === "ghost" ? "transparent" : studio.palette.surfaceAlt
+        if (!root.enabled) return variant === "ghost" ? "transparent" : studio.palette.disabledBg
         if (variant === "primary") {
             if (pressed) return studio.palette.accentPressed
             if (hovered) return studio.palette.accentHover
             return studio.palette.accent
         }
         if (variant === "danger") {
-            if (pressed) return "#B91C1C"
-            if (hovered) return "#DC2626"
-            return studio.palette.ragRed
+            if (pressed) return studio.palette.dangerPressed
+            if (hovered) return studio.palette.dangerHover
+            return studio.palette.dangerBg
         }
         if (variant === "success") {
-            if (pressed) return "#15803D"
-            if (hovered) return "#16A34A"
-            return studio.palette.ragGreen
+            if (pressed) return studio.palette.successPressed
+            if (hovered) return studio.palette.successHover
+            return studio.palette.successBg
         }
         if (variant === "accentSoft" || active) {
-            if (pressed) return studio.palette.accentSoft
-            if (hovered) return DesignTokens.withAlpha(studio.palette.accent, studio.uiTheme === "dark" ? 0.22 : 0.16)
-            return studio.palette.accentSoft
+            if (pressed) return studio.palette.accentSoftHover
+            if (hovered) return studio.palette.selectedHoverBg
+            return studio.palette.selectedBg
         }
         if (variant === "ghost") {
             if (pressed) return studio.palette.surfaceActive
@@ -57,20 +61,32 @@ Item {
     }
 
     property color borderColor: {
-        if (!root.enabled) return variant === "ghost" ? "transparent" : studio.palette.borderSubtle
+        if (!root.enabled) return variant === "ghost" ? "transparent" : studio.palette.disabledBorder
         if (variant === "primary" || variant === "danger" || variant === "success") return "transparent"
-        if (variant === "accentSoft" || active) return studio.palette.accentBorder
+        if (variant === "accentSoft" || active) return studio.palette.selectedBorder
         if (variant === "ghost") return hovered ? studio.palette.border : "transparent"
         return hovered ? studio.palette.borderStrong : studio.palette.border
     }
 
     property color fgColor: {
-        if (!root.enabled) return studio.palette.textMuted
+        if (!root.enabled) return studio.palette.disabledText
         if (variant === "primary") return studio.palette.accentText
-        if (variant === "danger" || variant === "success") return "#FFFFFF"
-        if (variant === "accentSoft" || active) return studio.palette.accent
+        if (variant === "danger") return studio.palette.dangerText
+        if (variant === "success") return studio.palette.successText
+        if (variant === "accentSoft" || active) return studio.palette.selectedAccent
         if (variant === "ghost") return hovered ? studio.palette.text : studio.palette.textSecondary
         return studio.palette.text
+    }
+
+    // Focus ring chuẩn WCAG 2.1 SC 1.4.11 (>= 3:1)
+    Rectangle {
+        anchors.fill: parent
+        anchors.margins: -2
+        radius: root.radius + 2
+        color: "transparent"
+        border.width: root.activeFocus ? 2 : 0
+        border.color: studio.palette.focusRing
+        Behavior on border.width { NumberAnimation { duration: DesignTokens.animFast } }
     }
 
     Rectangle {
@@ -80,7 +96,6 @@ Item {
         color: root.bgColor
         border.width: root.borderColor === "transparent" ? 0 : 1
         border.color: root.borderColor
-        opacity: root.enabled ? 1.0 : 0.5
 
         Behavior on color { ColorAnimation { duration: DesignTokens.animFast; easing.type: Easing.OutCubic } }
         Behavior on border.color { ColorAnimation { duration: DesignTokens.animFast } }

@@ -21,6 +21,11 @@ Item {
 
     function ragColor(rag) {
         var r = String(rag || "amber").toLowerCase()
+        if (root.themeIsLight) {
+            if (r === "green" || r === "đạt" || r === "ok") return "#147236"
+            if (r === "red" || r === "nguy cơ" || r === "critical") return "#B91C1C"
+            return "#8C5200"
+        }
         if (r === "green" || r === "đạt" || r === "ok") return "#22C55E"
         if (r === "red" || r === "nguy cơ" || r === "critical") return "#EF4444"
         return "#EAB308"
@@ -34,8 +39,14 @@ Item {
     }
 
     function ragTint(rag, isLight) {
+        var r = String(rag || "amber").toLowerCase()
+        if (isLight) {
+            if (r === "green" || r === "đạt" || r === "ok") return "#EBF9F0"
+            if (r === "red" || r === "nguy cơ" || r === "critical") return "#FDECEC"
+            return "#FEF6DC"
+        }
         var c = Qt.color(ragColor(rag))
-        return Qt.rgba(c.r, c.g, c.b, isLight ? 0.13 : 0.18)
+        return Qt.rgba(c.r, c.g, c.b, 0.18)
     }
 
     function isNumericCell(val) {
@@ -979,7 +990,7 @@ Item {
                     }
                 }
 
-                // ---------- C. TABLE & RISK-ACTION LAYOUT (TỶ LỆ CỘT CHUẨN + FILL ĐẦY + SỐ MONO CĂN PHẢI + CHIP RAG) ----------
+                // ---------- C. TABLE & RISK-ACTION LAYOUT (MẬT ĐỘ CAO, KHÔNG HÀNG RỖNG DỌC, SUMMARY STRIP + TAKEAWAY CARDS) ----------
                 ColumnLayout {
                     id: tableLayoutRoot
                     visible: String(slideData.layout || "") === "table" || String(slideData.layout || "") === "risk-action"
@@ -993,29 +1004,128 @@ Item {
                     }
                     property var tblRows: {
                         if (isRiskMode) {
-                            return slideData.risks.slice(0, 6).map(function(r) {
+                            return slideData.risks.slice(0, 7).map(function(r) {
                                 return [r.risk || "", r.impact || "", root.ragLabel(r.rag), r.action || "", r.owner || "", r.deadline || ""]
                             })
                         }
-                        return (slideData.table && slideData.table.rows) ? slideData.table.rows.slice(0, 7) : []
+                        return (slideData.table && slideData.table.rows) ? slideData.table.rows.slice(0, 8) : []
                     }
                     property var hlRows: (slideData.table && slideData.table.highlight_rows) ? slideData.table.highlight_rows : []
 
+                    property int riskRedCount: {
+                        var c = 0
+                        var arr = slideData.risks || []
+                        for (var i = 0; i < arr.length; i++) if (String(arr[i].rag || "").toLowerCase() === "red") c++
+                        return c
+                    }
+                    property int riskAmberCount: {
+                        var c = 0
+                        var arr = slideData.risks || []
+                        for (var i = 0; i < arr.length; i++) if (String(arr[i].rag || "").toLowerCase() === "amber") c++
+                        return c
+                    }
+                    property int riskOwnerCount: {
+                        var c = 0
+                        var arr = slideData.risks || []
+                        for (var i = 0; i < arr.length; i++) if (String(arr[i].owner || "").trim().length > 0) c++
+                        return c
+                    }
+                    property var takeawayCards: {
+                        var b = slideData.bullets || []
+                        if (b.length > 0) return b.slice(0, 2)
+                        if (isRiskMode) {
+                            return [
+                                "Cơ chế kiểm soát CAPA: Rà soát tiến độ sáng thứ Tư hằng tuần; hạng mục ĐỎ quá hạn >48h tự động leo thang.",
+                                "Tiêu chí đóng rủi ro: Xác nhận chạy ổn định 72h liên tục sau khắc phục đạt ngưỡng OEE & PPM mục tiêu."
+                            ]
+                        }
+                        return []
+                    }
+
+                    // Chiều cao hàng bảng gọn gàng, tối đa 48px*sc — không kéo rỗng dọc và không cắt hàng ở 900x600
+                    property int tblHeaderH: Math.round(28 * root.sc)
+                    property int tblRowH: {
+                        var cnt = Math.max(1, tblRows.length)
+                        var maxRowH = isRiskMode ? Math.round(48 * root.sc) : Math.round(48 * root.sc)
+                        var minRowH = Math.round(22 * root.sc)
+                        var summaryH = isRiskMode ? Math.round(54 * root.sc) : 0
+                        var takeH = takeawayCards.length > 0 ? Math.round(68 * root.sc) : 0
+                        var reserve = summaryH + takeH + Math.round(22 * root.sc)
+                        var avail = Math.max(minRowH * cnt, tableLayoutRoot.height - tblHeaderH - reserve)
+                        return Math.max(minRowH, Math.min(maxRowH, Math.floor(avail / cnt)))
+                    }
+
                     function colWeight(colIdx, totalCols) {
                         if (isRiskMode) {
-                            var w = [23, 18, 10, 26, 14, 9]
+                            var w = [23, 21, 9, 25, 13, 9]
                             return colIdx < w.length ? w[colIdx] : 15
                         }
                         if (totalCols === 6) {
-                            var wt = [20, 16, 15, 16, 15, 18]
+                            var wt = [18, 16, 15, 17, 16, 18]
                             return colIdx < wt.length ? wt[colIdx] : 16
                         }
                         return 100
                     }
 
+                    // Dải tóm tắt phân bố rủi ro gọn trên đầu bảng (chỉ hiện cho risk-action, khóa chiều cao không kéo giãn)
+                    RowLayout {
+                        visible: tableLayoutRoot.isRiskMode
+                        Layout.fillWidth: true
+                        Layout.fillHeight: false
+                        Layout.preferredHeight: Math.round(48 * root.sc)
+                        Layout.maximumHeight: Math.round(52 * root.sc)
+                        spacing: Math.round(8 * root.sc)
+
+                        Repeater {
+                            model: [
+                                { k: "TỔNG RỦI RO", v: String((slideData.risks || []).length) + " hạng mục", c: root.themeAccent, bg: root.themeSurface },
+                                { k: "MỨC ĐỎ (NGUY CƠ)", v: String(tableLayoutRoot.riskRedCount) + " ưu tiên nóng", c: root.ragColor("red"), bg: root.ragTint("red", root.themeIsLight) },
+                                { k: "MỨC VÀNG (CẢNH BÁO)", v: String(tableLayoutRoot.riskAmberCount) + " cần theo dõi", c: root.ragColor("amber"), bg: root.ragTint("amber", root.themeIsLight) },
+                                { k: "PHÂN CÔNG OWNER", v: tableLayoutRoot.riskOwnerCount + "/" + Math.max(1, (slideData.risks || []).length) + " đã giao chốt", c: root.ragColor("green"), bg: root.ragTint("green", root.themeIsLight) }
+                            ]
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                radius: 5
+                                color: modelData.bg
+                                border.width: 1
+                                border.color: root.themeBorder
+                                Rectangle {
+                                    anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.left: parent.left
+                                    width: 3; radius: 1.5; color: modelData.c
+                                }
+                                RowLayout {
+                                    anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 8; spacing: 6
+                                    ColumnLayout {
+                                        Layout.fillWidth: true; spacing: 1
+                                        Text {
+                                            text: modelData.k
+                                            color: root.themeMuted
+                                            font.family: studio.sansFont
+                                            font.pixelSize: Math.max(7.5, Math.round(8.2 * root.sc))
+                                            font.weight: Font.Bold
+                                            font.letterSpacing: 0.4
+                                            elide: Text.ElideRight
+                                        }
+                                        Text {
+                                            text: modelData.v
+                                            color: root.themeText
+                                            font.family: studio.monoFont
+                                            font.pixelSize: Math.max(9.5, Math.round(11.5 * root.sc))
+                                            font.weight: Font.Bold
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Khung bảng mật độ chặt (kích thước khớp số hàng thực, không kéo rỗng dọc)
                     Rectangle {
                         Layout.fillWidth: true
-                        Layout.fillHeight: true
+                        Layout.fillHeight: false
+                        Layout.preferredHeight: tableLayoutRoot.tblHeaderH + tableLayoutRoot.tblRows.length * tableLayoutRoot.tblRowH + 2
                         radius: 6
                         color: root.themeSurface
                         border.width: 1
@@ -1029,10 +1139,10 @@ Item {
                             // Header row with exact column weight alignment
                             Rectangle {
                                 Layout.fillWidth: true
-                                height: Math.round(32 * root.sc)
+                                Layout.preferredHeight: tableLayoutRoot.tblHeaderH
                                 color: root.themeSurfaceAlt
                                 RowLayout {
-                                    anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12; spacing: 8
+                                    anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12; spacing: 14
                                     Repeater {
                                         model: tableLayoutRoot.tblHeaders
                                         Item {
@@ -1051,7 +1161,7 @@ Item {
                                                 text: String(modelData)
                                                 color: index === 0 ? root.themeAccent : root.themeMuted
                                                 font.family: studio.sansFont
-                                                font.pixelSize: Math.max(8.5, Math.round(10.2 * root.sc))
+                                                font.pixelSize: Math.max(8.5, Math.round(10.0 * root.sc))
                                                 font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
@@ -1061,12 +1171,12 @@ Item {
                                 Rectangle { anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; height: 1; color: root.themeBorder }
                             }
 
-                            // Data rows fill vertical height cleanly without dead box at bottom
+                            // Data rows: chiều cao chặt gọn, dễ quét theo hàng ngang
                             Repeater {
                                 model: tableLayoutRoot.tblRows
                                 Rectangle {
                                     Layout.fillWidth: true
-                                    Layout.fillHeight: true
+                                    Layout.preferredHeight: tableLayoutRoot.tblRowH
                                     property int rowIdx: index
                                     property bool isHl: {
                                         var hl = tableLayoutRoot.hlRows
@@ -1083,11 +1193,11 @@ Item {
                                     Rectangle {
                                         visible: parent.isHl
                                         anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.left: parent.left
-                                        width: 3; color: "#EF4444"
+                                        width: 3; color: root.ragColor("red")
                                     }
 
                                     RowLayout {
-                                        anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12; spacing: 8
+                                        anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12; spacing: 14
                                         Repeater {
                                             model: modelData
                                             Item {
@@ -1104,14 +1214,14 @@ Item {
                                                     anchors.verticalCenter: parent.verticalCenter
                                                     height: Math.round(20 * root.sc)
                                                     radius: 4
-                                                    implicitWidth: stLbl.implicitWidth + 14
+                                                    implicitWidth: stLbl.implicitWidth + 12
                                                     color: root.ragTint(root.statusRag(parent.cellStr), root.themeIsLight)
                                                     Text {
                                                         id: stLbl; anchors.centerIn: parent
                                                         text: parent.parent.cellStr
                                                         color: root.ragColor(root.statusRag(parent.parent.cellStr))
                                                         font.family: studio.monoFont
-                                                        font.pixelSize: Math.max(7.5, Math.round(8.8 * root.sc))
+                                                        font.pixelSize: Math.max(7.5, Math.round(8.6 * root.sc))
                                                         font.weight: Font.Bold
                                                     }
                                                 }
@@ -1124,10 +1234,11 @@ Item {
                                                     text: parent.cellStr
                                                     color: root.themeText
                                                     font.family: parent.isNum ? studio.monoFont : studio.sansFont
-                                                    font.pixelSize: Math.max(8.5, Math.round(10.5 * root.sc))
+                                                    font.pixelSize: Math.max(8.5, Math.round(10.2 * root.sc))
                                                     font.weight: index === 0 ? Font.DemiBold : Font.Normal
                                                     wrapMode: parent.isNum ? Text.NoWrap : Text.WordWrap
                                                     maximumLineCount: 2
+                                                    lineHeight: 1.18
                                                     elide: Text.ElideRight
                                                 }
                                             }
@@ -1140,30 +1251,54 @@ Item {
                         }
                     }
 
-                    // Bottom takeaway strip for table / risk-action
-                    Rectangle {
-                        visible: (slideData.bullets || []).length > 0 || tableLayoutRoot.isRiskMode
+                    // Dải thẻ nhận định & kiểm soát CAPA 2 cột phía dưới bảng (cân đối chiều dọc, giàu thông tin)
+                    RowLayout {
+                        visible: tableLayoutRoot.takeawayCards.length > 0
                         Layout.fillWidth: true
-                        implicitHeight: Math.round(34 * root.sc)
-                        radius: 5
-                        color: root.themeSurfaceAlt
-                        border.width: 1; border.color: root.themeBorder
-                        RowLayout {
-                            anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12; spacing: 8
-                            Rectangle { width: 6; height: 6; radius: 3; color: root.themeAccent }
-                            Text {
+                        Layout.fillHeight: false
+                        Layout.preferredHeight: Math.round(62 * root.sc)
+                        Layout.maximumHeight: Math.round(78 * root.sc)
+                        spacing: Math.round(8 * root.sc)
+
+                        Repeater {
+                            model: tableLayoutRoot.takeawayCards
+                            Rectangle {
                                 Layout.fillWidth: true
-                                text: (slideData.bullets || []).length > 0
-                                      ? (slideData.bullets || []).join("   •   ")
-                                      : "Kiểm soát tiến độ CAPA: Rà soát hằng tuần vào sáng thứ Tư, tự động leo thang khi quá hạn > 48 giờ."
-                                color: root.themeText
-                                font.family: studio.sansFont
-                                font.pixelSize: Math.max(8.5, Math.round(10.2 * root.sc))
-                                font.weight: Font.Medium
-                                elide: Text.ElideRight
+                                Layout.fillHeight: true
+                                radius: 5
+                                color: root.themeSurfaceAlt
+                                border.width: 1; border.color: root.themeBorder
+                                RowLayout {
+                                    anchors.fill: parent; anchors.margins: Math.round(9 * root.sc); spacing: 8
+                                    Rectangle {
+                                        width: 18; height: 18; radius: 4; Layout.alignment: Qt.AlignTop
+                                        color: DesignTokens.withAlpha(root.themeAccent, root.themeIsLight ? 0.14 : 0.2)
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "0" + (index + 1)
+                                            color: root.themeAccent
+                                            font.family: studio.monoFont; font.pixelSize: 9; font.weight: Font.Bold
+                                        }
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        Layout.alignment: Qt.AlignVCenter
+                                        text: String(modelData)
+                                        color: root.themeText
+                                        font.family: studio.sansFont
+                                        font.pixelSize: Math.max(8.5, Math.round(10.0 * root.sc))
+                                        font.weight: Font.Medium
+                                        wrapMode: Text.WordWrap
+                                        maximumLineCount: 3
+                                        lineHeight: 1.25
+                                        elide: Text.ElideRight
+                                    }
+                                }
                             }
                         }
                     }
+
+                    Item { Layout.fillHeight: true }
                 }
 
                 // ---------- D. PROCESS LAYOUT (CÁC BƯỚC + MŨI TÊN CHUYỂN + SLA) ----------
@@ -1369,16 +1504,33 @@ Item {
                                     Text {
                                         Layout.fillWidth: true
                                         text: modelData.detail || ""
-                                        color: root.themeText; opacity: 0.85; font.family: studio.sansFont
-                                        font.pixelSize: Math.max(9.5, Math.round(11.2 * root.sc)); wrapMode: Text.WordWrap; lineHeight: 1.4
+                                        color: root.themeText; opacity: 0.88; font.family: studio.sansFont
+                                        font.pixelSize: Math.max(9.5, Math.round(11.0 * root.sc)); wrapMode: Text.WordWrap; lineHeight: 1.4
                                     }
                                     Item { Layout.fillHeight: true }
-                                    // Progress bar mốc gate ở đáy thẻ
-                                    Rectangle {
-                                        Layout.fillWidth: true; height: 4; radius: 2; color: root.themeSurfaceAlt
+                                    // Thanh tiến độ & mức sẵn sàng Gate ở đáy thẻ
+                                    ColumnLayout {
+                                        Layout.fillWidth: true; spacing: 4
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            Text {
+                                                text: "Mức sẵn sàng Gate"
+                                                color: root.themeMuted; font.family: studio.sansFont
+                                                font.pixelSize: Math.max(8, Math.round(8.8 * root.sc))
+                                            }
+                                            Item { Layout.fillWidth: true }
+                                            Text {
+                                                text: String(modelData.rag) === "green" ? "100%" : (String(modelData.rag) === "red" ? "35%" : "68%")
+                                                color: root.ragColor(modelData.rag); font.family: studio.monoFont
+                                                font.pixelSize: Math.max(8, Math.round(9.0 * root.sc)); font.weight: Font.Bold
+                                            }
+                                        }
                                         Rectangle {
-                                            width: parent.width * (String(modelData.rag) === "green" ? 1.0 : (String(modelData.rag) === "red" ? 0.35 : 0.68))
-                                            height: parent.height; radius: 2; color: root.ragColor(modelData.rag)
+                                            Layout.fillWidth: true; height: 5; radius: 2.5; color: root.themeSurfaceAlt
+                                            Rectangle {
+                                                width: parent.width * (String(modelData.rag) === "green" ? 1.0 : (String(modelData.rag) === "red" ? 0.35 : 0.68))
+                                                height: parent.height; radius: 2.5; color: root.ragColor(modelData.rag)
+                                            }
                                         }
                                     }
                                 }

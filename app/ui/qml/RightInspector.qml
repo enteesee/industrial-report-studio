@@ -97,8 +97,8 @@ Rectangle {
                         Text { text: "Theme"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium; Layout.fillWidth: true }
                         Text {
                             text: "Thư viện"
-                            color: studio.palette.accent
-                            font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium
+                            color: studio.palette.accentFg
+                            font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.DemiBold
                             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: insp.requestOpenSettings(1) }
                         }
                     }
@@ -329,7 +329,7 @@ Rectangle {
                         color: studio.palette.accentSoft; border.width: 1; border.color: studio.palette.accentBorder
                         ColumnLayout {
                             anchors.fill: parent; anchors.margins: 8; spacing: 5
-                            Text { text: "Duyệt dàn ý"; color: studio.palette.accent; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Bold }
+                            Text { text: "Duyệt dàn ý"; color: studio.palette.accentFg; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Bold }
                             ScrollView {
                                 Layout.fillWidth: true; Layout.fillHeight: true
                                 TextArea {

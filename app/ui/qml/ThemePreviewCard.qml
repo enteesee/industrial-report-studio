@@ -9,9 +9,11 @@ Rectangle {
     signal clicked()
 
     radius: DesignTokens.rMd
-    color: selected ? studio.palette.accentSoft : (ma.containsMouse ? studio.palette.surfaceHover : studio.palette.surfaceRaised)
+    color: selected
+           ? (ma.containsMouse ? studio.palette.selectedHoverBg : studio.palette.selectedBg)
+           : (ma.containsMouse ? studio.palette.surfaceHover : studio.palette.surfaceRaised)
     border.width: selected ? 1.5 : 1
-    border.color: selected ? studio.palette.accent : (ma.containsMouse ? studio.palette.borderStrong : studio.palette.border)
+    border.color: selected ? studio.palette.selectedBorder : (ma.containsMouse ? studio.palette.borderStrong : studio.palette.border)
     implicitHeight: 96
 
     Behavior on border.color { ColorAnimation { duration: DesignTokens.animFast } }
@@ -97,7 +99,7 @@ Rectangle {
             Text {
                 Layout.fillWidth: true
                 text: themeData.name || themeData.id || ""
-                color: studio.palette.text
+                color: selected ? studio.palette.selectedText : studio.palette.text
                 font.family: studio.sansFont
                 font.pixelSize: 11
                 font.weight: selected ? Font.DemiBold : Font.Medium
@@ -108,7 +110,7 @@ Rectangle {
                 visible: card.selected
                 name: "check"
                 width: 13; height: 13
-                strokeColor: studio.palette.accent
+                strokeColor: studio.palette.selectedAccent
                 strokeWidth: 2.2
             }
         }

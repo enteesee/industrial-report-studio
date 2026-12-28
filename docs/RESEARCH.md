@@ -110,3 +110,88 @@ giới hạn đo được, few-shot tốt/xấu, anti-pattern, checklist; bướ
 JSON bằng code sửa tối đa 1–2 vòng; QC code 0 token trước critic Qwen chấm
 rubric chỉ sửa slide điểm thấp; temperature thấp cho cấu trúc/dịch/số liệu;
 golden samples hồi quy renderer/theme.
+
+---
+
+## Redesign Desktop 2026 — Nghiên cứu UI, Root Cause & Nguồn đã đọc (29/12/2026)
+
+### 1. Phân tích nguyên nhân gốc (Root Cause) bản cũ
+1. **Không đóng gói font trong repo:** máy đích thiếu Inter/JetBrains Mono rơi về
+   DejaVu Sans / DejaVu Sans Mono nên chữ thiếu tinh tế, khoảng cách số lệch.
+2. **Dùng control Qt mặc định:** `ComboBox`, `CheckBox`, `ScrollBar` mặc định có
+   mũi tên thô, popup cũ kiểu 2020, thiếu trạng thái hover/pressed/focus mượt.
+3. **Bề mặt phẳng & thiếu phân tầng sáng:** lạm dụng viền cứng đồng đều mọi chỗ
+   thay vì phân lớp `bg → surface → surfaceRaised` bằng chênh sáng tinh tế.
+4. **Khoảng trống chết & mất cân đối bố cục:** cột phải rỗng nửa dưới; slide
+   preview letterbox lớn; bảng `risk-action` / `table` ít hàng bị kéo giãn dọc
+   tạo hàng cao rỗng.
+5. **Thẻ KPI & Slide mẫu mỏng thông tin:** KPI chỉ có số + delta thiếu mục tiêu,
+   sparkline, mức bám ngưỡng, nguyên nhân; biểu đồ thiếu annotation & nhãn trực
+   tiếp; skill chỉ 34–84 dòng thiếu tiêu chuẩn mật độ và rubric đo được.
+6. **Lỗi tương phản Light Mode & trạng thái tương tác (QC lượt 1→2):** nút/mục
+   đang chọn hoặc màu cam/vàng RAG trên nền sáng rơi xuống dưới ngưỡng WCAG AA
+   4.5:1 (ví dụ `#FFFFFF` trên `#D95D14` chỉ 3.80:1, `#CA8A04` trên `#FEF9E7`
+   chỉ 2.79:1, chữ disabled dùng `opacity: 0.5` làm giảm tương phản xuống ~2:1).
+
+### 2. Nguồn tài liệu đã đọc & tham chiếu kỹ thuật
+- **Linear & Raycast Design System / Design Tokens (Desktop Utility 2026):**
+  - Nguồn tham chiếu: https://linear.app/method , https://linear.style ,
+    https://www.raycast.com/blog , nguyên lý phân lớp bề mặt (surface elevation),
+    hệ lưới spacing bội 4/8px, bo góc nhất quán 6/8/10/12px, typography Inter
+    400/500/600 với heading tracking âm nhẹ, một màu nhấn tiết chế, motion ngắn
+    120–180ms ease-out, hover/pressed/selected/focus rõ ràng.
+- **Qt Quick / PySide6 Custom Controls & Styling:**
+  - Nguồn tham chiếu: https://doc.qt.io/qt-6/qtquickcontrols-customize.html ,
+    https://doc.qt.io/qt-6/qtquick-visualcanvas-topic.html ,
+    https://doc.qt.io/qt-6/qquickimageprovider.html — xây dựng `DesignTokens`
+    singleton, custom component từ `Item`/`Rectangle`/`MouseArea`/`Popup` thay
+    hoàn toàn control mặc định, `QQuickImageProvider` kết hợp `QSvgRenderer`
+    render icon SVG đơn sắc nét ở mọi mức HiDPI, và chiến lược đổ bóng nhẹ bằng
+    lớp `Rectangle` alpha tương thích 100% cả software renderer offscreen.
+- **Typography nguồn mở đóng gói kèm giấy phép (SIL OFL 1.1):**
+  - **Inter** (Rasmus Andersson — SIL Open Font License 1.1):
+    https://rsms.me/inter/ · https://github.com/rsms/inter — đóng gói 4 weight
+    (`Regular`, `Medium`, `SemiBold`, `Bold`) đủ dấu tiếng Việt tại
+    `app/ui/assets/fonts/` kèm `OFL-Inter.txt`.
+  - **JetBrains Mono** (JetBrains — SIL Open Font License 1.1):
+    https://www.jetbrains.com/lp/mono/ · https://github.com/JetBrains/JetBrainsMono
+    — đóng gói 4 weight cho số liệu, bảng, mã PLC, token meter kèm
+    `OFL-JetBrainsMono.txt`.
+- **Bộ biểu tượng đơn sắc Lucide (ISC License):**
+  - Nguồn: https://lucide.dev · https://github.com/lucide-icons/lucide (ISC
+    License, kế thừa Feather Icons MIT) — đóng gói 38+ file SVG nét mảnh 1.75px
+    tại `app/ui/assets/icons/` kèm `LICENSE-Lucide.txt`, thay toàn bộ ký tự/glyph
+    chữ thô trong giao diện.
+- **Data Storytelling & Thiết kế KPI / Biểu đồ / Bảng điều hành:**
+  - Nguồn tham chiếu: Cole Nussbaumer Knaflic (*Storytelling with Data*,
+    https://www.storytellingwithdata.com/blog ), Stephen Few (*Information
+    Dashboard Design* — bullet graph, sparkline, bảng mật độ cao,
+    https://www.perceptualedge.com/ ), nguyên tắc Kim tự tháp (Action Title nêu
+    kết luận định lượng trước, chứng cứ theo sau) kết hợp ISA-101 High-Performance
+    HMI (màu bão hòa chỉ dùng cho ngoại lệ/RAG).
+- **Chuẩn tương phản WCAG 2.1 AA (W3C):**
+  - Nguồn: https://www.w3.org/WAI/WCAG21/Understanding/contrast-minimum.html
+    (SC 1.4.3: chữ thường ≥ 4.5:1, chữ lớn ≥ 3.0:1) và
+    https://www.w3.org/WAI/WCAG21/Understanding/non-text-contrast.html
+    (SC 1.4.11: focus ring, viền chọn & thành phần UI ≥ 3.0:1).
+
+### 3. Phân biệt ý đã áp dụng vs chưa áp dụng (+ lý do)
+
+| Nhóm | Ý tưởng / Kỹ thuật | Trạng thái | Lý do / Ghi chú triển khai |
+|---|---|---|---|
+| Design Tokens | Singleton `DesignTokens.qml` (spacing 4/8, radius 6/8/10/12, type scale, motion 90–180ms) + bảng màu `UI_PALETTES` tách riêng token trạng thái (`selected*`, `disabled*`, `accentFg`, `focusRing`, `danger*`, `success*`) | **Đã áp dụng** | Đảm bảo nhất quán toàn app và kiểm định WCAG AA tự động bằng pytest cho mọi cặp màu sáng/tối. |
+| Font & Icon | Đóng gói Inter + JetBrains Mono (SIL OFL 1.1) + 38 SVG Lucide (ISC), nạp qua `QFontDatabase` + `FontLoader` + `LucideIconProvider`, đóng gói kèm trong PyInstaller spec | **Đã áp dụng** | Loại bỏ hoàn toàn lỗi fallback DejaVu Sans trên máy công ty không cài font ngoài. |
+| Custom Controls | Thay hoàn toàn ComboBox, Switch, Button, Chip, Segmented, TextField, ScrollBar bằng component QML riêng kèm hover/pressed/selected/disabled/focus ring | **Đã áp dụng** | Loại bỏ giao diện Qt cũ; đạt WCAG AA ở cả hai chế độ sáng/tối và kiểm chứng bằng ảnh cận cảnh. |
+| Data Storytelling | Action Title, KPI card giàu ngữ cảnh (giá trị + delta + mục tiêu + sparkline + thanh bám ngưỡng + nguyên nhân), biểu đồ có annotation + đường mục tiêu + nhãn trực tiếp + insight rail, bảng/risk-action mật độ chặt có dải tóm tắt RAG + thẻ kiểm soát CAPA | **Đã áp dụng** | Đồng nhất mật độ giữa `SlidePreview.qml` và `app/pptx_export.py` (native editable shapes/charts/tables). |
+| Agent Skills | Viết lại 5 skill `.md` sâu 150–300 dòng/skill theo progressive disclosure (lõi gọn + chi tiết từng bước, ví dụ tốt/xấu, rubric QC đo được) | **Đã áp dụng** | Giúp model yếu (Qwen 3.8 Flash) tạo slide giàu ngữ cảnh mà vẫn tiết kiệm token. |
+| Hiệu ứng GPU nặng (`MultiEffect` / Backdrop Blur / Glassmorphism) | Làm mờ nền kiểu acrylic/glass phía sau popup/panel | **Chưa áp dụng** | Tắt có chủ đích để giữ tốc độ mượt và tương thích 100% khi chạy offscreen (`QT_QUICK_BACKEND=software`) hoặc máy tính xưởng/VDI không có GPU rời; thay bằng đổ bóng mềm phân lớp nhẹ. |
+| Command Palette (`Ctrl+K`) kiểu Raycast | Hộp tìm lệnh toàn cục dạng modal overlay | **Chưa áp dụng (Hoãn)** | Prompt Bar trung tâm + thanh công cụ gọn + phím tắt `Ctrl+S/Z/Y/Enter` đã phủ 100% luồng chính; thêm `Ctrl+K` lúc này gây dư thừa UI so với quy mô tính năng. |
+| Nhúng font TTF trực tiếp vào file `.pptx` | Font embedding trong OOXML để máy không cài Inter vẫn giữ đúng hình chữ | **Chưa áp dụng (Hoãn)** | `python-pptx 1.0.2` chưa hỗ trợ native font subset embedding và tăng dung lượng file; hiện gán `Inter` / `JetBrains Mono` chuẩn trong XML và giữ dự phòng bố cục co chữ an toàn khi PowerPoint fallback sang Calibri/Segoe UI. |
+| Slide Animation / Transition phức tạp trong PPTX | Hiệu ứng bay chữ/biểu đồ trong PowerPoint | **Chưa áp dụng** | Báo cáo công nghiệp ưu tiên đọc nhanh, in PDF và họp phòng điều hành; animation gây rối và nằm ngoài phạm vi MVP. |
+
+### 4. Guide GPT / Gemini đợt Redesign 2026 *(Chờ parent chuyển)*
+- **Trạng thái:** Đang chờ parent chuyển link/nội dung guide GPT & Gemini mới nhất cho đợt redesign UI/slide/skill.
+- **Quy trình khi nhận (theo `docs/REDESIGN-2026.md` bổ sung 04:02 29/12/2026):**
+  1. Đọc trực tiếp các nguồn tài liệu gốc được dẫn trong guide (không chỉ đọc bản tóm tắt).
+  2. Đối chiếu và áp dụng các điểm phù hợp vào UI QML, renderer slide/PPTX và 5 Agent Skills.
+  3. Ghi rõ danh sách nguồn đã đọc, phân tách minh bạch **ý đã áp dụng** và **ý chưa áp dụng + lý do** ngay tại mục này.

@@ -17,6 +17,7 @@ Item {
     property int popupMinWidth: 0
     signal activated(int index)
 
+    activeFocusOnTab: root.enabled
     implicitHeight: compact ? 30 : 36
     implicitWidth: 180
 
@@ -43,18 +44,32 @@ Item {
 
     readonly property string displayText: _labelOf(_itemAt(currentIndex))
 
+    // Focus ring chuẩn WCAG 2.1 SC 1.4.11
+    Rectangle {
+        anchors.fill: parent
+        anchors.margins: -2
+        radius: DesignTokens.rMd + 2
+        color: "transparent"
+        border.width: root.activeFocus ? 2 : 0
+        border.color: studio.palette.focusRing
+        Behavior on border.width { NumberAnimation { duration: DesignTokens.animFast } }
+    }
+
     Rectangle {
         id: trigger
         anchors.fill: parent
         radius: DesignTokens.rMd
         color: {
+            if (!root.enabled) return studio.palette.disabledBg
             if (root.ghost) return (popup.opened || triggerMa.containsMouse) ? studio.palette.surfaceHover : "transparent"
             if (popup.opened) return studio.palette.surfaceActive
             if (triggerMa.containsMouse) return studio.palette.surfaceHover
             return studio.palette.surfaceAlt
         }
         border.width: root.ghost ? (popup.opened ? 1 : 0) : 1
-        border.color: popup.opened ? studio.palette.accent : (triggerMa.containsMouse ? studio.palette.borderStrong : studio.palette.border)
+        border.color: !root.enabled
+                      ? studio.palette.disabledBorder
+                      : (popup.opened ? studio.palette.focusRing : (triggerMa.containsMouse ? studio.palette.borderStrong : studio.palette.border))
 
         Behavior on color { ColorAnimation { duration: DesignTokens.animFast } }
         Behavior on border.color { ColorAnimation { duration: DesignTokens.animFast } }
@@ -78,17 +93,17 @@ Item {
             Text {
                 Layout.fillWidth: true
                 text: root.displayText
-                color: root.ghost ? studio.palette.textSecondary : studio.palette.text
+                color: !root.enabled ? studio.palette.disabledText : (root.ghost ? studio.palette.textSecondary : studio.palette.text)
                 font.family: studio.sansFont
                 font.pixelSize: root.compact ? 11 : 12
-                font.weight: root.ghost ? Font.Medium : Font.Medium
+                font.weight: Font.Medium
                 elide: Text.ElideRight
             }
 
             Text {
                 visible: root.trailingText.length > 0
                 text: root.trailingText
-                color: studio.palette.textMuted
+                color: !root.enabled ? studio.palette.disabledText : studio.palette.textMuted
                 font.family: studio.monoFont
                 font.pixelSize: 10
             }
@@ -97,7 +112,7 @@ Item {
                 name: "chevron-down"
                 width: 13
                 height: 13
-                strokeColor: popup.opened ? studio.palette.accent : studio.palette.textMuted
+                strokeColor: !root.enabled ? studio.palette.disabledText : (popup.opened ? studio.palette.accentFg : studio.palette.textMuted)
                 rotation: popup.opened ? 180 : 0
                 Behavior on rotation { NumberAnimation { duration: DesignTokens.animFast; easing.type: Easing.OutCubic } }
             }
@@ -164,7 +179,11 @@ Item {
                 height: 32
                 radius: DesignTokens.rSm
                 property bool isCur: index === root.currentIndex
-                color: itemMa.containsMouse ? studio.palette.surfaceHover : (isCur ? studio.palette.accentSoft : "transparent")
+                color: isCur
+                       ? (itemMa.containsMouse ? studio.palette.selectedHoverBg : studio.palette.selectedBg)
+                       : (itemMa.containsMouse ? studio.palette.surfaceHover : "transparent")
+                border.width: isCur ? 1 : 0
+                border.color: studio.palette.selectedBorder
 
                 Behavior on color { ColorAnimation { duration: DesignTokens.animInstant } }
 
@@ -186,7 +205,7 @@ Item {
                     Text {
                         Layout.fillWidth: true
                         text: root._labelOf(modelData)
-                        color: isCur ? studio.palette.accent : studio.palette.text
+                        color: isCur ? studio.palette.selectedAccent : studio.palette.text
                         font.family: studio.sansFont
                         font.pixelSize: 12
                         font.weight: isCur ? Font.DemiBold : Font.Normal
@@ -207,7 +226,7 @@ Item {
                         name: "check"
                         width: 13
                         height: 13
-                        strokeColor: studio.palette.accent
+                        strokeColor: studio.palette.selectedAccent
                         strokeWidth: 2.0
                     }
                 }

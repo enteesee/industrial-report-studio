@@ -338,7 +338,7 @@ ApplicationWindow {
                             Text {
                                 visible: !win.isCompactWindow
                                 text: studio.isRunning ? ("Đang chạy: " + studio.currentStep) : "Live view"
-                                color: studio.isRunning ? studio.palette.accent : studio.palette.textMuted
+                                color: studio.isRunning ? studio.palette.accentFg : studio.palette.textMuted
                                 font.family: studio.sansFont
                                 font.pixelSize: 11
                             }
@@ -400,14 +400,14 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         height: win.isCompactWindow ? 40 : 44
 
-                        // Focus ring halo
+                        // Focus ring chuẩn WCAG 2.1 SC 1.4.11
                         Rectangle {
                             anchors.fill: parent
                             anchors.margins: -2
                             radius: DesignTokens.rLg + 2
                             color: "transparent"
                             border.width: freePromptInput.activeFocus ? 2 : 0
-                            border.color: DesignTokens.withAlpha(studio.palette.accent, 0.25)
+                            border.color: studio.palette.focusRing
                             Behavior on border.width { NumberAnimation { duration: DesignTokens.animFast } }
                         }
 
@@ -416,7 +416,7 @@ ApplicationWindow {
                             radius: DesignTokens.rLg
                             color: studio.palette.surfaceRaised
                             border.width: 1
-                            border.color: freePromptInput.activeFocus ? studio.palette.accent : studio.palette.border
+                            border.color: freePromptInput.activeFocus ? studio.palette.focusRing : studio.palette.border
                             Behavior on border.color { ColorAnimation { duration: DesignTokens.animFast } }
 
                             RowLayout {
@@ -428,7 +428,7 @@ ApplicationWindow {
                                 IconGlyph {
                                     name: "terminal"
                                     width: 15; height: 15
-                                    strokeColor: freePromptInput.activeFocus ? studio.palette.accent : studio.palette.textMuted
+                                    strokeColor: freePromptInput.activeFocus ? studio.palette.accentFg : studio.palette.textMuted
                                 }
 
                                 TextField {
@@ -508,7 +508,7 @@ ApplicationWindow {
                             id: liveTag
                             anchors.centerIn: parent
                             text: "LIVE"
-                            color: studio.palette.accent
+                            color: studio.palette.accentFg
                             font.family: studio.monoFont
                             font.pixelSize: 9
                             font.weight: Font.Bold
@@ -551,14 +551,16 @@ ApplicationWindow {
                             Rectangle {
                                 width: 28; height: 22; radius: 5
                                 property bool active: modelData === studio.selectedSlideIndex
-                                color: active ? studio.palette.accentSoft : (navMa.containsMouse ? studio.palette.surfaceHover : studio.palette.surfaceAlt)
+                                color: active
+                                       ? (navMa.containsMouse ? studio.palette.selectedHoverBg : studio.palette.selectedBg)
+                                       : (navMa.pressed ? studio.palette.surfaceActive : (navMa.containsMouse ? studio.palette.surfaceHover : studio.palette.surfaceAlt))
                                 border.width: 1
-                                border.color: active ? studio.palette.accent : studio.palette.border
+                                border.color: active ? studio.palette.selectedBorder : studio.palette.border
                                 Behavior on color { ColorAnimation { duration: DesignTokens.animFast } }
                                 Text {
                                     anchors.centerIn: parent
                                     text: String(modelData + 1)
-                                    color: active ? studio.palette.accent : studio.palette.textMuted
+                                    color: active ? studio.palette.selectedAccent : studio.palette.textSecondary
                                     font.family: studio.monoFont
                                     font.pixelSize: 10
                                     font.weight: active ? Font.Bold : Font.Medium

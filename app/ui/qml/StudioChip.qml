@@ -17,7 +17,9 @@ Rectangle {
     radius: DesignTokens.rSm
 
     color: {
-        if (tone === "accent" || active) return studio.palette.accentSoft
+        if (tone === "accent" || active) {
+            return (clickable && chipMa.containsMouse) ? studio.palette.accentSoftHover : studio.palette.accentSoft
+        }
         if (tone === "green") return studio.palette.ragGreenSoft
         if (tone === "amber") return studio.palette.ragAmberSoft
         if (tone === "red") return studio.palette.ragRedSoft
@@ -25,10 +27,10 @@ Rectangle {
     }
     border.width: 1
     border.color: {
-        if (tone === "accent" || active) return studio.palette.accentBorder
-        if (tone === "green") return DesignTokens.withAlpha(studio.palette.ragGreen, 0.4)
-        if (tone === "amber") return DesignTokens.withAlpha(studio.palette.ragAmber, 0.4)
-        if (tone === "red") return DesignTokens.withAlpha(studio.palette.ragRed, 0.4)
+        if (tone === "accent" || active) return studio.palette.selectedBorder
+        if (tone === "green") return DesignTokens.withAlpha(studio.palette.ragGreen, 0.45)
+        if (tone === "amber") return DesignTokens.withAlpha(studio.palette.ragAmber, 0.45)
+        if (tone === "red") return DesignTokens.withAlpha(studio.palette.ragRed, 0.45)
         return (clickable && chipMa.containsMouse) ? studio.palette.borderStrong : studio.palette.border
     }
 
@@ -54,7 +56,7 @@ Rectangle {
             font.pixelSize: 10
             font.weight: (root.active || root.tone !== "neutral") ? Font.DemiBold : Font.Medium
             color: {
-                if (root.tone === "accent" || root.active) return studio.palette.accent
+                if (root.tone === "accent" || root.active) return studio.palette.accentFg
                 if (root.tone === "green") return studio.palette.ragGreen
                 if (root.tone === "amber") return studio.palette.ragAmber
                 if (root.tone === "red") return studio.palette.ragRed

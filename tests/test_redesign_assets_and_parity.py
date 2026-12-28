@@ -15,6 +15,7 @@ from app.design_system import ARCHETYPE_MAP, contrast_ratio
 from app.pptx_export import export_pptx_bytes
 from app.skills_loader import parse_agent_skill_markdown
 from app.templates import THEME_PRESETS, build_demo_slide_plan
+from app.ui.bridge import UI_PALETTES
 from app.ui.desktop import (
     ICON_NAME_ALIASES,
     LucideIconProvider,
@@ -89,18 +90,95 @@ def test_bundled_lucide_svg_icons_and_isc_license() -> None:
 
 
 def test_six_themes_wcag_contrast_chart_palettes_and_bundled_fonts() -> None:
-    """Kiểm định cả 6 theme: tương phản WCAG >= 4.5:1, chart_palette phân biệt, mặc định Inter + JetBrains Mono."""
+    """Kiểm định cả 6 theme: tương phản WCAG >= 4.5:1 (cả text, muted, accent), chart_palette phân biệt, mặc định Inter + JetBrains Mono."""
     assert len(THEME_PRESETS) == 6
     for tid, theme in THEME_PRESETS.items():
         bg_ratio = contrast_ratio(theme["text_color"], theme["bg_color"])
         surf_ratio = contrast_ratio(theme["text_color"], theme["surface_color"])
+        muted_surf_ratio = contrast_ratio(theme["muted_color"], theme["surface_color"])
+        accent_bg_ratio = contrast_ratio(theme["accent_color"], theme["bg_color"])
+        accent_surf_ratio = contrast_ratio(theme["accent_color"], theme["surface_color"])
         assert bg_ratio >= 7.0, f"Theme {tid} tương phản text/bg chưa đủ sắc ({bg_ratio}:1)"
         assert surf_ratio >= 7.0, f"Theme {tid} tương phản text/surface chưa đủ sắc ({surf_ratio}:1)"
+        assert muted_surf_ratio >= 4.5, f"Theme {tid} tương phản muted/surface < 4.5 ({muted_surf_ratio}:1)"
+        assert accent_bg_ratio >= 4.5, f"Theme {tid} tương phản accent/bg < 4.5 ({accent_bg_ratio}:1)"
+        assert accent_surf_ratio >= 4.5, f"Theme {tid} tương phản accent/surface < 4.5 ({accent_surf_ratio}:1)"
         palette = theme.get("chart_palette") or []
         assert len(palette) >= 5, f"Theme {tid} thiếu chart_palette ≥ 5 màu"
         assert len(set(palette)) == len(palette), f"Theme {tid} có màu trùng trong chart_palette"
         assert theme["font_family"] == "Inter"
         assert theme["mono_font"] == "JetBrains Mono"
+
+
+def test_ui_palettes_wcag_aa_contrast_all_states_light_and_dark() -> None:
+    """Audit tự động WCAG 2.1 AA cho mọi cặp màu token UI chính ở cả Light & Dark (thường/hover/pressed/selected/disabled/focus/chip)."""
+    assert set(UI_PALETTES.keys()) == {"dark", "light"}
+
+    for mode, p in UI_PALETTES.items():
+        # Nhóm 1: Chữ thường đạt >= 4.5:1 trên mọi bề mặt & trạng thái tương tác
+        text_pairs = [
+            ("text/bg", p["text"], p["bg"]),
+            ("text/surface", p["text"], p["surface"]),
+            ("text/surfaceRaised", p["text"], p["surfaceRaised"]),
+            ("text/surfaceAlt", p["text"], p["surfaceAlt"]),
+            ("text/surfaceHover", p["text"], p["surfaceHover"]),
+            ("text/surfaceActive", p["text"], p["surfaceActive"]),
+            ("textSecondary/bg", p["textSecondary"], p["bg"]),
+            ("textSecondary/surface", p["textSecondary"], p["surface"]),
+            ("textSecondary/surfaceRaised", p["textSecondary"], p["surfaceRaised"]),
+            ("textSecondary/surfaceHover", p["textSecondary"], p["surfaceHover"]),
+            ("textSecondary/surfaceActive", p["textSecondary"], p["surfaceActive"]),
+            ("textSecondary/badgeBg", p["textSecondary"], p["badgeBg"]),
+            ("muted/bg", p["textMuted"], p["bg"]),
+            ("muted/surface", p["textMuted"], p["surface"]),
+            ("muted/surfaceRaised", p["textMuted"], p["surfaceRaised"]),
+            ("muted/surfaceHover", p["textMuted"], p["surfaceHover"]),
+            ("muted/surfaceActive", p["textMuted"], p["surfaceActive"]),
+            ("muted/badgeBg", p["textMuted"], p["badgeBg"]),
+            # Selected state (normal & hover)
+            ("selectedText/selectedBg", p["selectedText"], p["selectedBg"]),
+            ("selectedText/selectedHoverBg", p["selectedText"], p["selectedHoverBg"]),
+            ("selectedAccent/selectedBg", p["selectedAccent"], p["selectedBg"]),
+            ("selectedAccent/selectedHoverBg", p["selectedAccent"], p["selectedHoverBg"]),
+            # Primary / Danger / Success button (normal, hover, pressed)
+            ("primary/normal", p["accentText"], p["accent"]),
+            ("primary/hover", p["accentText"], p["accentHover"]),
+            ("primary/pressed", p["accentText"], p["accentPressed"]),
+            ("danger/normal", p["dangerText"], p["dangerBg"]),
+            ("danger/hover", p["dangerText"], p["dangerHover"]),
+            ("danger/pressed", p["dangerText"], p["dangerPressed"]),
+            ("success/normal", p["successText"], p["successBg"]),
+            ("success/hover", p["successText"], p["successHover"]),
+            ("success/pressed", p["successText"], p["successPressed"]),
+            # Accent & RAG chips (normal & hover)
+            ("chip/accent", p["accentFg"], p["accentSoft"]),
+            ("chip/accentHover", p["accentFg"], p["accentSoftHover"]),
+            ("chip/accentOnSurface", p["accentFg"], p["surface"]),
+            ("chip/green", p["ragGreen"], p["ragGreenSoft"]),
+            ("chip/amber", p["ragAmber"], p["ragAmberSoft"]),
+            ("chip/red", p["ragRed"], p["ragRedSoft"]),
+            # Disabled state
+            ("disabled/button", p["disabledText"], p["disabledBg"]),
+            ("disabled/ghost", p["disabledText"], p["surface"]),
+        ]
+        for label, fg, bg in text_pairs:
+            ratio = contrast_ratio(fg, bg)
+            assert ratio >= 4.5, (
+                f"[{mode}] Cặp màu '{label}' ({fg} trên {bg}) chỉ đạt {ratio}:1 < 4.5:1 (WCAG AA)"
+            )
+
+        # Nhóm 2: Thành phần non-text (focus ring, viền chọn) đạt >= 3.0:1 (WCAG 2.1 SC 1.4.11)
+        ui_pairs = [
+            ("focusRing/bg", p["focusRing"], p["bg"]),
+            ("focusRing/surface", p["focusRing"], p["surface"]),
+            ("focusRing/surfaceRaised", p["focusRing"], p["surfaceRaised"]),
+            ("selectedBorder/surface", p["selectedBorder"], p["surface"]),
+        ]
+        for label, fg, bg in ui_pairs:
+            ratio = contrast_ratio(fg, bg)
+            assert ratio >= 3.0, (
+                f"[{mode}] Thành phần UI '{label}' ({fg} trên {bg}) chỉ đạt {ratio}:1 < 3.0:1 (WCAG AA UI)"
+            )
 
 
 def test_five_redesigned_skills_depth_structure_and_zero_warnings() -> None:
@@ -142,7 +220,8 @@ def test_rich_golden_deck_and_demo_pptx_parity_all_14_archetypes() -> None:
     assert chart_slide["chart"].get("target_value") is not None
     assert len(chart_slide.get("bullets") or []) >= 3
 
-    # Xuất PPTX thật và mở lại xác nhận KPI slide có nhiều shape (sparkline + progress + cards) & chart có data_labels
+    # Xuất PPTX thật và mở lại xác nhận KPI slide có nhiều shape (sparkline + progress + cards),
+    # chart có data_labels, và risk-action có dải tóm tắt RAG + bảng mật độ chặt (không kéo hàng rỗng dọc)
     pptx_bytes = export_pptx_bytes(golden)
     prs = Presentation(io.BytesIO(pptx_bytes))
     assert len(prs.slides) == 14
@@ -150,6 +229,12 @@ def test_rich_golden_deck_and_demo_pptx_parity_all_14_archetypes() -> None:
     chart_shapes = [sh for sh in prs.slides[3].shapes if getattr(sh, "has_chart", False)]
     assert len(chart_shapes) == 1
     assert chart_shapes[0].chart.plots[0].has_data_labels is True
+    risk_slide_pptx = prs.slides[10]
+    risk_tables = [sh for sh in risk_slide_pptx.shapes if getattr(sh, "has_table", False)]
+    assert len(risk_tables) == 1
+    assert len(risk_tables[0].table.rows) >= 6  # header + >=5 risk rows
+    assert risk_tables[0].height / 914400.0 <= 3.6, "Bảng risk-action không được kéo rỗng dọc quá cao"
+    assert len(risk_slide_pptx.shapes) >= 18, "Slide risk-action phải có dải tóm tắt RAG + bảng + dải kiểm soát CAPA"
 
     # Kiểm demo plan offline cũng có KPI giàu ngữ cảnh
     demo = build_demo_slide_plan(template_id="production", slide_count=8)

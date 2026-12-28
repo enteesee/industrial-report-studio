@@ -31,10 +31,10 @@ Rectangle {
                 radius: DesignTokens.rSm
                 property bool isSel: index === root.currentIndex
                 color: isSel
-                       ? (studio.uiTheme === "dark" ? studio.palette.surfaceRaised : "#FFFFFF")
-                       : (segMa.containsMouse ? studio.palette.surfaceHover : "transparent")
+                       ? studio.palette.selectedBg
+                       : (segMa.containsMouse ? studio.palette.surfaceActive : "transparent")
                 border.width: isSel ? 1 : 0
-                border.color: studio.palette.border
+                border.color: studio.palette.selectedBorder
 
                 Behavior on color { ColorAnimation { duration: DesignTokens.animFast } }
 
@@ -42,7 +42,7 @@ Rectangle {
                     id: segTxt
                     anchors.centerIn: parent
                     text: typeof modelData === "string" ? modelData : String(modelData.label || "")
-                    color: isSel ? studio.palette.text : studio.palette.textMuted
+                    color: isSel ? studio.palette.selectedAccent : (segMa.containsMouse ? studio.palette.text : studio.palette.textSecondary)
                     font.family: studio.sansFont
                     font.pixelSize: root.compact ? 11 : 12
                     font.weight: isSel ? Font.DemiBold : Font.Medium

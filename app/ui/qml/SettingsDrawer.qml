@@ -116,7 +116,7 @@ Dialog {
                     width: 28; height: 28; radius: 7
                     color: studio.palette.accentSoft
                     border.width: 1; border.color: studio.palette.accentBorder
-                    IconGlyph { anchors.centerIn: parent; name: "settings"; width: 15; height: 15; strokeColor: studio.palette.accent }
+                    IconGlyph { anchors.centerIn: parent; name: "settings"; width: 15; height: 15; strokeColor: studio.palette.accentFg }
                 }
 
                 Text {
@@ -182,9 +182,11 @@ Dialog {
                         height: 68
                         radius: DesignTokens.rMd
                         property bool sel: dlg.editingSkillId === modelData.id
-                        color: sel ? studio.palette.accentSoft : (skMa.containsMouse ? studio.palette.surfaceHover : studio.palette.surfaceRaised)
+                        color: sel
+                               ? (skMa.containsMouse ? studio.palette.selectedHoverBg : studio.palette.selectedBg)
+                               : (skMa.containsMouse ? studio.palette.surfaceHover : studio.palette.surfaceRaised)
                         border.width: 1
-                        border.color: sel ? studio.palette.accent : studio.palette.border
+                        border.color: sel ? studio.palette.selectedBorder : studio.palette.border
 
                         Behavior on color { ColorAnimation { duration: DesignTokens.animFast } }
 
@@ -229,7 +231,7 @@ Dialog {
                                     Text {
                                         Layout.fillWidth: true
                                         text: modelData.source_label || ""
-                                        color: modelData.source === "user" ? studio.palette.accent : studio.palette.textMuted
+                                        color: modelData.source === "user" ? studio.palette.accentFg : studio.palette.textMuted
                                         font.family: studio.sansFont; font.pixelSize: 10
                                         elide: Text.ElideRight
                                     }
@@ -446,8 +448,10 @@ Dialog {
                             Rectangle {
                                 Layout.fillWidth: true; implicitHeight: 48; radius: DesignTokens.rMd
                                 property bool isCurrent: studio.selectedSlide.layout === modelData.layout
-                                color: isCurrent ? studio.palette.accentSoft : (archMa.containsMouse ? studio.palette.surfaceHover : studio.palette.surfaceRaised)
-                                border.width: 1; border.color: isCurrent ? studio.palette.accent : studio.palette.border
+                                color: isCurrent
+                                       ? (archMa.containsMouse ? studio.palette.selectedHoverBg : studio.palette.selectedBg)
+                                       : (archMa.containsMouse ? studio.palette.surfaceHover : studio.palette.surfaceRaised)
+                                border.width: 1; border.color: isCurrent ? studio.palette.selectedBorder : studio.palette.border
                                 Behavior on color { ColorAnimation { duration: DesignTokens.animFast } }
 
                                 ColumnLayout {
@@ -455,7 +459,7 @@ Dialog {
                                     RowLayout {
                                         Layout.fillWidth: true
                                         Text { text: modelData.label || ""; color: studio.palette.text; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.DemiBold; Layout.fillWidth: true; elide: Text.ElideRight }
-                                        Text { text: modelData.layout || ""; color: studio.palette.accent; font.family: studio.monoFont; font.pixelSize: 9; font.weight: Font.Medium }
+                                        Text { text: modelData.layout || ""; color: studio.palette.accentFg; font.family: studio.monoFont; font.pixelSize: 9; font.weight: Font.DemiBold }
                                     }
                                     Text {
                                         Layout.fillWidth: true

@@ -16,23 +16,25 @@ Item {
     implicitHeight: 34
     implicitWidth: 200
 
-    // Soft focus halo
+    // Focus ring chuẩn WCAG 2.1 SC 1.4.11
     Rectangle {
         anchors.fill: parent
         anchors.margins: -2
         radius: DesignTokens.rMd + 2
         color: "transparent"
         border.width: input.activeFocus ? 2 : 0
-        border.color: DesignTokens.withAlpha(studio.palette.accent, 0.28)
+        border.color: studio.palette.focusRing
         Behavior on border.width { NumberAnimation { duration: DesignTokens.animFast } }
     }
 
     Rectangle {
         anchors.fill: parent
         radius: DesignTokens.rMd
-        color: studio.palette.surfaceAlt
+        color: root.enabled ? studio.palette.surfaceAlt : studio.palette.disabledBg
         border.width: 1
-        border.color: input.activeFocus ? studio.palette.accent : (hoverHandler.hovered ? studio.palette.borderStrong : studio.palette.border)
+        border.color: !root.enabled
+                      ? studio.palette.disabledBorder
+                      : (input.activeFocus ? studio.palette.focusRing : (hoverHandler.hovered ? studio.palette.borderStrong : studio.palette.border))
         Behavior on border.color { ColorAnimation { duration: DesignTokens.animFast } }
 
         HoverHandler { id: hoverHandler }
@@ -40,9 +42,10 @@ Item {
         TextField {
             id: input
             anchors.fill: parent
+            enabled: root.enabled
             leftPadding: 10
             rightPadding: 10
-            color: studio.palette.text
+            color: root.enabled ? studio.palette.text : studio.palette.disabledText
             placeholderTextColor: studio.palette.textMuted
             selectionColor: DesignTokens.withAlpha(studio.palette.accent, 0.32)
             selectedTextColor: studio.palette.text
