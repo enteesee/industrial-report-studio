@@ -16,7 +16,7 @@ from app.token_budget import estimate_tokens_heuristic
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SKILLS_DIR = PROJECT_ROOT / "skills"
 
-SKILL_WARN_TOKENS = 2200
+SKILL_WARN_TOKENS = 3600
 
 STEP_TO_SKILL_PREFIX = {
     "planner": "01-",

@@ -8,6 +8,7 @@ ROOT = Path(SPECPATH)
 datas = [
     (str(ROOT / "skills"), "skills"),
     (str(ROOT / "app" / "ui" / "qml"), "app/ui/qml"),
+    (str(ROOT / "app" / "ui" / "assets"), "app/ui/assets"),
 ]
 
 hiddenimports = [
@@ -16,6 +17,7 @@ hiddenimports = [
     "PySide6.QtQml",
     "PySide6.QtQuick",
     "PySide6.QtQuickControls2",
+    "PySide6.QtSvg",
     "PIL",
     "PIL.Image",
     "sqlite3",

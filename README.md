@@ -6,27 +6,27 @@
 
 ## 1. Ảnh chụp giao diện & Thư viện Theme công nghiệp
 
-### Giao diện chính (Tối — Thép Cam ISA-101 & Sáng — Phòng Điều Hành)
+### Giao diện Desktop chuẩn 2026 (Custom QML Controls · Inter + JetBrains Mono · Lucide SVG)
 
-| Chế độ Tối (1360×820 — KPI & Prompt tự do) | Chế độ Sáng (1360×820 — Biểu đồ Native) |
+| Chế độ Tối (1360×820 — KPI Sparkline & Prompt tự do) | Chế độ Sáng (1360×820 — Biểu đồ + Target Line + Insight Rail) |
 | :---: | :---: |
 | ![Desktop Dark](docs/images/app-desktop-dark.png) | ![Desktop Light](docs/images/app-desktop-light.png) |
 
-| Slide Mã nguồn & Hướng dẫn (`code`) | Cửa sổ gọn (900×600 — không tràn chữ) |
+| Slide Mã nguồn & Hướng dẫn (`code`) | Cửa sổ gọn (900×600 — Bảng nhấn hàng nguy cơ, không tràn chữ) |
 | :---: | :---: |
 | ![Code Slide](docs/images/app-code-slide.png) | ![Compact 900x600](docs/images/app-compact-900x600.png) |
 
-| Quản lý Kỹ năng `.md` (Agent Skills) | Style Reference, 6 Theme & 14 Archetype |
+| Quản lý Kỹ năng `.md` (5 Skill sâu 150+ dòng) | Style Reference, 6 Theme WCAG & 14 Archetype |
 | :---: | :---: |
 | ![Skills Manager](docs/images/app-settings-skills.png) | ![Themes and Archetypes](docs/images/app-settings-themes-archetypes.png) |
 
-### Xem trước 6 Theme công nghiệp tích hợp
+### Xem trước 6 Theme công nghiệp × 6 Archetype tiêu biểu
 
-| Thép Cam (ISA-101) | Xanh Kỹ Thuật | Than Chì Tối Giản |
+| Thép Cam (ISA-101) — KPI Giàu ngữ cảnh | Xanh Kỹ Thuật — Biểu đồ & Insight Rail | Than Chì Tối Giản — Bảng số liệu |
 | :---: | :---: | :---: |
 | ![Thép Cam](docs/images/theme-industrial-steel-dark.png) | ![Xanh Kỹ Thuật](docs/images/theme-engineering-navy.png) | ![Than Chì](docs/images/theme-graphite-mono.png) |
 
-| Sáng Phòng Điều Hành | An Toàn Vàng Công Nghiệp | Titan Xanh Dầu |
+| Sáng Phòng Điều Hành — Lộ trình Gate | An Toàn Vàng — Ma trận Rủi ro CAPA | Titan Xanh Dầu — So sánh Trước/Sau |
 | :---: | :---: | :---: |
 | ![Sáng Phòng Điều Hành](docs/images/theme-control-room-light.png) | ![An Toàn Vàng](docs/images/theme-safety-amber.png) | ![Titan Xanh Dầu](docs/images/theme-precision-teal.png) |
 
@@ -159,7 +159,7 @@ File thực thi xuất ra tại `dist\IndustrialReportStudio\IndustrialReportStu
 | Máy công ty chặn ghi file `.pptx` lên ổ đĩa | Chính sách DLP / Endpoint Security chặn đuôi `.pptx` | Ở cột phải mục **Xuất file**, chọn **ZIP chứa PPTX**. Ứng dụng dựng PPTX hoàn toàn trong RAM (`io.BytesIO`) và chỉ ghi file `.zip`. |
 | Style Reference báo API không nhận ảnh Vision | Model hoặc proxy hiện tại không hỗ trợ `image_url` | Ứng dụng tự động dùng bảng màu trích từ Pillow; kiểm tra và tinh chỉnh màu/font trực tiếp trong khung xem trước trước khi bấm **Áp phong cách**. |
 | Sửa file `.pptx` có sẵn bị mất SmartArt / animation / đối tượng OLE | Giới hạn của thư viện `python-pptx` trên các slide được vẽ lại | Chỉ chọn sửa các slide cần thay đổi (slide không chọn giữ nguyên; deck không sửa gì trả nguyên byte gốc). Cảnh báo cũng được ghi rõ trong `manifest.json` và `qa_report.md`. |
-| Font giao diện khác máy mẫu | Máy chưa cài `Inter` / `JetBrains Mono` | Ứng dụng tự fallback sang `IBM Plex Sans` / `Segoe UI` / `DejaVu Sans` và `IBM Plex Mono` / `Consolas` / `DejaVu Sans Mono` — đều hỗ trợ đầy đủ dấu tiếng Việt. |
+| Font giao diện khác máy mẫu | Máy chưa cài `Inter` / `JetBrains Mono` | Đã đóng gói sẵn bộ font chính thức **Inter** (Regular/Medium/SemiBold/Bold) và **JetBrains Mono** (SIL OFL 1.1) ngay trong `app/ui/assets/fonts/` cùng bộ icon SVG **Lucide** (ISC) — tự nạp lúc khởi động, đầy đủ dấu tiếng Việt trên mọi máy. |
 
 ---
 
@@ -197,10 +197,13 @@ industrial-report-studio/
 │   ├── pptx_export.py              # Xuất PPTX native & ZIP thuần RAM (+ manifest.json, qa_report.md)
 │   ├── skills_loader.py            # Quản lý Skill .md chuẩn Agent Skills (progressive disclosure)
 │   └── ui/
-│       ├── desktop.py              # Khởi chạy QQmlApplicationEngine & chọn font fallback tiếng Việt
-│       ├── bridge.py               # StudioBridge (QObject / Property / Signal / Slot)
+│       ├── desktop.py              # Khởi chạy QQmlApplicationEngine, nạp font Inter/JetBrains Mono & LucideIconProvider
+│       ├── bridge.py               # StudioBridge (QObject / Property / Signal / Slot + UI_PALETTES 2026)
 │       ├── workers.py              # QThread workers (Pipeline / Translate / StyleRef / API / Ingest / Export)
-│       └── qml/                    # Main, LeftDock, SlidePreview, SlideEditor, RightInspector, SettingsDrawer, ThemePreviewCard, IconGlyph
+│       ├── assets/
+│       │   ├── fonts/              # Inter & JetBrains Mono TTF chính thức + OFL-Inter.txt / OFL-JetBrainsMono.txt
+│       │   └── icons/              # 40+ Lucide SVG đơn sắc nét mảnh + LICENSE-Lucide.txt (ISC)
+│       └── qml/                    # DesignTokens, StudioDropdown/Button/Switch/Segmented/TextField/ScrollBar/Chip, Main, LeftDock, RightInspector, SlidePreview, SlideEditor, SettingsDrawer, ThemePreviewCard
 ├── skills/                         # 01..05*.md chuẩn Agent Skills (YAML frontmatter + cookbook rules)
 ├── docs/                           # SPEC.md, RESEARCH.md, images/
 └── tests/                          # Bộ kiểm thử pytest + tests/golden_samples/
@@ -230,5 +233,8 @@ Mã nguồn của dự án này phát hành theo giấy phép **MIT** (xem [LICE
 | pypdf | `5.1.0` | Trích văn bản từ `.pdf` | BSD-3-Clause |
 | pytest (dev) | `8.3.4` | Kiểm thử tự động | MIT |
 | PyInstaller (dev) | `>=6.10.0,<7.0` | Đóng gói `.exe` Windows | GPLv2+ (with bootloader exception) |
+| Inter Font (rsms/inter) | `v4.1` | Font giao diện & trình chiếu hỗ trợ đầy đủ tiếng Việt (`app/ui/assets/fonts/`) | SIL OFL 1.1 (`OFL-Inter.txt`) |
+| JetBrains Mono | `v2.304` | Font monospace cho số liệu, bảng, KPI & mã nguồn (`app/ui/assets/fonts/`) | SIL OFL 1.1 (`OFL-JetBrainsMono.txt`) |
+| Lucide Icons | `latest` | Bộ icon SVG đơn sắc nét mảnh (`app/ui/assets/icons/`) | ISC (`LICENSE-Lucide.txt`, gồm phần Feather MIT) |
 
-Font ưu tiên tham chiếu: Inter / IBM Plex Sans / JetBrains Mono / IBM Plex Mono (SIL OFL 1.1) kèm fallback font hệ thống đầy đủ tiếng Việt. Toàn bộ dữ liệu mẫu đi kèm đều gắn nhãn **DỮ LIỆU MẪU**; ứng dụng không chứa API key hay thông tin công ty thật và không gửi dữ liệu ra ngoài ngoại trừ Base URL API do người dùng cấu hình.
+Toàn bộ dữ liệu mẫu đi kèm đều gắn nhãn **DỮ LIỆU MẪU**; ứng dụng không chứa API key hay thông tin công ty thật và không gửi dữ liệu ra ngoài ngoại trừ Base URL API do người dùng cấu hình.

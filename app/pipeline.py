@@ -174,19 +174,26 @@ def normalize_slide(slide: dict[str, Any], index: int = 0) -> dict[str, Any]:
     left_bullets = [str(b).strip() for b in (slide.get("left_bullets") or []) if str(b).strip()]
     right_bullets = [str(b).strip() for b in (slide.get("right_bullets") or []) if str(b).strip()]
 
-    kpis: list[dict[str, str]] = []
+    kpis: list[dict[str, Any]] = []
     for item in slide.get("kpis") or []:
         if not isinstance(item, dict):
             continue
-        kpis.append(
-            {
-                "label": str(item.get("label") or "Chỉ số").strip(),
-                "value": str(item.get("value") if item.get("value") is not None else "—").strip(),
-                "unit": str(item.get("unit") or "").strip(),
-                "delta": str(item.get("delta") or "").strip(),
-                "rag": _normalize_rag(item.get("rag")),
-            }
-        )
+        kpi_entry: dict[str, Any] = {
+            "label": str(item.get("label") or "Chỉ số").strip(),
+            "value": str(item.get("value") if item.get("value") is not None else "—").strip(),
+            "unit": str(item.get("unit") or "").strip(),
+            "delta": str(item.get("delta") or "").strip(),
+            "rag": _normalize_rag(item.get("rag")),
+        }
+        if item.get("target"):
+            kpi_entry["target"] = str(item["target"]).strip()
+        if item.get("reason"):
+            kpi_entry["reason"] = str(item["reason"]).strip()
+        if item.get("progress") is not None:
+            kpi_entry["progress"] = max(0.0, min(100.0, _normalize_float(item["progress"])))
+        if isinstance(item.get("sparkline"), list) and item["sparkline"]:
+            kpi_entry["sparkline"] = [_normalize_float(v) for v in item["sparkline"][:12]]
+        kpis.append(kpi_entry)
 
     steps_norm: list[dict[str, str]] = []
     for i_st, st in enumerate(slide.get("steps") or [], start=1):
@@ -236,6 +243,10 @@ def normalize_slide(slide: dict[str, Any], index: int = 0) -> dict[str, Any]:
                 norm_rows.append(vals)
         if headers:
             table_norm = {"headers": headers[:8], "rows": [r[:8] for r in norm_rows[:12]]}
+            if isinstance(raw_table.get("highlight_rows"), list):
+                table_norm["highlight_rows"] = [int(i) for i in raw_table["highlight_rows"] if isinstance(i, int) and i >= 0]
+            if isinstance(raw_table.get("highlight_cols"), list):
+                table_norm["highlight_cols"] = [int(i) for i in raw_table["highlight_cols"] if isinstance(i, int) and i >= 0]
 
     chart_norm: Optional[dict[str, Any]] = None
     raw_chart = slide.get("chart")
@@ -275,6 +286,14 @@ def normalize_slide(slide: dict[str, Any], index: int = 0) -> dict[str, Any]:
                 "categories": categories,
                 "series": series_list,
             }
+            if raw_chart.get("unit"):
+                chart_norm["unit"] = str(raw_chart["unit"]).strip()
+            if raw_chart.get("annotation"):
+                chart_norm["annotation"] = str(raw_chart["annotation"]).strip()
+            if raw_chart.get("target_value") is not None:
+                chart_norm["target_value"] = _normalize_float(raw_chart["target_value"])
+            if raw_chart.get("target_label"):
+                chart_norm["target_label"] = str(raw_chart["target_label"]).strip()
 
     risks: list[dict[str, str]] = []
     for r in slide.get("risks") or []:

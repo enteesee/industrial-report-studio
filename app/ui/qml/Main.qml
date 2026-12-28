@@ -4,7 +4,7 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import QtQuick.Window
 
-// Giao diện Desktop v2 gọn, thoáng, ít chữ theo Demo v2 (SPEC 18, 19, 20)
+// Industrial Report Studio — Desktop UI 2026 (Linear/Raycast × ISA-101, Inter + JetBrains Mono, 100% custom controls)
 ApplicationWindow {
     id: win
     visible: true
@@ -15,14 +15,25 @@ ApplicationWindow {
     title: "Industrial Report Studio — " + studio.currentProjectName
     color: studio.palette.bg
 
-    property bool showRightInspector: width >= 960
+    // Nạp trực tiếp bộ font đóng gói chính thức (Inter + JetBrains Mono OFL 1.1) qua FontLoader
+    FontLoader { source: bundledFontsUrl + "/Inter-Regular.ttf" }
+    FontLoader { source: bundledFontsUrl + "/Inter-Medium.ttf" }
+    FontLoader { source: bundledFontsUrl + "/Inter-SemiBold.ttf" }
+    FontLoader { source: bundledFontsUrl + "/Inter-Bold.ttf" }
+    FontLoader { source: bundledFontsUrl + "/JetBrainsMono-Regular.ttf" }
+    FontLoader { source: bundledFontsUrl + "/JetBrainsMono-Medium.ttf" }
+    FontLoader { source: bundledFontsUrl + "/JetBrainsMono-SemiBold.ttf" }
+    FontLoader { source: bundledFontsUrl + "/JetBrainsMono-Bold.ttf" }
+
+    property bool showRightInspector: width >= 880
     property bool showEditorPanel: false
     property bool showPromptPresets: false
+    property bool isCompactWindow: width <= 960 || height <= 640
     property string toastMessage: ""
     property string toastLevel: "info"
 
     onWidthChanged: {
-        if (width >= 1040) showRightInspector = true
+        if (width >= 960) showRightInspector = true
     }
 
     Connections {
@@ -34,7 +45,7 @@ ApplicationWindow {
         }
     }
 
-    Timer { id: toastTimer; interval: 4000; onTriggered: win.toastMessage = "" }
+    Timer { id: toastTimer; interval: 3800; onTriggered: win.toastMessage = "" }
 
     // Phím tắt chuyên nghiệp
     Shortcut { sequence: "Ctrl+S"; onActivated: studio.saveCurrentProject(false) }
@@ -84,24 +95,35 @@ ApplicationWindow {
         anchors.fill: parent
         spacing: 0
 
-        // ==================== TOP BAR GỌN SẠCH (DEMO V2) ====================
+        // ==================== TOP BAR 2026 GỌN TINH ====================
         Rectangle {
             Layout.fillWidth: true
-            height: 46
+            height: win.isCompactWindow ? 44 : 48
             color: studio.palette.surface
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 16; anchors.rightMargin: 16
-                spacing: 10
+                anchors.leftMargin: 14
+                anchors.rightMargin: 14
+                spacing: 8
 
-                // Monogram IR cam an toàn (không icon robot/sparkle)
+                // Monogram IR cam công nghiệp tinh tế (không icon AI/sparkle/robot)
                 Rectangle {
-                    width: 24; height: 24; radius: 5
+                    width: 26; height: 26; radius: 7
                     color: studio.palette.accent
+                    Rectangle {
+                        anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right
+                        anchors.margins: 1; height: 1; radius: 7
+                        color: Qt.rgba(1, 1, 1, 0.25)
+                    }
                     Text {
-                        anchors.centerIn: parent; text: "IR"
-                        color: "#111418"; font.family: studio.monoFont; font.pixelSize: 11; font.weight: Font.Bold
+                        anchors.centerIn: parent
+                        text: "IR"
+                        color: studio.palette.accentText
+                        font.family: studio.monoFont
+                        font.pixelSize: 11
+                        font.weight: Font.Bold
+                        font.letterSpacing: -0.3
                     }
                 }
 
@@ -111,17 +133,26 @@ ApplicationWindow {
                     font.family: studio.sansFont
                     font.pixelSize: 12
                     font.weight: Font.Bold
-                    font.letterSpacing: 0.6
+                    font.letterSpacing: 0.7
                 }
 
-                // Tên dự án / chuyển nhanh
-                ComboBox {
-                    id: prjCombo
+                // Divider mảnh
+                Rectangle {
                     visible: win.width >= 820
-                    Layout.preferredWidth: Math.min(220, win.width * 0.2)
-                    implicitHeight: 28
+                    width: 1; height: 16
+                    color: studio.palette.border
+                    Layout.leftMargin: 2; Layout.rightMargin: 2
+                }
+
+                // Bộ chọn dự án tùy biến hoàn toàn (không mũi tên ComboBox mặc định)
+                StudioDropdown {
+                    visible: win.width >= 820
+                    Layout.preferredWidth: Math.min(250, Math.max(150, win.width * 0.21))
+                    compact: true
+                    ghost: true
                     model: studio.projectsList
                     textRole: "name"
+                    popupMinWidth: 240
                     currentIndex: {
                         for (var i = 0; i < studio.projectsList.length; i++)
                             if (studio.projectsList[i].id === studio.currentProjectId) return i
@@ -131,64 +162,106 @@ ApplicationWindow {
                         if (idx >= 0 && idx < studio.projectsList.length)
                             studio.openProject(studio.projectsList[idx].id)
                     }
-                    background: Rectangle { radius: 5; color: "transparent"; border.width: 0 }
-                    contentItem: Text {
-                        leftPadding: 4; text: prjCombo.displayText
-                        color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 12
-                        verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight
-                    }
                 }
 
                 Item { Layout.fillWidth: true }
 
-                // Nút Sửa nhanh (mở SlideEditor thu gọn)
-                Button {
-                    visible: win.width >= 900
-                    implicitHeight: 26; text: win.showEditorPanel ? "Ẩn sửa" : "Sửa slide"
-                    background: Rectangle { radius: 5; color: win.showEditorPanel ? studio.palette.accentSoft : "transparent"; border.width: 1; border.color: win.showEditorPanel ? studio.palette.accent : studio.palette.border }
-                    contentItem: Text { text: parent.text; color: win.showEditorPanel ? studio.palette.accent : studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 10; leftPadding: 9; rightPadding: 9; verticalAlignment: Text.AlignVCenter }
+                // Undo / Redo nhanh (khi cửa sổ rộng)
+                RowLayout {
+                    visible: win.width >= 1080
+                    spacing: 2
+                    StudioButton {
+                        iconName: "undo"
+                        variant: "ghost"
+                        implicitHeight: 28; implicitWidth: 28; iconSize: 14
+                        enabled: studio.canUndo
+                        tooltipText: "Hoàn tác (Ctrl+Z)"
+                        onClicked: studio.undo()
+                    }
+                    StudioButton {
+                        iconName: "redo"
+                        variant: "ghost"
+                        implicitHeight: 28; implicitWidth: 28; iconSize: 14
+                        enabled: studio.canRedo
+                        tooltipText: "Làm lại (Ctrl+Y)"
+                        onClicked: studio.redo()
+                    }
+                }
+
+                // Nút Sửa slide (mở SlideEditor)
+                StudioButton {
+                    visible: win.width >= 860
+                    text: win.showEditorPanel ? "Ẩn sửa" : "Sửa slide"
+                    iconName: "edit"
+                    variant: win.showEditorPanel ? "accentSoft" : "secondary"
+                    active: win.showEditorPanel
+                    implicitHeight: 28
+                    iconSize: 12
+                    fontSize: 11
+                    horizontalPadding: 10
                     onClicked: win.showEditorPanel = !win.showEditorPanel
                 }
 
-                // Trạng thái kết nối + Model ID (mono)
-                RowLayout {
-                    spacing: 6
-                    Rectangle {
-                        width: 7; height: 7; radius: 3.5
-                        color: studio.isRunning ? studio.palette.accent : (studio.appConfig.has_api_key ? studio.palette.ragGreen : studio.palette.ragAmber)
+                // Trạng thái Model Pill tinh tế
+                Rectangle {
+                    height: 26
+                    radius: DesignTokens.rSm
+                    implicitWidth: modelRow.implicitWidth + 16
+                    color: studio.palette.surfaceAlt
+                    border.width: 1
+                    border.color: studio.palette.border
+
+                    RowLayout {
+                        id: modelRow
+                        anchors.centerIn: parent
+                        spacing: 6
+                        Rectangle {
+                            width: 7; height: 7; radius: 3.5
+                            color: studio.isRunning
+                                   ? studio.palette.accent
+                                   : (studio.appConfig.has_api_key ? studio.palette.ragGreen : studio.palette.ragAmber)
+                        }
+                        Text {
+                            text: studio.appConfig.model || "qwen3.8-flash"
+                            color: studio.palette.textSecondary
+                            font.family: studio.monoFont
+                            font.pixelSize: 11
+                            font.weight: Font.Medium
+                        }
                     }
-                    Text {
-                        text: studio.appConfig.model || "qwen3.8-flash"
-                        color: studio.palette.textMuted
-                        font.family: studio.monoFont
-                        font.pixelSize: 11
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: { settingsDrawer.activeSection = 2; settingsDrawer.open() }
                     }
                 }
 
                 // Nút Cài đặt & Kỹ năng .md
-                Button {
-                    implicitWidth: 28; implicitHeight: 28
-                    ToolTip.visible: hovered; ToolTip.text: "Cài đặt, Kỹ năng .md, Style Reference & API"
-                    background: Rectangle { radius: 5; color: parent.hovered ? studio.palette.surfaceHover : "transparent" }
-                    contentItem: IconGlyph { anchors.centerIn: parent; name: "settings"; width: 15; height: 15; strokeColor: studio.palette.textMuted }
+                StudioButton {
+                    iconName: "settings"
+                    variant: "ghost"
+                    implicitHeight: 28; implicitWidth: 28; iconSize: 15
+                    tooltipText: "Cài đặt, Kỹ năng .md, Style Reference & API"
                     onClicked: { settingsDrawer.activeSection = 0; settingsDrawer.open() }
                 }
 
-                // Đổi giao diện Sáng / Tối
-                Button {
-                    implicitWidth: 28; implicitHeight: 28
-                    ToolTip.visible: hovered; ToolTip.text: "Giao diện Sáng / Tối"
-                    background: Rectangle { radius: 5; color: parent.hovered ? studio.palette.surfaceHover : "transparent" }
-                    contentItem: IconGlyph { anchors.centerIn: parent; name: studio.uiTheme === "dark" ? "sun" : "moon"; width: 15; height: 15; strokeColor: studio.palette.textMuted }
+                // Chuyển Sáng / Tối
+                StudioButton {
+                    iconName: studio.uiTheme === "dark" ? "sun" : "moon"
+                    variant: "ghost"
+                    implicitHeight: 28; implicitWidth: 28; iconSize: 15
+                    tooltipText: studio.uiTheme === "dark" ? "Chuyển giao diện Sáng" : "Chuyển giao diện Tối"
                     onClicked: studio.toggleUiTheme()
                 }
 
                 // Bật/tắt thanh Cài đặt phải khi cửa sổ hẹp
-                Button {
-                    visible: win.width < 1040
-                    implicitWidth: 28; implicitHeight: 28
-                    background: Rectangle { radius: 5; color: win.showRightInspector ? studio.palette.surfaceAlt : "transparent" }
-                    contentItem: IconGlyph { anchors.centerIn: parent; name: "panel"; width: 15; height: 15; strokeColor: studio.palette.textMuted }
+                StudioButton {
+                    visible: win.width < 960
+                    iconName: "panel"
+                    variant: win.showRightInspector ? "accentSoft" : "ghost"
+                    implicitHeight: 28; implicitWidth: 28; iconSize: 15
+                    tooltipText: "Bật / tắt bảng Cài đặt phải"
                     onClicked: win.showRightInspector = !win.showRightInspector
                 }
             }
@@ -196,16 +269,16 @@ ApplicationWindow {
 
         Rectangle { Layout.fillWidth: true; height: 1; color: studio.palette.border }
 
-        // ==================== KHÔNG GIAN LÀM VIỆC 3 CỘT THOÁNG SẠCH ====================
+        // ==================== KHÔNG GIAN LÀM VIỆC 3 CỘT CÂN ĐỐI ====================
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: 0
 
-            // Cột trái gọn (Chế độ + Nguồn)
+            // Cột trái: 4 Chế độ + Nguồn tham chiếu
             LeftDock {
                 id: leftDock
-                Layout.preferredWidth: win.width >= 1120 ? 218 : 190
+                Layout.preferredWidth: win.width >= 1160 ? 228 : (win.width >= 940 ? 204 : 186)
                 Layout.fillHeight: true
                 onRequestAddFiles: addFilesDialog.open()
                 onRequestLoadPptx: openPptxDialog.open()
@@ -216,65 +289,79 @@ ApplicationWindow {
                 }
             }
 
-            // Cột giữa: Một việc chính một màn hình (Slide Preview + Prompt tự do + Live strip)
+            // Cột giữa: Sân khấu Slide làm tâm điểm thị giác + Prompt Bar + Filmstrip
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.leftMargin: 22; Layout.rightMargin: 22
-                Layout.topMargin: 16; Layout.bottomMargin: 14
-                spacing: 12
+                Layout.leftMargin: win.isCompactWindow ? 12 : 20
+                Layout.rightMargin: win.isCompactWindow ? 12 : 20
+                Layout.topMargin: win.isCompactWindow ? 10 : 14
+                Layout.bottomMargin: win.isCompactWindow ? 8 : 12
+                spacing: win.isCompactWindow ? 8 : 11
 
-                // Tiêu đề slide + Nút Chạy AI nổi bật
+                // Tiêu đề slide + Nút Khung mẫu + Nút Chạy AI
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 10
+
                     ColumnLayout {
-                        Layout.fillWidth: true; spacing: 2
+                        Layout.fillWidth: true
+                        spacing: 3
+
                         Text {
                             Layout.fillWidth: true
                             text: studio.selectedSlide.title || studio.currentProjectName
                             color: studio.palette.text
                             font.family: studio.sansFont
-                            font.pixelSize: 16
-                            font.weight: Font.Bold
+                            font.pixelSize: win.isCompactWindow ? 14 : 16
+                            font.weight: Font.DemiBold
+                            font.letterSpacing: -0.25
                             elide: Text.ElideRight
                         }
-                        Text {
-                            text: "Slide " + (studio.selectedSlideIndex + 1) + " / " + Math.max(1, studio.slidesList.length)
-                                  + " · " + (studio.isRunning ? ("Đang chạy: " + studio.currentStep) : "Live view")
-                            color: studio.palette.textMuted
-                            font.family: studio.sansFont
-                            font.pixelSize: 11
+
+                        RowLayout {
+                            spacing: 6
+                            Text {
+                                text: "Slide " + (studio.selectedSlideIndex + 1) + " / " + Math.max(1, studio.slidesList.length)
+                                color: studio.palette.textSecondary
+                                font.family: studio.monoFont
+                                font.pixelSize: 11
+                                font.weight: Font.Medium
+                            }
+                            Text { text: "·"; color: studio.palette.textMuted; font.pixelSize: 11 }
+                            StudioChip {
+                                text: String(studio.selectedSlide.layout || "agenda").toUpperCase()
+                                monospace: true
+                                tone: "neutral"
+                                implicitHeight: 19
+                            }
+                            Text {
+                                visible: !win.isCompactWindow
+                                text: studio.isRunning ? ("Đang chạy: " + studio.currentStep) : "Live view"
+                                color: studio.isRunning ? studio.palette.accent : studio.palette.textMuted
+                                font.family: studio.sansFont
+                                font.pixelSize: 11
+                            }
                         }
                     }
 
-                    // Nút tạo khung mẫu nhanh (chữ gọn)
-                    Button {
-                        visible: win.width >= 940 && !studio.isRunning
-                        implicitHeight: 34; text: "Khung mẫu"
-                        background: Rectangle { radius: 6; color: parent.hovered ? studio.palette.surfaceHover : studio.palette.surfaceAlt; border.width: 1; border.color: studio.palette.border }
-                        contentItem: Text { text: parent.text; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 11; leftPadding: 11; rightPadding: 11; verticalAlignment: Text.AlignVCenter }
+                    StudioButton {
+                        visible: win.width >= 900 && !studio.isRunning
+                        text: "Khung mẫu"
+                        iconName: "grid"
+                        variant: "secondary"
+                        implicitHeight: win.isCompactWindow ? 30 : 34
+                        fontSize: 12
                         onClicked: studio.generateDemoPlan()
                     }
 
-                    // Nút Chạy AI / Dịch / Dừng
-                    Button {
-                        implicitHeight: 34
+                    StudioButton {
                         text: studio.isRunning ? "Dừng" : (studio.reportMode === "translate_pptx" ? "Dịch PPTX" : "Chạy AI")
-                        background: Rectangle {
-                            radius: 7
-                            color: studio.isRunning ? studio.palette.ragRed : (parent.hovered ? studio.palette.accentHover : studio.palette.accent)
-                        }
-                        contentItem: Text {
-                            text: parent.text
-                            color: studio.isRunning ? "#FFFFFF" : "#111418"
-                            font.family: studio.sansFont
-                            font.pixelSize: 12
-                            font.weight: Font.Bold
-                            leftPadding: 18; rightPadding: 18
-                            verticalAlignment: Text.AlignVCenter
-                            horizontalAlignment: Text.AlignHCenter
-                        }
+                        iconName: studio.isRunning ? "stop" : "play"
+                        variant: studio.isRunning ? "danger" : "primary"
+                        implicitHeight: win.isCompactWindow ? 30 : 34
+                        fontSize: 12
+                        horizontalPadding: win.isCompactWindow ? 12 : 16
                         onClicked: {
                             if (studio.isRunning) studio.stopPipeline()
                             else studio.runWithPrompt(freePromptInput.text)
@@ -282,19 +369,19 @@ ApplicationWindow {
                     }
                 }
 
-                // Khung Slide Preview lớn (chiếm trọn tâm điểm thị giác như Demo v2)
+                // Khung Sân khấu Slide Preview (tối ưu tỷ lệ, giảm tối đa khoảng đen thừa)
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    Layout.minimumHeight: 220
-                    radius: 8
-                    color: studio.palette.statusBg
+                    Layout.minimumHeight: 210
+                    radius: DesignTokens.rLg
+                    color: studio.palette.stageBg
                     border.width: 1
                     border.color: studio.palette.border
 
                     SlidePreview {
                         anchors.fill: parent
-                        anchors.margins: 6
+                        anchors.margins: win.isCompactWindow ? 6 : 10
                         slideData: studio.selectedSlide
                         slideTheme: studio.activeSlideTheme
                         slideIndex: studio.selectedSlideIndex
@@ -304,141 +391,212 @@ ApplicationWindow {
                     }
                 }
 
-                // Ô PROMPT TỰ DO TÙY CHỌN — HIỆN RÕ Ở KHU CHÍNH CHO MỌI TÍNH NĂNG (SPEC 19)
+                // Ô PROMPT TỰ DO HIỆN ĐẠI CÓ FOCUS RING (SPEC 19)
                 ColumnLayout {
-                    Layout.fillWidth: true; spacing: 6
+                    Layout.fillWidth: true
+                    spacing: 6
 
-                    Rectangle {
+                    Item {
                         Layout.fillWidth: true
-                        height: 44
-                        radius: 8
-                        color: studio.palette.surface
-                        border.width: 1
-                        border.color: freePromptInput.activeFocus ? studio.palette.accent : studio.palette.border
+                        height: win.isCompactWindow ? 40 : 44
 
-                        RowLayout {
+                        // Focus ring halo
+                        Rectangle {
                             anchors.fill: parent
-                            anchors.leftMargin: 12; anchors.rightMargin: 10
-                            spacing: 10
+                            anchors.margins: -2
+                            radius: DesignTokens.rLg + 2
+                            color: "transparent"
+                            border.width: freePromptInput.activeFocus ? 2 : 0
+                            border.color: DesignTokens.withAlpha(studio.palette.accent, 0.25)
+                            Behavior on border.width { NumberAnimation { duration: DesignTokens.animFast } }
+                        }
 
-                            IconGlyph { name: "edit"; width: 15; height: 15; strokeColor: studio.palette.textMuted }
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: DesignTokens.rLg
+                            color: studio.palette.surfaceRaised
+                            border.width: 1
+                            border.color: freePromptInput.activeFocus ? studio.palette.accent : studio.palette.border
+                            Behavior on border.color { ColorAnimation { duration: DesignTokens.animFast } }
 
-                            TextField {
-                                id: freePromptInput
-                                Layout.fillWidth: true
-                                text: studio.userPrompt
-                                placeholderText: studio.reportMode === "translate_pptx"
-                                    ? "Prompt tự do (không bắt buộc) — ví dụ: giữ nguyên thuật ngữ SCADA, văn phong kỹ thuật ngắn gọn..."
-                                    : "Prompt tự do (không bắt buộc) — ví dụ: sửa slide này theo code mới, viết thành hướng dẫn..."
-                                color: studio.palette.text
-                                placeholderTextColor: studio.palette.textMuted
-                                font.family: studio.sansFont
-                                font.pixelSize: 12
-                                background: Item {}
-                                onEditingFinished: studio.setUserPrompt(text)
-                                onAccepted: studio.runWithPrompt(text)
-                            }
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 8
+                                spacing: 8
 
-                            Button {
-                                implicitHeight: 26; text: "Mẫu"
-                                ToolTip.visible: hovered; ToolTip.text: "Chọn mẫu lệnh sửa sẵn"
-                                background: Rectangle { radius: 5; color: win.showPromptPresets ? studio.palette.surfaceAlt : "transparent" }
-                                contentItem: Text { text: parent.text; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 11; leftPadding: 6; rightPadding: 6; verticalAlignment: Text.AlignVCenter }
-                                onClicked: win.showPromptPresets = !win.showPromptPresets
-                            }
+                                IconGlyph {
+                                    name: "terminal"
+                                    width: 15; height: 15
+                                    strokeColor: freePromptInput.activeFocus ? studio.palette.accent : studio.palette.textMuted
+                                }
 
-                            Button {
-                                implicitHeight: 28; text: "Gửi"
-                                background: Rectangle { radius: 5; color: parent.hovered ? studio.palette.accentSoft : "transparent" }
-                                contentItem: Text { text: parent.text; color: studio.palette.accent; font.family: studio.sansFont; font.pixelSize: 12; font.weight: Font.Bold; leftPadding: 8; rightPadding: 8; verticalAlignment: Text.AlignVCenter }
-                                onClicked: studio.runWithPrompt(freePromptInput.text)
+                                TextField {
+                                    id: freePromptInput
+                                    Layout.fillWidth: true
+                                    text: studio.userPrompt
+                                    placeholderText: studio.reportMode === "translate_pptx"
+                                        ? "Prompt tự do (không bắt buộc) — vd: giữ nguyên thuật ngữ SCADA, văn phong ngắn gọn..."
+                                        : "Prompt tự do (không bắt buộc) — vd: sửa slide này theo code mới, viết thành hướng dẫn..."
+                                    color: studio.palette.text
+                                    placeholderTextColor: studio.palette.textMuted
+                                    selectionColor: DesignTokens.withAlpha(studio.palette.accent, 0.3)
+                                    font.family: studio.sansFont
+                                    font.pixelSize: win.isCompactWindow ? 12 : 13
+                                    background: Item {}
+                                    onEditingFinished: studio.setUserPrompt(text)
+                                    onAccepted: studio.runWithPrompt(text)
+                                }
+
+                                StudioButton {
+                                    text: "Mẫu"
+                                    variant: win.showPromptPresets ? "accentSoft" : "ghost"
+                                    implicitHeight: 28
+                                    fontSize: 11
+                                    horizontalPadding: 9
+                                    tooltipText: "Chọn mẫu lệnh sửa sẵn"
+                                    onClicked: win.showPromptPresets = !win.showPromptPresets
+                                }
+
+                                StudioButton {
+                                    text: "Gửi"
+                                    iconName: "send"
+                                    variant: "accentSoft"
+                                    implicitHeight: 28
+                                    iconSize: 12
+                                    fontSize: 12
+                                    horizontalPadding: 10
+                                    onClicked: studio.runWithPrompt(freePromptInput.text)
+                                }
                             }
                         }
                     }
 
-                    // Thanh mẫu lệnh sửa sẵn bấm chọn (ẩn gọn khi không cần — SPEC 17)
+                    // Dải chip mẫu lệnh sửa sẵn (collapsible)
                     Flow {
                         visible: win.showPromptPresets
-                        Layout.fillWidth: true; spacing: 5
+                        Layout.fillWidth: true
+                        spacing: 6
                         Repeater {
                             model: studio.promptPresetsList
-                            Rectangle {
-                                height: 24; radius: 12
-                                width: pLbl.implicitWidth + 16
-                                color: studio.palette.surfaceAlt; border.width: 1; border.color: studio.palette.border
-                                Text { id: pLbl; anchors.centerIn: parent; text: modelData.name || ""; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 10 }
-                                MouseArea {
-                                    anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        freePromptInput.text = modelData.prompt || ""
-                                        studio.setUserPrompt(freePromptInput.text)
-                                        win.showPromptPresets = false
-                                    }
+                            StudioChip {
+                                text: modelData.name || ""
+                                clickable: true
+                                onClicked: {
+                                    freePromptInput.text = modelData.prompt || ""
+                                    studio.setUserPrompt(freePromptInput.text)
+                                    win.showPromptPresets = false
                                 }
                             }
                         }
                     }
                 }
 
-                // Thanh LIVE gọn dưới prompt + dải thumbnail slide chuyển trang nhanh (Demo v2)
+                // Thanh LIVE gọn + Điều hướng slide filmstrip
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 8
 
-                    Text {
-                        text: "LIVE"
-                        color: studio.palette.accent
-                        font.family: studio.monoFont
-                        font.pixelSize: 10
-                        font.weight: Font.Bold
+                    Rectangle {
+                        height: 20
+                        radius: 4
+                        implicitWidth: liveTag.implicitWidth + 12
+                        color: studio.palette.accentSoft
+                        border.width: 1
+                        border.color: studio.palette.accentBorder
+                        Text {
+                            id: liveTag
+                            anchors.centerIn: parent
+                            text: "LIVE"
+                            color: studio.palette.accent
+                            font.family: studio.monoFont
+                            font.pixelSize: 9
+                            font.weight: Font.Bold
+                            font.letterSpacing: 0.6
+                        }
                     }
+
                     Text {
                         Layout.fillWidth: true
                         text: (studio.isRunning ? ("Đang xử lý slide " + (studio.currentProcessingSlide + 1)) : studio.statusMessage)
-                              + (studio.referencesList.length > 0 ? "   ✓ nguồn" : "")
-                              + (studio.qaReport && studio.qaReport.score !== undefined ? ("   ✓ QC " + studio.qaReport.score + "/100") : "   ✓ QC")
+                              + (studio.referencesList.length > 0 ? "  ·  " + studio.referencesList.length + " nguồn" : "")
+                              + (studio.qaReport && studio.qaReport.score !== undefined ? ("  ·  QC " + studio.qaReport.score + "/100") : "")
                         color: studio.palette.textMuted
                         font.family: studio.sansFont
                         font.pixelSize: 11
                         elide: Text.ElideRight
                     }
 
-                    // Dải thumbnail slide mini bên phải (bấm chọn slide trực tiếp như Demo v2)
-                    Row {
-                        spacing: 5
+                    // Điều hướng slide gọn đẹp (Prev + cửa sổ trang + Next)
+                    RowLayout {
+                        spacing: 4
+
+                        StudioButton {
+                            iconName: "chevron-left"
+                            variant: "ghost"
+                            implicitWidth: 24; implicitHeight: 24; iconSize: 13
+                            enabled: studio.selectedSlideIndex > 0
+                            onClicked: studio.selectSlide(studio.selectedSlideIndex - 1)
+                        }
+
                         Repeater {
-                            model: Math.min(8, studio.slidesList.length)
+                            model: {
+                                var total = studio.slidesList.length
+                                var maxShow = win.isCompactWindow ? 5 : 8
+                                var start = Math.max(0, Math.min(studio.selectedSlideIndex - Math.floor(maxShow / 2), total - maxShow))
+                                var arr = []
+                                for (var i = start; i < Math.min(total, start + maxShow); i++) arr.push(i)
+                                return arr
+                            }
                             Rectangle {
-                                width: 32; height: 20; radius: 4
-                                property bool active: index === studio.selectedSlideIndex
-                                color: active ? studio.palette.accentSoft : studio.palette.surfaceAlt
-                                border.width: active ? 1.5 : 1
+                                width: 28; height: 22; radius: 5
+                                property bool active: modelData === studio.selectedSlideIndex
+                                color: active ? studio.palette.accentSoft : (navMa.containsMouse ? studio.palette.surfaceHover : studio.palette.surfaceAlt)
+                                border.width: 1
                                 border.color: active ? studio.palette.accent : studio.palette.border
+                                Behavior on color { ColorAnimation { duration: DesignTokens.animFast } }
                                 Text {
                                     anchors.centerIn: parent
-                                    text: String(index + 1)
+                                    text: String(modelData + 1)
                                     color: active ? studio.palette.accent : studio.palette.textMuted
-                                    font.family: studio.monoFont; font.pixelSize: 9; font.weight: active ? Font.Bold : Font.Normal
+                                    font.family: studio.monoFont
+                                    font.pixelSize: 10
+                                    font.weight: active ? Font.Bold : Font.Medium
                                 }
-                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: studio.selectSlide(index) }
+                                MouseArea {
+                                    id: navMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: studio.selectSlide(modelData)
+                                }
                             }
+                        }
+
+                        StudioButton {
+                            iconName: "chevron-right"
+                            variant: "ghost"
+                            implicitWidth: 24; implicitHeight: 24; iconSize: 13
+                            enabled: studio.selectedSlideIndex + 1 < studio.slidesList.length
+                            onClicked: studio.selectSlide(studio.selectedSlideIndex + 1)
                         }
                     }
                 }
 
-                // Khung sửa slide chi tiết (ẩn mặc định để giữ không gian thoáng; mở khi cần)
+                // Khung sửa slide chi tiết (ẩn mặc định; mở khi bấm Sửa slide)
                 SlideEditor {
                     visible: win.showEditorPanel
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 205
+                    Layout.preferredHeight: 210
                 }
             }
 
-            // Cột phải gọn sắc (Cài đặt + Token + Xuất báo cáo)
+            // Cột phải: Cấu hình báo cáo + Thẻ tóm tắt cân đối + Ngân sách Token + Xuất báo cáo
             RightInspector {
                 visible: win.showRightInspector
-                Layout.preferredWidth: win.width >= 1180 ? 248 : 220
+                Layout.preferredWidth: win.width >= 1180 ? 264 : (win.width >= 960 ? 236 : 216)
                 Layout.fillHeight: true
+                compactMode: win.isCompactWindow
                 onRequestExport: exportFolderDialog.open()
                 onRequestOpenSettings: function(sec) {
                     settingsDrawer.activeSection = sec
@@ -448,21 +606,41 @@ ApplicationWindow {
         }
     }
 
-    // Toast nhẹ góc dưới phải
+    // Toast tinh tế góc dưới phải
     Rectangle {
         visible: win.toastMessage.length > 0
         anchors.bottom: parent.bottom; anchors.right: parent.right
-        anchors.bottomMargin: 14; anchors.rightMargin: 16
-        width: Math.min(380, toastTxt.implicitWidth + 24)
-        height: toastTxt.implicitHeight + 14
-        radius: 6
-        color: studio.palette.surface
-        border.width: 1.5
-        border.color: win.toastLevel === "error" ? studio.palette.ragRed : (win.toastLevel === "warn" ? studio.palette.ragAmber : (win.toastLevel === "ok" ? studio.palette.ragGreen : studio.palette.accent))
+        anchors.bottomMargin: 16; anchors.rightMargin: 18
+        width: Math.min(390, toastRow.implicitWidth + 24)
+        height: Math.max(36, toastTxt.implicitHeight + 16)
+        radius: DesignTokens.rMd
+        color: studio.palette.surfaceRaised
+        border.width: 1
+        border.color: win.toastLevel === "error"
+                      ? studio.palette.ragRed
+                      : (win.toastLevel === "warn"
+                         ? studio.palette.ragAmber
+                         : (win.toastLevel === "ok" ? studio.palette.ragGreen : studio.palette.accent))
         z: 99
-        Text {
-            id: toastTxt; anchors.fill: parent; anchors.margins: 7
-            text: win.toastMessage; color: studio.palette.text; font.family: studio.sansFont; font.pixelSize: 10; wrapMode: Text.WordWrap
+
+        RowLayout {
+            id: toastRow
+            anchors.fill: parent
+            anchors.leftMargin: 12; anchors.rightMargin: 12
+            spacing: 8
+            Rectangle {
+                width: 7; height: 7; radius: 3.5
+                color: parent.parent.border.color
+            }
+            Text {
+                id: toastTxt
+                Layout.fillWidth: true
+                text: win.toastMessage
+                color: studio.palette.text
+                font.family: studio.sansFont
+                font.pixelSize: 11
+                wrapMode: Text.WordWrap
+            }
         }
     }
 }

@@ -19,7 +19,7 @@ from app.style_reference import (
     extract_palette_from_images,
     extract_theme_from_pptx_bytes,
 )
-from app.templates import build_demo_slide_plan
+from app.templates import THEME_PRESETS, build_demo_slide_plan
 
 
 def _make_style_image(bg: tuple[int, int, int], accent: tuple[int, int, int]) -> bytes:
@@ -53,16 +53,17 @@ def test_extract_theme_from_pptx_and_apply_to_output_deck() -> None:
     demo = build_demo_slide_plan(template_id="production", slide_count=3, theme="engineering-navy")
     ref_pptx = export_pptx_bytes(demo)
 
+    navy = THEME_PRESETS["engineering-navy"]
     extracted = extract_theme_from_pptx_bytes(ref_pptx, filename="mau_nha_may.pptx")
-    assert extracted["bg_color"] == "#151E28"
-    assert extracted["accent_color"] == "#2B8CE5"
+    assert extracted["bg_color"] == navy["bg_color"]
+    assert extracted["accent_color"] == navy["accent_color"]
     assert extracted["is_light"] is False
 
     # Xuất deck mới dùng đúng theme đã trích và kiểm màu nền slide trong PPTX đầu ra
     new_deck = build_demo_slide_plan(template_id="quality", slide_count=3, theme=extracted)
     out_pptx = export_pptx_bytes(new_deck)
     prs = Presentation(io.BytesIO(out_pptx))
-    assert f"#{prs.slides[0].background.fill.fore_color.rgb}" == "#151E28"
+    assert f"#{prs.slides[0].background.fill.fore_color.rgb}" == navy["bg_color"]
 
 
 def test_analyze_style_reference_vision_fallback_and_cache(tmp_path: Path) -> None:

@@ -28,18 +28,121 @@ SLIDE_WIDTH = Inches(13.333)
 SLIDE_HEIGHT = Inches(7.5)
 
 RAG_COLORS = {
-    "green": ("#2EA043", "ĐẠT"),
-    "amber": ("#D29922", "CẢNH BÁO"),
-    "red": ("#F85149", "NGUY CƠ"),
+    "green": ("#22C55E", "ĐẠT"),
+    "amber": ("#EAB308", "CẢNH BÁO"),
+    "red": ("#EF4444", "NGUY CƠ"),
 }
 
 CHART_SERIES_PALETTE = [
-    "#E86A17",
-    "#6B7C8F",
-    "#9BA7B4",
-    "#B85C20",
-    "#4B5968",
+    "#F07822",
+    "#5B8DEF",
+    "#2EB872",
+    "#E5B43B",
+    "#8B9CB3",
 ]
+
+
+def _render_native_sparkline_bars(
+    slide: Any,
+    left: float,
+    top: float,
+    width: float,
+    height: float,
+    points: list[Any],
+    *,
+    bar_rgb: RGBColor,
+    bg_rgb: RGBColor,
+    border_rgb: RGBColor,
+) -> None:
+    """Vẽ biểu đồ xu hướng sparkline bằng native PPTX shapes (chỉnh sửa được trong PowerPoint)."""
+    _add_rect(slide, left, top, width, height, fill_rgb=bg_rgb, border_rgb=border_rgb, border_pt=0.5)
+    vals: list[float] = []
+    for p in points[:8]:
+        try:
+            vals.append(float(p))
+        except (TypeError, ValueError):
+            continue
+    if len(vals) < 2:
+        vals = [72.0, 75.0, 74.0, 78.0, 80.0]
+    lo, hi = min(vals), max(vals)
+    span = max(0.001, hi - lo)
+    pad_x = 0.08
+    pad_y = 0.06
+    inner_w = max(0.2, width - 2 * pad_x)
+    inner_h = max(0.15, height - 2 * pad_y)
+    n = len(vals)
+    gap = 0.04
+    bar_w = max(0.06, (inner_w - gap * (n - 1)) / n)
+    for idx, v in enumerate(vals):
+        ratio = 0.22 + 0.78 * ((v - lo) / span)
+        bh = max(0.06, inner_h * ratio)
+        bx = left + pad_x + idx * (bar_w + gap)
+        by = top + height - pad_y - bh
+        _add_rect(slide, bx, by, bar_w, bh, fill_rgb=bar_rgb, border_rgb=None)
+
+
+def _render_native_progress_bar(
+    slide: Any,
+    left: float,
+    top: float,
+    width: float,
+    height: float,
+    progress_pct: float,
+    *,
+    fill_rgb: RGBColor,
+    track_rgb: RGBColor,
+) -> None:
+    pct = max(4.0, min(100.0, float(progress_pct)))
+    _add_rect(slide, left, top, width, height, fill_rgb=track_rgb, border_rgb=None)
+    _add_rect(slide, left, top, width * (pct / 100.0), height, fill_rgb=fill_rgb, border_rgb=None)
+
+
+def _render_insight_rail(
+    slide: Any,
+    left: float,
+    top: float,
+    width: float,
+    height: float,
+    title: str,
+    bullets: list[str],
+    theme: dict[str, Any],
+) -> None:
+    """Vẽ thanh nhận định bên phải gồm các thẻ đánh số gọn giàu bằng chứng (khớp SlidePreview.qml)."""
+    surface_rgb = _hex_to_rgb(theme["surface_color"])
+    surface_alt_rgb = _hex_to_rgb(theme["surface_alt_color"])
+    border_rgb = _hex_to_rgb(theme["border_color"])
+    text_rgb = _hex_to_rgb(theme["text_color"])
+    accent_rgb = _hex_to_rgb(theme["accent_color"])
+    font_name = theme["font_family"]
+    mono_font = theme["mono_font"]
+
+    _add_rect(slide, left, top, width, height, fill_rgb=surface_rgb, border_rgb=border_rgb, border_pt=0.75)
+    _add_rect(slide, left + 0.14, top + 0.14, 0.05, 0.22, fill_rgb=accent_rgb)
+    _add_textbox(
+        slide, left + 0.24, top + 0.10, width - 0.36, 0.30,
+        title.upper(), font_name=font_name, font_size=Pt(9.5), color=accent_rgb, bold=True, valign=MSO_ANCHOR.MIDDLE,
+    )
+    items = [str(b).strip() for b in (bullets or []) if str(b).strip()][:4]
+    if not items:
+        return
+    card_top = top + 0.48
+    gap = 0.10
+    avail = max(1.0, height - 0.58)
+    card_h = min(1.05, (avail - gap * (len(items) - 1)) / len(items))
+    for i, item in enumerate(items):
+        cy = card_top + i * (card_h + gap)
+        _add_rect(slide, left + 0.12, cy, width - 0.24, card_h, fill_rgb=surface_alt_rgb, border_rgb=border_rgb, border_pt=0.5)
+        _add_rect(slide, left + 0.12, cy, 0.06, card_h, fill_rgb=accent_rgb)
+        _add_textbox(
+            slide, left + 0.22, cy + 0.04, 0.26, 0.24,
+            f"{i + 1:02d}", font_name=mono_font, font_size=Pt(8.5), color=accent_rgb, bold=True,
+        )
+        _add_textbox(
+            slide, left + 0.48, cy + 0.04, width - 0.66, card_h - 0.08,
+            item[:145], font_name=font_name,
+            font_size=_fit_font_size(item, 9.8, max_chars=95, min_pt=8.2),
+            color=text_rgb,
+        )
 
 
 def _hex_to_rgb(hex_color: str, fallback: str = "#1C2128") -> RGBColor:
@@ -412,6 +515,7 @@ def _render_native_table(
     rows: list[list[str]],
     theme: dict[str, Any],
     table_style: str = "striped",
+    highlight_rows: Optional[list[int]] = None,
 ) -> None:
     if not headers:
         return
@@ -419,6 +523,7 @@ def _render_native_table(
     headers = headers[:max_cols]
     max_rows = min(len(rows), 12)
     rows = [r[:max_cols] for r in rows[:max_rows]]
+    hl_set = set(highlight_rows or [])
 
     table_shape = slide.shapes.add_table(
         max_rows + 1,
@@ -432,6 +537,7 @@ def _render_native_table(
 
     surface = _hex_to_rgb(theme["surface_color"])
     surface_alt = _hex_to_rgb(theme["surface_alt_color"])
+    hl_bg = _hex_to_rgb("#FEE2E2" if theme.get("is_light") else "#2C181C")
     text_rgb = _hex_to_rgb(theme["text_color"])
     accent_rgb = _hex_to_rgb(theme["accent_color"])
     font_name = theme["font_family"]
@@ -455,7 +561,11 @@ def _render_native_table(
         run.font.color.rgb = accent_rgb if c_idx == 0 else text_rgb
 
     for r_idx, row in enumerate(rows, start=1):
-        row_bg = surface if (table_style == "grid" or r_idx % 2 == 1) else surface_alt
+        has_red_status = any(str(c).strip().upper() in ("NGUY CƠ", "RED", "CRITICAL") for c in row)
+        if (r_idx - 1) in hl_set or has_red_status:
+            row_bg = hl_bg
+        else:
+            row_bg = surface if (table_style == "grid" or r_idx % 2 == 1) else surface_alt
         for c_idx in range(max_cols):
             val = str(row[c_idx] if c_idx < len(row) else "").strip()
             cell = tbl.cell(r_idx, c_idx)
@@ -554,7 +664,12 @@ def _render_native_chart(
     else:
         chart.has_title = False
 
-    palette = [theme["accent_color"]] + CHART_SERIES_PALETTE[1:]
+    theme_pal = theme.get("chart_palette")
+    palette = (
+        list(theme_pal)
+        if isinstance(theme_pal, list) and len(theme_pal) >= 3
+        else ([theme["accent_color"]] + CHART_SERIES_PALETTE[1:])
+    )
     if ctype == "pie":
         plot = chart.plots[0]
         plot.has_data_labels = True
@@ -573,6 +688,14 @@ def _render_native_chart(
             else:
                 series.format.fill.solid()
                 series.format.fill.fore_color.rgb = color_rgb
+        try:
+            plot = chart.plots[0]
+            plot.has_data_labels = True
+            plot.data_labels.font.name = theme["mono_font"]
+            plot.data_labels.font.size = Pt(8.5)
+            plot.data_labels.font.color.rgb = text_rgb
+        except Exception:
+            pass
 
         try:
             chart.category_axis.tick_labels.font.name = font_name
@@ -778,57 +901,68 @@ def _render_slide_content(
                         _add_rect(
                             slide, left, cy, card_w, card_h, fill_rgb=surface_rgb, border_rgb=border_rgb, border_pt=1.0
                         )
-                        rag_hex, _ = RAG_COLORS.get(str(kpi.get("rag") or "amber").lower(), RAG_COLORS["amber"])
-                        _add_rect(slide, left, cy, card_w, 0.08, fill_rgb=_hex_to_rgb(rag_hex))
+                        rag_code = str(kpi.get("rag") or "amber").lower()
+                        rag_hex, _ = RAG_COLORS.get(rag_code, RAG_COLORS["amber"])
+                        rag_rgb = _hex_to_rgb(rag_hex)
+                        _add_rect(slide, left, cy, card_w, 0.08, fill_rgb=rag_rgb)
 
+                        # Hàng 1: Nhãn KPI + Chip RAG góc phải
                         _add_textbox(
-                            slide,
-                            left + 0.14,
-                            cy + 0.16,
-                            card_w - 0.28,
-                            0.48,
+                            slide, left + 0.14, cy + 0.16, max(1.0, card_w - 1.38), 0.36,
                             str(kpi.get("label") or "KPI"),
-                            font_name=font_name,
-                            font_size=Pt(11.0),
-                            color=muted_rgb,
-                            bold=True,
+                            font_name=font_name, font_size=Pt(10.5), color=muted_rgb, bold=True, valign=MSO_ANCHOR.MIDDLE,
                         )
+                        _add_rag_chip(
+                            slide, left + card_w - 1.18, cy + 0.19, 1.04, 0.25, rag_code, font_name=mono_font,
+                        )
+
+                        # Hàng 2: Giá trị chính Mono lớn
                         val_str = f"{kpi.get('value', '—')} {kpi.get('unit', '')}".strip()
                         _add_textbox(
-                            slide,
-                            left + 0.14,
-                            cy + card_h * 0.28,
-                            card_w - 0.28,
-                            card_h * 0.34,
-                            val_str,
-                            font_name=mono_font,
-                            font_size=_fit_font_size(val_str, 26, max_chars=10, min_pt=15),
-                            color=text_rgb,
-                            bold=True,
-                            valign=MSO_ANCHOR.MIDDLE,
+                            slide, left + 0.14, cy + 0.56, card_w - 0.28, 0.58,
+                            val_str, font_name=mono_font,
+                            font_size=_fit_font_size(val_str, 24, max_chars=10, min_pt=14),
+                            color=text_rgb, bold=True, valign=MSO_ANCHOR.MIDDLE,
                         )
+
+                        # Hàng 3: Delta + Mục tiêu
                         delta_txt = str(kpi.get("delta") or "").strip()
+                        target_txt = str(kpi.get("target") or "").strip()
                         if delta_txt:
                             _add_textbox(
-                                slide,
-                                left + 0.14,
-                                cy + card_h * 0.62,
-                                card_w - 0.28,
-                                0.42,
-                                delta_txt,
-                                font_name=mono_font,
-                                font_size=Pt(9.5),
-                                color=muted_rgb,
+                                slide, left + 0.14, cy + 1.14, card_w - 0.28, 0.26,
+                                delta_txt, font_name=mono_font, font_size=Pt(9.0), color=rag_rgb, bold=True,
                             )
-                        _add_rag_chip(
-                            slide,
-                            left + 0.14,
-                            cy + card_h - 0.40,
-                            min(1.3, card_w - 0.28),
-                            0.28,
-                            str(kpi.get("rag") or "amber"),
-                            font_name=mono_font,
-                        )
+                        if target_txt:
+                            _add_textbox(
+                                slide, left + 0.14, cy + 1.38, card_w - 0.28, 0.24,
+                                target_txt, font_name=font_name, font_size=Pt(8.5), color=muted_rgb,
+                            )
+
+                        # Hàng 4: Sparkline native + Progress bar (khi card đủ cao)
+                        if card_h >= 2.55:
+                            spark_y = cy + 1.66
+                            spark_h = 0.52
+                            _render_native_sparkline_bars(
+                                slide, left + 0.14, spark_y, card_w - 0.28, spark_h,
+                                kpi.get("sparkline") or [],
+                                bar_rgb=rag_rgb, bg_rgb=surface_alt_rgb, border_rgb=border_rgb,
+                            )
+                            prog = kpi.get("progress")
+                            if prog is None:
+                                prog = 96.0 if rag_code == "green" else (64.0 if rag_code == "red" else 84.0)
+                            _render_native_progress_bar(
+                                slide, left + 0.14, spark_y + spark_h + 0.10, card_w - 0.28, 0.08,
+                                float(prog), fill_rgb=rag_rgb, track_rgb=surface_alt_rgb,
+                            )
+                            reason_txt = str(kpi.get("reason") or "").strip()
+                            if reason_txt:
+                                _add_rect(slide, left + 0.14, spark_y + spark_h + 0.26, card_w - 0.28, 0.012, fill_rgb=border_rgb)
+                                _add_textbox(
+                                    slide, left + 0.14, spark_y + spark_h + 0.32, card_w - 0.28,
+                                    max(0.32, card_h - (spark_y - cy + spark_h + 0.38)),
+                                    reason_txt[:110], font_name=font_name, font_size=Pt(8.5), color=muted_rgb,
+                                )
 
                 bullets = slide_data.get("bullets") or []
                 if bullets:
@@ -1119,15 +1253,20 @@ def _render_slide_content(
             tbl = slide_data.get("table")
             if isinstance(tbl, dict) and tbl.get("headers"):
                 bullets = slide_data.get("bullets") or []
-                tbl_h = avail_h - (0.95 if bullets else 0.05)
+                tbl_h = avail_h - (0.82 if bullets else 0.05)
                 _render_native_table(
                     slide, m, top, cw, max(1.8, tbl_h),
-                    tbl.get("headers") or [], tbl.get("rows") or [], theme, table_style=settings.table_style,
+                    tbl.get("headers") or [], tbl.get("rows") or [], theme,
+                    table_style=settings.table_style,
+                    highlight_rows=tbl.get("highlight_rows"),
                 )
                 if bullets:
+                    strip_y = top + tbl_h + 0.10
+                    strip_h = max(0.55, bottom - strip_y)
+                    _add_rect(slide, m, strip_y, cw, strip_h, fill_rgb=surface_alt_rgb, border_rgb=border_rgb, border_pt=0.5)
                     _add_bullets_box(
-                        slide, m, top + tbl_h + 0.1, cw, 0.85, bullets,
-                        font_name=font_name, base_pt=10.5, color=muted_rgb, accent=accent_rgb, max_items=2,
+                        slide, m + 0.12, strip_y + 0.04, cw - 0.24, strip_h - 0.08, bullets,
+                        font_name=font_name, base_pt=10.0, color=text_rgb, accent=accent_rgb, max_items=2,
                     )
             else:
                 _add_bullets_box(
@@ -1139,25 +1278,28 @@ def _render_slide_content(
             ch = slide_data.get("chart")
             bullets = slide_data.get("bullets") or []
             variant = str(slide_data.get("variant") or "split_right_notes").lower()
+            ann_txt = str(ch.get("annotation") or "").strip() if isinstance(ch, dict) else ""
             if isinstance(ch, dict) and ch.get("categories") and ch.get("series"):
                 if bullets and not is_portrait and variant == "split_right_notes":
-                    chart_w = cw * 0.68
-                    gap = 0.22
+                    chart_w = cw * 0.65
+                    gap = 0.20
                     _add_rect(slide, m, top, chart_w, avail_h, fill_rgb=surface_rgb, border_rgb=border_rgb, border_pt=0.75)
+                    ch_top = top + 0.10
+                    ch_h = avail_h - 0.20
+                    if ann_txt:
+                        _add_rect(slide, m + 0.12, ch_top, chart_w - 0.24, 0.36, fill_rgb=surface_alt_rgb, border_rgb=accent_rgb, border_pt=0.75)
+                        _add_textbox(
+                            slide, m + 0.20, ch_top + 0.02, chart_w - 0.40, 0.32,
+                            f"▪  {ann_txt[:120]}", font_name=font_name, font_size=Pt(9.5), color=text_rgb, bold=True, valign=MSO_ANCHOR.MIDDLE,
+                        )
+                        ch_top += 0.44
+                        ch_h -= 0.44
                     _render_native_chart(
-                        slide, m + 0.12, top + 0.1, chart_w - 0.24, avail_h - 0.2, ch, theme, settings.default_chart_type
+                        slide, m + 0.12, ch_top, chart_w - 0.24, max(1.6, ch_h), ch, theme, settings.default_chart_type
                     )
                     side_x = m + chart_w + gap
                     side_w = cw - chart_w - gap
-                    _add_rect(slide, side_x, top, side_w, avail_h, fill_rgb=surface_rgb, border_rgb=border_rgb, border_pt=0.75)
-                    _add_textbox(
-                        slide, side_x + 0.14, top + 0.12, side_w - 0.28, 0.36,
-                        "Nhận định chính", font_name=font_name, font_size=Pt(12), color=accent_rgb, bold=True,
-                    )
-                    _add_bullets_box(
-                        slide, side_x + 0.14, top + 0.52, side_w - 0.28, avail_h - 0.62,
-                        bullets, font_name=font_name, base_pt=11.0, color=text_rgb, accent=accent_rgb, max_items=5,
-                    )
+                    _render_insight_rail(slide, side_x, top, side_w, avail_h, "Nhận định & Hành động", bullets, theme)
                 else:
                     ch_h = avail_h * (0.70 if bullets else 0.98)
                     _add_rect(slide, m, top, cw, ch_h, fill_rgb=surface_rgb, border_rgb=border_rgb, border_pt=0.75)
@@ -1208,16 +1350,72 @@ def _render_slide_content(
                     font_name=font_name, base_pt=base_pt, color=text_rgb, accent=accent_rgb,
                 )
 
-        else:  # agenda | conclusion | appendix
+        elif layout == "agenda":
+            items = [str(b).strip() for b in (slide_data.get("bullets") or []) if str(b).strip()][:6]
+            if items:
+                cols = 2 if len(items) >= 2 and not is_portrait else 1
+                rows_n = (len(items) + cols - 1) // cols
+                gap = 0.20
+                cw_card = (cw - gap * (cols - 1)) / cols
+                ch_card = (avail_h - gap * (rows_n - 1)) / max(1, rows_n)
+                for i, item in enumerate(items):
+                    ri, ci = divmod(i, cols)
+                    cx = m + ci * (cw_card + gap)
+                    cy = top + ri * (ch_card + gap)
+                    _add_rect(slide, cx, cy, cw_card, ch_card, fill_rgb=surface_rgb, border_rgb=border_rgb, border_pt=1.0)
+                    _add_rect(slide, cx + 0.18, cy + 0.22, 0.56, 0.56, fill_rgb=surface_alt_rgb, border_rgb=accent_rgb, border_pt=0.75)
+                    _add_textbox(
+                        slide, cx + 0.18, cy + 0.22, 0.56, 0.56, f"{i + 1:02d}",
+                        font_name=mono_font, font_size=Pt(14), color=accent_rgb, bold=True,
+                        align=PP_ALIGN.CENTER, valign=MSO_ANCHOR.MIDDLE,
+                    )
+                    _add_textbox(
+                        slide, cx + 0.88, cy + 0.18, cw_card - 1.04, ch_card - 0.32,
+                        item[:180], font_name=font_name, font_size=_fit_font_size(item, 12.0, max_chars=120, min_pt=9.5),
+                        color=text_rgb, valign=MSO_ANCHOR.MIDDLE,
+                    )
+            else:
+                _add_rect(slide, m, top, cw, avail_h, fill_rgb=surface_rgb, border_rgb=border_rgb, border_pt=1.0)
+
+        elif layout == "conclusion":
+            items = [str(b).strip() for b in (slide_data.get("bullets") or []) if str(b).strip()][:4]
+            if items and not is_portrait:
+                n = len(items)
+                gap = 0.20
+                cw_card = (cw - gap * (n - 1)) / n
+                tags = ["ƯU TIÊN 7 NGÀY", "MỐC 14 NGÀY", "MỐC 30 NGÀY", "LƯU Ý"]
+                bar_hexes = ["#EF4444", theme["accent_color"], "#22C55E", theme["border_color"]]
+                for i, item in enumerate(items):
+                    cx = m + i * (cw_card + gap)
+                    _add_rect(slide, cx, top, cw_card, avail_h, fill_rgb=surface_rgb, border_rgb=border_rgb, border_pt=1.0)
+                    _add_rect(slide, cx, top, cw_card, 0.08, fill_rgb=_hex_to_rgb(bar_hexes[i % len(bar_hexes)]))
+                    _add_rect(slide, cx + 0.16, top + 0.22, min(1.8, cw_card - 0.32), 0.30, fill_rgb=surface_alt_rgb)
+                    _add_textbox(
+                        slide, cx + 0.18, top + 0.22, min(1.76, cw_card - 0.36), 0.30,
+                        tags[i % len(tags)], font_name=mono_font, font_size=Pt(8.5), color=accent_rgb, bold=True, valign=MSO_ANCHOR.MIDDLE,
+                    )
+                    _add_textbox(
+                        slide, cx + 0.16, top + 0.64, cw_card - 0.32, avail_h - 0.80,
+                        item[:210], font_name=font_name, font_size=_fit_font_size(item, 11.5, max_chars=130, min_pt=9.5),
+                        color=text_rgb,
+                    )
+            else:
+                _add_rect(slide, m, top, cw, avail_h, fill_rgb=surface_rgb, border_rgb=border_rgb, border_pt=1.0)
+                _add_bullets_box(
+                    slide, m + 0.25, top + 0.18, cw - 0.5, avail_h - 0.34, items,
+                    font_name=font_name, base_pt=base_pt + 0.5, color=text_rgb, accent=accent_rgb, max_items=6,
+                )
+
+        else:  # appendix
             _add_rect(slide, m, top, cw, avail_h, fill_rgb=surface_rgb, border_rgb=border_rgb, border_pt=1.0)
             _add_bullets_box(
                 slide, m + 0.25, top + 0.18, cw - 0.5, avail_h - 0.34,
                 slide_data.get("bullets") or [],
-                font_name=mono_font if layout == "appendix" else font_name,
-                base_pt=base_pt - 1.0 if layout == "appendix" else base_pt + 0.5,
+                font_name=mono_font,
+                base_pt=base_pt - 1.5,
                 color=text_rgb,
                 accent=accent_rgb,
-                max_items=8 if layout == "appendix" else 6,
+                max_items=8,
             )
 
     # Speaker notes tôn trọng setting `speaker_notes_enabled`
