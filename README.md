@@ -24,6 +24,20 @@
 | :---: | :---: |
 | ![Custom Theme PPTX Dark](docs/images/app-custom-theme-pptx-dark.png) | ![Custom Theme PPTX Light Chart](docs/images/app-custom-theme-pptx-light-chart.png) |
 
+### 4 Chế độ làm việc phân biệt rõ & Nạp gói `.zip` trực tiếp trong RAM
+
+| Sửa slide có sẵn (`edit_pptx` — PATCH) | Tạo báo cáo từ kho file (`create_from_files` — GROUNDED) |
+| :---: | :---: |
+| ![Mode Edit](docs/images/app-mode-edit.png) | ![Mode From Files](docs/images/app-mode-from-files.png) |
+
+| Tạo báo cáo từ mô tả (`create_from_text` — CONCEPT, không bắt buộc file) | Dịch tài liệu PPTX (`translate_pptx` — hỗ trợ mở `.zip` chứa 1 PPTX) |
+| :---: | :---: |
+| ![Mode From Description](docs/images/app-mode-from-description.png) | ![Mode Translate](docs/images/app-mode-translate.png) |
+
+| Nạp gói `.zip` đa định dạng trực tiếp trong RAM (0 copy tệp gốc ra đĩa) |
+| :---: |
+| ![ZIP Ingest](docs/images/app-zip-ingest.png) |
+
 ### Xem trước 6 Theme công nghiệp × 6 Archetype tiêu biểu
 
 | Thép Cam (ISA-101) — KPI Giàu ngữ cảnh | Xanh Kỹ Thuật — Biểu đồ & Insight Rail | Than Chì Tối Giản — Bảng số liệu |
@@ -38,18 +52,32 @@
 
 ## 2. Tính năng cốt lõi & Triết lý thiết kế
 
-### Bốn chế độ làm việc ngang hàng + Prompt tự do mọi tính năng
-1. **Sửa slide có sẵn (`edit_pptx` — Patch có phạm vi + Code)**:
-   - Bản gốc immutable; chọn phạm vi slide (`1,3-5`, `all`, khóa slide không sửa), 4 mức quyền (`Chỉ sửa chữ` → `Nội dung & Số liệu` → `Nội dung + Bố cục` → `Thiết kế lại`), khóa logo/footer/header/màu/master.
-   - Kết hợp đồng thời deck cũ + **file mã nguồn** (`.py/.js/.ts/.java/.c/.cpp/.cs/.sql/.sh/.json/.yaml...`) + Excel/CSV/tài liệu + ảnh mẫu. Tự lập chỉ mục hàm/lớp bằng Python (0 token), trích đoạn code liên quan và dựng layout `code` giữ đúng thụt lề.
+### Bốn chế độ làm việc phân biệt rõ ràng + Prompt tự do mọi tính năng
+Mỗi chế độ có dải điều khiển riêng, nhãn nút chạy riêng, bộ kiểm tra điều kiện đầu vào (`validate`) riêng và nhãn vai trò nguồn thích ứng theo ngữ cảnh:
+1. **Sửa slide có sẵn (`edit_pptx` — PATCH · nút `Sửa slide đã chọn`)**:
+   - **Bắt buộc** nạp file PPTX gốc (hoặc file `.zip` chứa đúng 1 `.pptx`) và chọn ít nhất 1 slide đích (`1,3-5`, `all`, chip slide, khóa slide không sửa); 4 mức quyền (`Chỉ sửa chữ` → `Nội dung & Số liệu` → `Nội dung + Bố cục` → `Thiết kế lại`), khóa logo/footer/header/màu/master.
+   - Bản gốc immutable — đọc tại chỗ từ đường dẫn người dùng chọn (hoặc trong RAM khi nạp từ `.zip`), kết hợp đồng thời deck cũ + **file mã nguồn** (`.py/.js/.ts/.java/.c/.cpp/.cs/.sql/.sh/.json/.yaml...`) + Excel/CSV/tài liệu + ảnh mẫu + `.zip`. Tự lập chỉ mục hàm/lớp bằng Python (0 token), trích đoạn code liên quan và dựng layout `code` giữ đúng thụt lề.
    - Hỗ trợ chèn/xóa/gộp/tách slide, mẫu lệnh sửa sẵn + lưu prompt preset, diff trước/sau kèm **Accept / Reject từng slide**.
-2. **Tạo mới từ kho nhiều file (`create_from_files` — Grounded)**:
-   - Source Registry quản lý `source_id`, SHA-256, vai trò (`primary`, `data`, `technical`, `code`, `style_reference`, `content_pptx`, `regulation`), độ ưu tiên, bật/tắt theo slide và trích dẫn truy ngược `[Nguồn: tên]`.
-3. **Tạo mới từ mô tả tự do (`create_from_text` — Concept)**:
-   - Dựng dàn ý + báo cáo từ mô tả text, gắn nhãn `[ASSUMPTION]` và tách rõ `fact / estimate / forecast` khi chưa có tài liệu gốc; chuyển thẳng sang Patch khi bổ sung dữ liệu thật.
-4. **Dịch tài liệu PPTX (`translate_pptx`)**:
-   - Tự nhận diện ngôn ngữ nguồn (hoặc chọn tay), chọn ngôn ngữ đích (VI/EN/ZH/JA/KO/FR/DE/ES hoặc nhập mã tùy ý), giữ nguyên bố cục/ảnh/bảng/biểu đồ, giữ nguyên số liệu/đơn vị/mã thiết bị/tên riêng.
+2. **Tạo mới từ kho nhiều file (`create_from_files` — GROUNDED · nút `Tạo báo cáo từ file`)**:
+   - **Bắt buộc** ít nhất 1 nguồn dữ kiện đang bật (Excel `.xlsx/.xls`, CSV, Word `.docx`, PDF, PPTX, mã nguồn, văn bản hoặc `.zip`); có nút **Lập dàn ý** trực tiếp từ dữ kiện.
+   - Source Registry quản lý `source_id`, SHA-256, vai trò thích ứng chế độ (`Dữ kiện chính`, `Dữ kiện KPI/Bảng`, `Dữ kiện mã nguồn`, `Chỉ lấy phong cách`...), độ ưu tiên, bật/tắt theo slide và bắt buộc trích dẫn truy ngược `[Nguồn: tên]`.
+3. **Tạo mới từ mô tả tự do (`create_from_text` — CONCEPT · nút `Tạo từ mô tả`)**:
+   - **Không bắt buộc file**; điền trực tiếp Mục tiêu/Chủ đề, Đối tượng đọc, Số slide (6–16) và Tông báo cáo ngay trên thanh chế độ (file bên cột trái chỉ là tham chiếu bổ sung tùy chọn).
+   - Mọi con số ước tính/giả định khi chưa có tài liệu gốc được gắn thẻ **`[GIẢ ĐỊNH]`** (`[ASSUMPTION]`) và tách rõ `fact / estimate / forecast`; chuyển thẳng sang Patch khi bổ sung dữ liệu thật.
+4. **Dịch tài liệu PPTX (`translate_pptx` — TRANSLATE · nút `Dịch PPTX`)**:
+   - **Bắt buộc** nạp file PPTX gốc (hoặc `.zip` chứa đúng 1 `.pptx`) và chọn ngôn ngữ đích (VI/EN/ZH/JA/KO/FR/DE/ES hoặc nhập mã tùy ý); giữ nguyên bố cục/ảnh/bảng/biểu đồ, giữ nguyên số liệu/đơn vị/mã thiết bị/tên riêng.
    - Glossary thuật ngữ (theo project + toàn app) + danh sách **Không dịch**; tự co cỡ chữ & nới hộp an toàn khi văn bản giãn dài + phát cảnh báo tràn; cache bản dịch theo SHA-256 (chạy lại 0 API call); xuất PPTX/ZIP kèm mã ngôn ngữ đích.
+
+### Nạp đa định dạng, hỗ trợ `.zip` trong bộ nhớ & Chính sách KHÔNG copy tệp gốc (Zero-Copy)
+- **Không copy tệp tham chiếu gốc vào ổ C / thư mục dữ liệu app**: nhiều máy công ty áp chính sách DLP/Endpoint chặn ghi file `.pptx/.xlsx/.docx/.csv` vào ổ C (gây lỗi `OSError: [Errno 22] Invalid argument`). Ứng dụng **tuyệt đối không copy tệp tham chiếu gốc** vào thư mục dữ liệu app (kể cả đổi đuôi `.bin`):
+  - Đọc trực tiếp **tại chỗ** từ đường dẫn người dùng chọn (hỗ trợ đầy đủ đường dẫn tiếng Việt, khoảng trắng, `file://` percent-encoded và đường dẫn mạng UNC Windows).
+  - Chỉ lưu **metadata + mã băm SHA-256 + nội dung trích xuất** dưới định dạng an toàn `.json` / `.txt` (và SQLite `studio.db`) trong thư mục dữ liệu app.
+  - Không ghi bất kỳ file `.pptx/.xlsx/.docx/.csv` nào ra đĩa ở mọi luồng nạp/lưu tạm (trừ khi người dùng chủ động chọn xuất định dạng `.pptx` hoặc xuất lịch sử `.csv`).
+  - Với **Sửa slide** và **Dịch tài liệu**, ứng dụng giữ đường dẫn gốc và đọc lại tại chỗ (hoặc giải nén từ `.zip` trong RAM / giữ bytes trong RAM phiên làm việc) khi patch/dịch/xuất; nếu tệp gốc bị di chuyển hoặc xóa, ứng dụng báo lỗi tiếng Việt rõ ràng yêu cầu chọn lại.
+- **Hỗ trợ nạp gói `.zip` trực tiếp trong bộ nhớ (`zipfile` + `io.BytesIO`)**:
+  - Kéo thả hoặc chọn `.zip` ở mọi điểm nạp tài liệu (Cột trái, Tạo từ file, Sửa slide, Dịch tài liệu, Tạo theme từ PPTX và Style Reference).
+  - Tự động tách từng tệp con hợp lệ thành nguồn độc lập kèm nhãn `trong <tên_file>.zip`, bỏ qua `__MACOSX` / `.DS_Store` / file ẩn; tích hợp lớp bảo vệ chống **path traversal** (`../`, đường dẫn tuyệt đối) và **zip bomb** (giới hạn tối đa 60 tệp/ZIP, 50 MB nén, 100 MB giải nén, tỉ lệ nén tối đa 100:1).
+  - Khi máy công ty chặn chọn/đọc trực tiếp đuôi Office, chỉ cần nén tài liệu vào `.zip` rồi nạp thẳng vào ứng dụng.
 
 - **Prompt tự do tùy chọn hiện rõ dưới slide**: áp dụng cho mọi tính năng (Sửa, Tạo mới, Dịch, Style Reference). Bỏ trống sẽ chạy theo mặc định không hỏi lại; có nhập sẽ ưu tiên áp dụng trong phạm vi khóa và ghi lại trong nhật ký chạy + `manifest.json`.
 
@@ -162,7 +190,8 @@ File thực thi xuất ra tại `dist\IndustrialReportStudio\IndustrialReportStu
 | --- | --- | --- |
 | `ImportError: libEGL.so.1: cannot open shared object file` (Linux headless / container / CI) | Máy Linux tối giản chưa cài thư viện EGL runtime mà `PySide6.QtGui` cần liên kết động | Cài runtime hệ thống: `sudo apt-get update && sudo apt-get install -y libegl1 libegl-mesa0 libopengl0 libxcb-cursor0` rồi chạy test với `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software pytest -q`. |
 | Lỗi `401 / 403` khi gọi Qwen DashScope | Sai vùng (region) Base URL so với nơi tạo API key (Beijing vs Singapore/Intl) | Đổi đúng Base URL theo region của key rồi bấm **Test kết nối**. |
-| Máy công ty chặn ghi file `.pptx` lên ổ đĩa | Chính sách DLP / Endpoint Security chặn đuôi `.pptx` | Ở cột phải mục **Xuất file**, chọn **ZIP chứa PPTX**. Ứng dụng dựng PPTX hoàn toàn trong RAM (`io.BytesIO`) và chỉ ghi file `.zip`. |
+| Máy công ty chặn ghi file Office / `.csv` lên ổ C (`OSError: Invalid argument`) | Chính sách DLP / Endpoint Security chặn ghi đuôi `.pptx/.xlsx/.docx/.csv` | Ứng dụng đã chuyển sang **đọc tại chỗ / trong RAM và KHÔNG copy tệp gốc** vào thư mục app (chỉ lưu metadata/trích xuất `.json`). Nếu chính sách chặn cả khi mở file Office lẻ, hãy nén các tệp vào `.zip` rồi nạp; khi xuất báo cáo chọn định dạng **ZIP chứa PPTX** (dựng PPTX thuần RAM, 0 file `.pptx` ghi ra đĩa). |
+| Báo thiếu tệp PPTX gốc khi Sửa slide / Dịch tài liệu | Tệp `.pptx` hoặc `.zip` gốc đã bị di chuyển, đổi tên hoặc xóa sau khi nạp | Do ứng dụng không copy tệp gốc vào ổ C, hãy bấm **Đổi PPTX / ZIP** để chọn lại tệp gốc ở vị trí mới. |
 | Style Reference báo API không nhận ảnh Vision | Model hoặc proxy hiện tại không hỗ trợ `image_url` | Ứng dụng tự động dùng bảng màu trích từ Pillow; kiểm tra và tinh chỉnh màu/font trực tiếp trong khung xem trước trước khi bấm **Áp phong cách**. |
 | Sửa file `.pptx` có sẵn bị mất SmartArt / animation / đối tượng OLE | Giới hạn của thư viện `python-pptx` trên các slide được vẽ lại | Chỉ chọn sửa các slide cần thay đổi (slide không chọn giữ nguyên; deck không sửa gì trả nguyên byte gốc). Cảnh báo cũng được ghi rõ trong `manifest.json` và `qa_report.md`. |
 | Font giao diện khác máy mẫu | Máy chưa cài font giao diện | Đã đóng gói sẵn bộ font chính thức **Be Vietnam Pro** (ưu tiên tiếng Việt), **Inter** và **JetBrains Mono** (SIL OFL 1.1) ngay trong `app/ui/assets/fonts/` cùng bộ icon SVG **Lucide** (ISC) — tự nạp lúc khởi động, đầy đủ dấu tiếng Việt trên mọi máy. |

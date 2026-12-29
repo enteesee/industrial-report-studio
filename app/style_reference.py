@@ -1286,19 +1286,25 @@ async def analyze_style_reference(
     - Ảnh mẫu: Pillow (0 token) + Vision tùy chọn gửi tối đa 1 lần rồi cache theo SHA-256.
     """
     if not files:
-        raise ValueError("Chưa cung cấp ảnh hoặc file PPTX mẫu phong cách.")
+        raise ValueError("Chưa cung cấp ảnh, file PPTX hoặc gói ZIP mẫu phong cách.")
+
+    from app.ingest import extract_style_files_from_inputs
+
+    expanded_files, zip_notes = extract_style_files_from_inputs(files)
+    if not expanded_files:
+        raise ValueError("Không tìm thấy ảnh (.png/.jpg/.webp) hoặc PowerPoint (.pptx) hợp lệ để phân tích.")
 
     sim = similarity if similarity in VALID_SIMILARITY_LEVELS else "inspired"
     clean_prompt = (user_prompt or "").strip()
 
-    pptx_files = [(n, b) for n, b in files if Path(n).suffix.lower() == ".pptx"]
-    image_files = [(n, b) for n, b in files if Path(n).suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")]
+    pptx_files = [(n, b) for n, b in expanded_files if Path(n).suffix.lower() == ".pptx"]
+    image_files = [(n, b) for n, b in expanded_files if Path(n).suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")]
 
     hasher = hashlib.sha256()
     hasher.update(sim.encode("utf-8"))
     if pptx_files and clean_prompt:
         hasher.update(f"|prompt:{clean_prompt}|model:{model}".encode("utf-8"))
-    for fname, blob in sorted(files, key=lambda x: x[0]):
+    for fname, blob in sorted(expanded_files, key=lambda x: x[0]):
         hasher.update(fname.encode("utf-8"))
         hasher.update(hashlib.sha256(blob).digest())
     ref_hash = hasher.hexdigest()
@@ -1438,7 +1444,10 @@ async def analyze_style_reference(
         theme = _apply_similarity_level(theme, sim)
         token_diff = compute_theme_token_diff(before_theme, theme)
     else:
-        raise ValueError("Chỉ hỗ trợ ảnh (.png/.jpg/.jpeg/.webp) hoặc PowerPoint mẫu (.pptx).")
+        raise ValueError("Chỉ hỗ trợ ảnh (.png/.jpg/.jpeg/.webp), PowerPoint mẫu (.pptx) hoặc tệp .zip chứa ảnh/PPTX.")
+
+    if zip_notes:
+        vision_notice = f"[Đọc trực tiếp từ ZIP trong RAM: {', '.join(zip_notes[:3])}] {vision_notice}".strip()
 
     final_theme = copy.deepcopy(theme)
     final_theme["vision_used"] = vision_used
@@ -1453,7 +1462,7 @@ async def analyze_style_reference(
         "similarity": sim,
         "user_prompt": clean_prompt,
         "source_kind": final_theme.get("source_kind", "pptx_reference"),
-        "source_filename": final_theme.get("source_filename", files[0][0]),
+        "source_filename": zip_notes[0] if zip_notes else final_theme.get("source_filename", expanded_files[0][0]),
         "vision_used": vision_used,
         "ai_refined": ai_refined,
         "vision_notice": vision_notice,

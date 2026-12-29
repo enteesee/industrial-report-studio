@@ -87,9 +87,9 @@ Dialog {
 
     FileDialog {
         id: pptxThemeFileDlg
-        title: "Chọn file PowerPoint (.pptx) mẫu để tạo theme"
+        title: "Chọn file PowerPoint (.pptx) hoặc .zip chứa 1 PPTX để tạo theme"
         fileMode: FileDialog.OpenFile
-        nameFilters: ["PowerPoint (*.pptx)"]
+        nameFilters: studio.pptxOrZipFileFilters
         onAccepted: {
             dlg.selectedPptxPath = String(selectedFile)
             dlg.selectedPptxName = dlg.extractFileName(selectedFile)
@@ -99,9 +99,9 @@ Dialog {
 
     FileDialog {
         id: styleRefFilesDlg
-        title: "Chọn ảnh mẫu phong cách (Pillow / Vision)"
+        title: "Chọn ảnh mẫu, PPTX hoặc gói .zip mẫu phong cách (Pillow / Vision)"
         fileMode: FileDialog.OpenFiles
-        nameFilters: ["Ảnh & PPTX mẫu (*.png *.jpg *.jpeg *.webp *.pptx)"]
+        nameFilters: studio.styleRefFileFilters
         onAccepted: studio.analyzeStyleReferenceFiles(selectedFiles, "inspired")
     }
 
@@ -409,7 +409,7 @@ Dialog {
                                     font.family: studio.sansFont; font.pixelSize: 13; font.weight: Font.DemiBold
                                 }
                                 Text {
-                                    text: "Prompt trống = trích nguyên bản 0 token · Có prompt = AI tinh chỉnh token"
+                                    text: "Prompt trống = trích nguyên bản 0 token · Hỗ trợ .pptx hoặc .zip chứa PPTX (" + studio.corporateZipHint + ")"
                                     color: studio.palette.textMuted
                                     font.family: studio.sansFont; font.pixelSize: 11
                                     elide: Text.ElideRight
@@ -450,13 +450,13 @@ Dialog {
                             spacing: 8
 
                             StudioButton {
-                                text: dlg.selectedPptxName.length > 0 ? dlg.selectedPptxName : "Chọn file .pptx"
+                                text: dlg.selectedPptxName.length > 0 ? dlg.selectedPptxName : "Chọn .pptx / .zip"
                                 iconName: "slide"
                                 variant: dlg.selectedPptxName.length > 0 ? "accentSoft" : "secondary"
                                 implicitHeight: 34
-                                Layout.preferredWidth: Math.min(196, Math.max(134, implicitWidth))
+                                Layout.preferredWidth: Math.min(204, Math.max(140, implicitWidth))
                                 fontSize: 11; iconSize: 13; horizontalPadding: 10
-                                tooltipText: dlg.selectedPptxPath || "Chọn file PowerPoint (.pptx) để trích hệ thiết kế"
+                                tooltipText: dlg.selectedPptxPath || "Chọn file PowerPoint (.pptx) hoặc .zip chứa 1 PPTX để trích hệ thiết kế"
                                 onClicked: pptxThemeFileDlg.open()
                             }
 

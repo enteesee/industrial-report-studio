@@ -211,12 +211,15 @@ def upgrade_slide_to_ir(
                 citations.append({"source_id": "", "source_name": c.strip(), "locator": "", "claim_type": "fact"})
     if not citations and s.get("source"):
         src_str = str(s["source"]).strip()
+        upper_src = src_str.upper()
+        is_assump = ("[ASSUMPTION]" in upper_src) or ("[GIẢ ĐỊNH]" in upper_src) or ("[GIA DINH]" in upper_src)
         citations.append(
             {
                 "source_id": "",
                 "source_name": src_str,
                 "locator": "",
-                "claim_type": "assumption" if "[ASSUMPTION]" in src_str.upper() else "fact",
+                "claim_type": "assumption" if is_assump else "fact",
+                "assumption_tag": is_assump,
             }
         )
     s["citations"] = citations

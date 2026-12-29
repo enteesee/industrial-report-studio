@@ -101,6 +101,7 @@ def default_project_payload(
             "title": "",
             "objective": "",
             "audience": "Ban Giám đốc & Quản lý vận hành",
+            "tone": "Điều hành / Ngắn gọn",
             "slide_count": 8,
             "edit_instructions": "",
             "user_prompt": "",

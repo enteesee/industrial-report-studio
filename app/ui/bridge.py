@@ -29,7 +29,19 @@ from app.design_system import (
     save_custom_theme,
 )
 from app.style_reference import compute_theme_token_diff
-from app.ingest import build_reference_chunks, get_uploaded_blob_path
+from app.ingest import (
+    CORPORATE_ZIP_HINT,
+    IngestError,
+    build_pptx_or_zip_file_filters,
+    build_reference_chunks,
+    build_reference_file_filters,
+    build_style_ref_file_filters,
+    check_source_pptx_status,
+    extract_single_pptx_from_bytes,
+    normalize_local_path,
+    read_file_bytes_safe,
+    resolve_source_pptx_bytes,
+)
 from app.pipeline import merge_slides, split_slide
 from app.pptx_export import build_export_manifest, export_html, export_markdown
 from app.projects import (
@@ -66,8 +78,8 @@ from app.skills_loader import (
     set_skill_enabled,
     set_skill_priority,
 )
-from app.slide_ir import apply_slide_diff_decisions, normalize_locks, normalize_permission
-from app.source_registry import SOURCE_ROLES, normalize_source_entry
+from app.slide_ir import apply_slide_diff_decisions, normalize_locks, normalize_permission, parse_slide_scope
+from app.source_registry import SOURCE_ROLES, get_mode_role_label, normalize_source_entry
 from app.templates import (
     apply_settings_to_theme,
     build_demo_slide_plan,
@@ -201,9 +213,70 @@ UI_PALETTES: dict[str, dict[str, str]] = {
 
 def _url_to_local_path(raw: str) -> str:
     txt = (raw or "").strip()
+    if not txt:
+        return ""
+    norm = normalize_local_path(txt)
+    if norm:
+        return norm
     if txt.startswith("file://"):
         return QUrl(txt).toLocalFile()
     return txt
+
+
+MODE_SPECS: dict[str, dict[str, Any]] = {
+    "edit_pptx": {
+        "id": "edit_pptx",
+        "title": "Sửa slide có sẵn",
+        "badge": "PATCH",
+        "short_desc": "Bắt buộc nạp PPTX gốc (hoặc ZIP chứa 1 PPTX), chọn slide đích, mức quyền sửa và duyệt Diff Accept/Reject.",
+        "steps_hint": "1. Nạp PPTX/ZIP gốc · 2. Chọn slide đích & mức sửa · 3. Chạy & duyệt Diff từng slide",
+        "run_label": "Sửa slide đã chọn",
+        "prompt_placeholder": "Nhập yêu cầu sửa slide đích — vd: cập nhật KPI tháng 11 theo Excel, thêm khối code PLC, rút gọn bullet...",
+        "sources_title": "TÀI LIỆU ĐỐI CHIẾU KHI SỬA",
+        "sources_empty_text": "Thêm Excel, Word, PDF, code hoặc .zip để đối chiếu số liệu",
+        "requires_pptx": True,
+        "requires_files": False,
+    },
+    "create_from_files": {
+        "id": "create_from_files",
+        "title": "Tạo báo cáo từ kho file",
+        "badge": "GROUNDED",
+        "short_desc": "Bắt buộc ít nhất 1 nguồn dữ kiện; dựng dàn ý chặt từ dữ kiện, hiện rõ vai trò từng tệp và trích dẫn [Nguồn: tên].",
+        "steps_hint": "1. Nạp tệp dữ kiện / ZIP · 2. Kiểm tra vai trò nguồn · 3. Lập dàn ý hoặc tạo báo cáo",
+        "run_label": "Tạo báo cáo từ file",
+        "prompt_placeholder": "Yêu cầu bổ sung cho báo cáo từ dữ kiện (tùy chọn) — vd: nhấn mạnh chuyền 2 tụt OEE, thêm bảng CAPA...",
+        "sources_title": "NGUỒN DỮ KIỆN BẮT BUỘC",
+        "sources_empty_text": "Bắt buộc ≥ 1 tệp: Excel, CSV, Word, PDF, PPTX, code hoặc .zip",
+        "requires_pptx": False,
+        "requires_files": True,
+    },
+    "create_from_text": {
+        "id": "create_from_text",
+        "title": "Tạo báo cáo từ mô tả",
+        "badge": "CONCEPT",
+        "short_desc": "Không bắt buộc file; điền mục tiêu, đối tượng, số slide và tông. Mọi số ước tính được gắn thẻ [GIẢ ĐỊNH].",
+        "steps_hint": "1. Điền mục tiêu, đối tượng, số slide & tông · 2. File tham chiếu tùy chọn · 3. Tạo báo cáo",
+        "run_label": "Tạo từ mô tả",
+        "prompt_placeholder": "Mô tả chi tiết ý tưởng báo cáo — vd: đề xuất đầu tư robot đóng gói xưởng B, so sánh 2 phương án ROI...",
+        "sources_title": "THAM CHIẾU (TÙY CHỌN)",
+        "sources_empty_text": "Không bắt buộc — thêm tài liệu/ảnh/ZIP nếu muốn gợi ý thêm",
+        "requires_pptx": False,
+        "requires_files": False,
+    },
+    "translate_pptx": {
+        "id": "translate_pptx",
+        "title": "Dịch tài liệu PPTX",
+        "badge": "TRANSLATE",
+        "short_desc": "Bắt buộc PPTX gốc (hoặc ZIP chứa 1 PPTX), chọn ngôn ngữ đích, cấu hình Glossary & danh sách Không dịch.",
+        "steps_hint": "1. Nạp PPTX/ZIP gốc · 2. Chọn ngôn ngữ đích & Glossary/Không dịch · 3. Dịch & duyệt Diff",
+        "run_label": "Dịch PPTX",
+        "prompt_placeholder": "Hướng dẫn dịch tùy chọn — vd: giữ nguyên mã thiết bị CNC-04, văn phong kỹ thuật chuẩn ISO...",
+        "sources_title": "TÀI LIỆU THAM KHẢO THUẬT NGỮ",
+        "sources_empty_text": "Tùy chọn — thêm bảng thuật ngữ, SOP hoặc .zip đối chiếu",
+        "requires_pptx": True,
+        "requires_files": False,
+    },
+}
 
 
 class StudioBridge(QObject):
@@ -342,6 +415,29 @@ class StudioBridge(QObject):
             template_id="production",
             theme=default_settings.get("theme_id", "industrial-steel-dark"),
             slide_plan=demo,
+            report_meta={
+                "title": "Báo cáo Hiệu suất Vận hành Xưởng A",
+                "objective": "Tổng hợp OEE, phân tích nguyên nhân dừng máy và đề xuất kế hoạch cải tiến dây chuyền",
+                "audience": "Ban Giám đốc & Quản lý vận hành",
+                "tone": "Điều hành / Ngắn gọn",
+                "slide_count": 8,
+                "edit_instructions": "",
+                "user_prompt": "",
+                "selected_slide_indices": [],
+                "slide_scope_expr": "",
+                "edit_regions": ["title", "conclusion", "bullets", "kpis", "table", "chart", "notes"],
+                "ai_permission": "layout",
+                "deck_locks": {
+                    "lock_logo": True,
+                    "lock_footer": False,
+                    "lock_header": False,
+                    "lock_colors": False,
+                    "lock_master": True,
+                    "locked_slide_indices": [],
+                },
+                "translate_source_lang": "auto",
+                "translate_target_lang": "en",
+            },
             report_settings=default_settings,
             optimization_mode=self._config.optimization_mode,
         )
@@ -511,6 +607,120 @@ class StudioBridge(QObject):
     @Property("QVariantList", constant=True)
     def sourceRolesList(self) -> list[dict[str, str]]:
         return [{"id": k, "label": v} for k, v in SOURCE_ROLES.items()]
+
+    @Property("QVariantList", constant=True)
+    def referenceFileFilters(self) -> list[str]:
+        return build_reference_file_filters()
+
+    @Property("QVariantList", constant=True)
+    def pptxOrZipFileFilters(self) -> list[str]:
+        return build_pptx_or_zip_file_filters()
+
+    @Property("QVariantList", constant=True)
+    def styleRefFileFilters(self) -> list[str]:
+        return build_style_ref_file_filters()
+
+    @Property(str, constant=True)
+    def corporateZipHint(self) -> str:
+        return CORPORATE_ZIP_HINT
+
+    @Property("QVariantMap", notify=currentProjectChanged)
+    def modeMeta(self) -> dict[str, Any]:
+        return dict(MODE_SPECS.get(self.reportMode, MODE_SPECS["create_from_text"]))
+
+    @Property("QVariantMap", notify=currentProjectChanged)
+    def modeValidation(self) -> dict[str, Any]:
+        return self.validateCurrentMode()
+
+    @Slot(str, result=str)
+    def getModeRoleLabel(self, role: str) -> str:
+        return get_mode_role_label(role, mode=self.reportMode)
+
+    @Slot(str, str, result=str)
+    def getModeRoleLabelForMode(self, role: str, mode: str) -> str:
+        return get_mode_role_label(role, mode=mode or self.reportMode)
+
+    @Slot(result="QVariantMap")
+    def validateCurrentMode(self) -> dict[str, Any]:
+        """Kiểm tra điều kiện đầu vào riêng cho từng chế độ và trả thông báo tiếng Việt rõ ràng nếu thiếu."""
+        mode = self.reportMode
+        meta = self._project.get("report_meta") or {}
+        refs = list(self._project.get("references") or [])
+        src_pptx = self._project.get("source_pptx")
+        has_pptx, pptx_err, pptx_name = check_source_pptx_status(src_pptx)
+
+        factual_refs = [
+            r for r in refs if isinstance(r, dict) and r.get("enabled", True) is not False and r.get("role") != "style_reference"
+        ]
+        enabled_refs = [r for r in refs if isinstance(r, dict) and r.get("enabled", True) is not False]
+        missing: list[str] = []
+
+        if mode == "edit_pptx":
+            if not has_pptx:
+                missing.append(pptx_err or "Chưa nạp file PPTX gốc (hoặc file .zip chứa 1 PPTX).")
+            else:
+                total_slides = len(self.slidesList)
+                sel = list(meta.get("selected_slide_indices") or [])
+                scope_expr = str(meta.get("slide_scope_expr") or "").strip()
+                resolved_scope = parse_slide_scope(scope_expr, total_slides) if (scope_expr and total_slides > 0) else []
+                if total_slides > 0 and not sel and not resolved_scope:
+                    missing.append("Chưa chọn ít nhất 1 slide đích cần sửa (hoặc nhập phạm vi slide như 1,3-5 / all).")
+            ready_summary = (
+                f"Sẵn sàng sửa '{pptx_name}' ({len(meta.get('selected_slide_indices') or [])} slide đích)"
+                if not missing
+                else missing[0]
+            )
+        elif mode == "create_from_files":
+            if not factual_refs:
+                missing.append(
+                    "Chế độ Tạo từ file bắt buộc ít nhất 1 nguồn dữ kiện đang bật (Excel, CSV, Word, PDF, PPTX, code hoặc .zip)."
+                )
+            ready_summary = (
+                f"Sẵn sàng dựng báo cáo từ {len(factual_refs)} nguồn dữ kiện có trích dẫn [Nguồn: tên]"
+                if not missing
+                else missing[0]
+            )
+        elif mode == "translate_pptx":
+            if not has_pptx:
+                missing.append(pptx_err or "Chưa nạp file PPTX gốc (hoặc file .zip chứa 1 PPTX) để dịch.")
+            tgt = str(meta.get("translate_target_lang") or "").strip()
+            if not tgt:
+                missing.append("Chưa chọn ngôn ngữ đích (VD: en, vi, ja, zh).")
+            ready_summary = (
+                f"Sẵn sàng dịch '{pptx_name}' → {str(meta.get('translate_target_lang') or 'en').upper()}"
+                if not missing
+                else missing[0]
+            )
+        else:
+            # create_from_text: KHÔNG bắt buộc file; cần có mục tiêu/tiêu đề/mô tả
+            has_brief = any(
+                str(x or "").strip()
+                for x in (
+                    meta.get("objective"),
+                    meta.get("title"),
+                    meta.get("user_prompt"),
+                    self._project.get("free_text"),
+                )
+            )
+            if not has_brief:
+                missing.append("Chưa nhập Mục tiêu / Chủ đề báo cáo hoặc mô tả yêu cầu (không cần nạp file).")
+            ready_summary = (
+                f"Sẵn sàng tạo từ mô tả ({int((self._project.get('report_settings') or {}).get('target_slide_count') or meta.get('slide_count') or 8)} slide · {len(enabled_refs)} tham chiếu phụ · gắn thẻ [GIẢ ĐỊNH])"
+                if not missing
+                else missing[0]
+            )
+
+        return {
+            "mode": mode,
+            "valid": len(missing) == 0,
+            "missing": missing,
+            "message": " ".join(missing),
+            "ready_summary": ready_summary,
+            "has_pptx": has_pptx,
+            "pptx_name": pptx_name,
+            "factual_sources_count": len(factual_refs),
+            "enabled_sources_count": len(enabled_refs),
+        }
 
     @Property("QVariantList", notify=skillsChanged)
     def skillsList(self) -> list[dict[str, Any]]:
@@ -978,7 +1188,12 @@ class StudioBridge(QObject):
         meta = dict(self._project.get("report_meta") or {})
         if key == "slide_count":
             try:
-                meta[key] = max(3, min(30, int(value)))
+                cnt = max(3, min(30, int(value)))
+                meta[key] = cnt
+                cur_settings = dict(self._project.get("report_settings") or ReportSettings().to_dict())
+                cur_settings["target_slide_count"] = cnt
+                self._project["report_settings"] = ReportSettings.from_dict(cur_settings).to_dict()
+                self.settingsChanged.emit()
             except ValueError:
                 return
         else:
@@ -1081,29 +1296,65 @@ class StudioBridge(QObject):
         path = _url_to_local_path(raw_path)
         if not path:
             return
-        self._set_status("Đang phân tích cấu trúc tệp PPTX gốc...")
+        self._set_status("Đang phân tích cấu trúc tệp PPTX / ZIP chứa PPTX...")
         self._ingest_worker = IngestWorker([path], purpose="edit_pptx", parent=self)
         self._ingest_worker.finishedOk.connect(self._on_ingest_ok)
         self._ingest_worker.failed.connect(self._on_ingest_failed)
         self._ingest_worker.start()
 
+    @Slot("QVariantList")
+    def handleDroppedUrls(self, raw_urls: list[Any]) -> None:
+        """Xử lý kéo thả 1 hoặc nhiều tệp (tài liệu, Excel, code, ảnh, PPTX, ZIP) trực tiếp vào cửa sổ."""
+        paths = [_url_to_local_path(str(u)) for u in raw_urls if str(u).strip()]
+        if not paths:
+            return
+        # Nếu đang ở Sửa slide hoặc Dịch tài liệu, chưa có PPTX gốc và thả 1 file .pptx hoặc .zip chứa đúng 1 .pptx -> nạp làm PPTX gốc
+        val = self.validateCurrentMode()
+        if self.reportMode in ("edit_pptx", "translate_pptx") and not val.get("has_pptx") and len(paths) == 1:
+            single = paths[0]
+            ext = Path(single).suffix.lower()
+            if ext == ".pptx":
+                self.loadExistingPptx(single)
+                return
+            if ext == ".zip":
+                try:
+                    dname, content, _p = read_file_bytes_safe(single)
+                    extract_single_pptx_from_bytes(dname, content)
+                    self.loadExistingPptx(single)
+                    return
+                except IngestError:
+                    # ZIP chứa tài liệu thường (không phải 1 PPTX đơn) -> nạp làm nguồn tham chiếu bình thường
+                    pass
+        self.addReferenceFiles(paths)
+
     def _on_ingest_ok(self, purpose: str, results_json: str) -> None:
         data = json.loads(results_json)
         files = data.get("files") or []
         errors = data.get("errors") or []
+        warnings = data.get("warnings") or []
 
         if purpose == "edit_pptx" and files:
             first = files[0]
             parsed_plan = first.get("parsed_pptx")
             if not parsed_plan:
-                self.toastEmitted.emit("error", "Tệp đã chọn không phải file .pptx hợp lệ.")
+                self.toastEmitted.emit("error", "Tệp đã chọn không phải file .pptx (hoặc .zip chứa 1 PPTX) hợp lệ.")
                 return
             self._push_undo()
-            self._project["mode"] = "edit_pptx"
+            # Giữ nguyên chế độ Dịch nếu đang ở Dịch tài liệu; ngược lại chuyển sang Sửa slide
+            if self.reportMode != "translate_pptx":
+                self._project["mode"] = "edit_pptx"
             self._project["slide_plan"] = parsed_plan
             self._project["source_pptx"] = {
-                "file_id": first.get("file_id", ""),
+                "source_id": first.get("source_id", ""),
+                "sha256": first.get("sha256", ""),
+                "source_path": str(first.get("source_path") or ""),
+                "archive_path": str(first.get("archive_path") or ""),
+                "inner_path": str(first.get("inner_path") or ""),
                 "filename": first.get("filename", ""),
+                "original_filename": first.get("original_filename", first.get("filename", "")),
+                "from_zip": bool(first.get("from_zip", False)),
+                "archive_name": str(first.get("archive_name") or ""),
+                "origin_label": str(first.get("origin_label") or ""),
             }
             meta = dict(self._project.get("report_meta") or {})
             meta["selected_slide_indices"] = [0] if parsed_plan.get("slides") else []
@@ -1111,22 +1362,29 @@ class StudioBridge(QObject):
             self._selected_slide_index = 0
             self._autosave()
             self._emit_all_project_signals()
+            zip_tag = f" ({first.get('origin_label')})" if first.get("from_zip") else ""
             self._set_status(
-                f"Đã nạp PPTX gốc '{first.get('filename')}' ({len(parsed_plan.get('slides', []))} slide). Chọn slide cần sửa."
+                f"Đã nạp PPTX gốc '{first.get('filename')}' ({len(parsed_plan.get('slides', []))} slide){zip_tag} — đọc tại chỗ / trong RAM (không copy tệp gốc)."
             )
             self.toastEmitted.emit("ok", f"Đã nạp {len(parsed_plan.get('slides', []))} slide từ PPTX gốc.")
             return
 
         refs = list(self._project.get("references") or [])
         cache_hits = 0
+        from_zip_count = 0
         for f in files:
             if f.get("cache_hit"):
                 cache_hits += 1
+            if f.get("from_zip"):
+                from_zip_count += 1
             entry = normalize_source_entry(
                 {
                     "source_id": f.get("source_id", ""),
-                    "file_id": f.get("file_id", ""),
+                    "source_path": str(f.get("source_path") or ""),
+                    "archive_path": str(f.get("archive_path") or ""),
                     "name": f.get("filename", "source"),
+                    "original_filename": f.get("original_filename", f.get("filename", "source")),
+                    "extension": f.get("extension", ""),
                     "kind": f.get("kind", "document"),
                     "role": f.get("role", ""),
                     "code_language": f.get("code_language", ""),
@@ -1137,6 +1395,10 @@ class StudioBridge(QObject):
                     "sha256": f.get("sha256", ""),
                     "cache_hit": bool(f.get("cache_hit", False)),
                     "used_compact_kpi": bool(f.get("compact_digest")),
+                    "from_zip": bool(f.get("from_zip", False)),
+                    "archive_name": str(f.get("archive_name") or ""),
+                    "inner_path": str(f.get("inner_path") or ""),
+                    "origin_label": str(f.get("origin_label") or ""),
                     "enabled": True,
                     "priority": 2,
                     "note": "",
@@ -1147,13 +1409,21 @@ class StudioBridge(QObject):
         self._project["references"] = refs
         self._autosave()
         self.referencesChanged.emit()
+        self.currentProjectChanged.emit()
         self._recompute_token_estimate()
-        cache_msg = f" ({cache_hits} CACHE HIT)" if cache_hits else ""
-        self._set_status(f"Đã thêm {len(files)} nguồn tham chiếu{cache_msg}.")
+        tags = []
+        if from_zip_count:
+            tags.append(f"{from_zip_count} từ ZIP trong RAM")
+        if cache_hits:
+            tags.append(f"{cache_hits} CACHE HIT")
+        tag_msg = f" ({' · '.join(tags)})" if tags else ""
+        self._set_status(f"Đã thêm {len(files)} nguồn tham chiếu{tag_msg}.")
         if errors:
             self.toastEmitted.emit("warn", "Một số tệp lỗi: " + "; ".join(errors))
+        elif warnings:
+            self.toastEmitted.emit("info", f"Đã nạp {len(files)} nguồn{tag_msg}. {warnings[0]}")
         else:
-            self.toastEmitted.emit("ok", f"Đã nạp {len(files)} nguồn tham chiếu{cache_msg}.")
+            self.toastEmitted.emit("ok", f"Đã nạp {len(files)} nguồn tham chiếu{tag_msg}.")
 
     def _on_ingest_failed(self, msg: str) -> None:
         self._set_status(msg)
@@ -1167,6 +1437,7 @@ class StudioBridge(QObject):
             self._project["references"] = refs
             self._autosave()
             self.referencesChanged.emit()
+            self.currentProjectChanged.emit()
             self._recompute_token_estimate()
 
     @Slot(int, int)
@@ -1188,7 +1459,18 @@ class StudioBridge(QObject):
             self._project["references"] = refs
             self._autosave()
             self.referencesChanged.emit()
+            self.currentProjectChanged.emit()
             self._recompute_token_estimate()
+
+    @Slot(int)
+    def cycleReferenceRole(self, index: int) -> None:
+        """Xoay vòng nhanh vai trò của 1 nguồn tham chiếu ngay trên cột trái."""
+        refs = list(self._project.get("references") or [])
+        if 0 <= index < len(refs):
+            order = list(SOURCE_ROLES.keys())
+            cur = str(refs[index].get("role") or "primary")
+            nxt = order[(order.index(cur) + 1) % len(order)] if cur in order else "primary"
+            self.setReferenceRole(index, nxt)
 
     @Slot(int)
     def removeReference(self, index: int) -> None:
@@ -1198,6 +1480,7 @@ class StudioBridge(QObject):
             self._project["references"] = refs
             self._autosave()
             self.referencesChanged.emit()
+            self.currentProjectChanged.emit()
             self._recompute_token_estimate()
 
     @Slot(str)
@@ -1205,6 +1488,7 @@ class StudioBridge(QObject):
         self._project["free_text"] = text
         self._autosave()
         self.referencesChanged.emit()
+        self.currentProjectChanged.emit()
         self._recompute_token_estimate()
 
     # ---------------------- SLOTS: SLIDE EDITING, D&D, UNDO/REDO ----------------------
@@ -1410,6 +1694,28 @@ class StudioBridge(QObject):
         self._autosave()
         self.currentProjectChanged.emit()
 
+    @Slot()
+    def selectAllSlidesForEdit(self) -> None:
+        meta = dict(self._project.get("report_meta") or {})
+        meta["selected_slide_indices"] = list(range(len(self.slidesList)))
+        meta["slide_scope_expr"] = "all"
+        self._project["report_meta"] = meta
+        self._autosave()
+        self.currentProjectChanged.emit()
+
+    @Slot()
+    def selectOnlyCurrentSlideForEdit(self) -> None:
+        meta = dict(self._project.get("report_meta") or {})
+        if self.slidesList:
+            meta["selected_slide_indices"] = [self._selected_slide_index]
+            meta["slide_scope_expr"] = str(self._selected_slide_index + 1)
+        else:
+            meta["selected_slide_indices"] = []
+            meta["slide_scope_expr"] = ""
+        self._project["report_meta"] = meta
+        self._autosave()
+        self.currentProjectChanged.emit()
+
     @Slot(str)
     def setAiPermission(self, perm: str) -> None:
         norm = normalize_permission(perm)
@@ -1498,7 +1804,7 @@ class StudioBridge(QObject):
     def setTranslateLanguages(self, source_lang: str, target_lang: str) -> None:
         meta = dict(self._project.get("report_meta") or {})
         meta["translate_source_lang"] = (source_lang or "auto").strip().lower()
-        meta["translate_target_lang"] = (target_lang or "en").strip().lower()
+        meta["translate_target_lang"] = (target_lang or "").strip().lower()
         self._project["report_meta"] = meta
         self._autosave()
         self.currentProjectChanged.emit()
@@ -1525,10 +1831,19 @@ class StudioBridge(QObject):
     def startTranslation(self) -> None:
         if self._is_running:
             return
+        validation = self.validateCurrentMode()
+        if not validation.get("valid"):
+            msg = str(validation.get("message") or "Thiếu thông tin bắt buộc cho chế độ Dịch tài liệu.")
+            self._set_status(msg)
+            self.toastEmitted.emit("warn", msg)
+            return
         src_pptx = self._project.get("source_pptx")
-        src_path = get_uploaded_blob_path(str(src_pptx.get("file_id", ""))) if isinstance(src_pptx, dict) else None
-        if src_path is None or not src_path.exists():
-            self.toastEmitted.emit("warn", "Hãy mở một file .pptx gốc trước khi chạy Dịch tài liệu.")
+        pptx_bytes, err_msg = resolve_source_pptx_bytes(src_pptx)
+        if pptx_bytes is None:
+            msg = err_msg or "Hãy mở một file .pptx (hoặc .zip chứa 1 PPTX) trước khi chạy Dịch tài liệu."
+            self._set_status(msg)
+            self.toastEmitted.emit("warn", msg)
+            self.currentProjectChanged.emit()
             return
         meta = self._project.get("report_meta") or {}
         app_g, app_dnt = load_app_glossary()
@@ -1543,7 +1858,7 @@ class StudioBridge(QObject):
         self.liveDataChanged.emit()
 
         params = {
-            "pptx_bytes": src_path.read_bytes(),
+            "pptx_bytes": pptx_bytes,
             "filename": str(src_pptx.get("filename") or "deck.pptx"),
             "client": self._build_ai_client(),
             "model": self._config.model,
@@ -1598,23 +1913,34 @@ class StudioBridge(QObject):
 
     @Slot(str, str, str)
     def analyzeThemeFromPptx(self, pptx_path_raw: str, custom_prompt: str = "", similarity: str = "strict") -> None:
-        """Luồng chính Tạo theme tùy chỉnh từ file PPTX + prompt tùy chọn (trống = 0 token, có prompt = AI patch)."""
-        p = Path(_url_to_local_path(str(pptx_path_raw)))
-        if not p.exists() or not p.is_file():
-            self.toastEmitted.emit("warn", "Hãy chọn một file .pptx hợp lệ trước khi phân tích.")
+        """Luồng chính Tạo theme tùy chỉnh từ file PPTX (hoặc ZIP chứa 1 PPTX) + prompt tùy chọn (0 file Office ghi ra đĩa)."""
+        try:
+            display_name, raw_bytes, _p = read_file_bytes_safe(str(pptx_path_raw))
+            ext = Path(display_name).suffix.lower()
+            if ext == ".zip":
+                pptx_display, pptx_bytes, _meta = extract_single_pptx_from_bytes(display_name, raw_bytes)
+                target_files = [(str(_meta.get("original_filename") or "theme.pptx"), pptx_bytes)]
+                is_pptx = True
+                label_name = pptx_display
+            else:
+                target_files = [(display_name, raw_bytes)]
+                is_pptx = ext == ".pptx"
+                label_name = display_name
+        except IngestError as exc:
+            self.toastEmitted.emit("warn", exc.message)
             return
+
         clean_prompt = (custom_prompt or "").strip()
-        is_pptx = p.suffix.lower() == ".pptx"
         use_ai = bool(clean_prompt) and bool(self._config.api_key or self._mock_transport is not None)
         self._is_analyzing_style = True
         self.styleRefChanged.emit()
         self._set_status(
-            "Đang trích xuất theme từ PPTX + tinh chỉnh theo prompt..."
+            f"Đang trích xuất theme từ '{label_name}' + tinh chỉnh theo prompt..."
             if (is_pptx and use_ai)
-            else "Đang trích xuất theme tất định từ PPTX (0 token)..."
+            else f"Đang trích xuất theme tất định từ '{label_name}' (0 token)..."
         )
         params = {
-            "files": [(p.name, p.read_bytes())],
+            "files": target_files,
             "similarity": similarity or "strict",
             "user_prompt": clean_prompt,
             "client": self._build_ai_client() if (use_ai or (not is_pptx and self._config.api_key)) else None,
@@ -1630,16 +1956,19 @@ class StudioBridge(QObject):
     @Slot("QVariantList", str)
     def analyzeStyleReferenceFiles(self, raw_paths: list[Any], similarity: str = "inspired") -> None:
         files: list[tuple[str, bytes]] = []
+        errors: list[str] = []
         for raw in raw_paths:
-            p = Path(_url_to_local_path(str(raw)))
-            if p.exists() and p.is_file():
-                files.append((p.name, p.read_bytes()))
+            try:
+                dname, raw_bytes, _p = read_file_bytes_safe(str(raw))
+                files.append((dname, raw_bytes))
+            except IngestError as exc:
+                errors.append(exc.message)
         if not files:
-            self.toastEmitted.emit("warn", "Chưa chọn ảnh hoặc PPTX mẫu hợp lệ.")
+            self.toastEmitted.emit("warn", "; ".join(errors) if errors else "Chưa chọn ảnh, PPTX hoặc ZIP mẫu hợp lệ.")
             return
         self._is_analyzing_style = True
         self.styleRefChanged.emit()
-        self._set_status("Đang phân tích Style Reference (Theme XML / Pillow + AI tùy chọn)...")
+        self._set_status("Đang phân tích Style Reference (Theme XML / Pillow / ZIP trong RAM)...")
         params = {
             "files": files,
             "similarity": similarity or "inspired",
@@ -2058,6 +2387,12 @@ class StudioBridge(QObject):
     def startPipeline(self, stop_after_outline: bool = False, allow_over_budget: bool = False) -> None:
         if self._is_running:
             return
+        validation = self.validateCurrentMode()
+        if not validation.get("valid"):
+            msg = str(validation.get("message") or "Thiếu dữ liệu đầu vào cho chế độ hiện tại.")
+            self._set_status(msg)
+            self.toastEmitted.emit("warn", msg)
+            return
         self._recompute_token_estimate()
         if self._token_estimate.get("exceeds_budget") and not allow_over_budget and not self._budget_cfg.allow_over_budget:
             warn_msg = " ".join(self._token_estimate.get("warnings") or ["Ước tính vượt trần ngân sách token."])
@@ -2120,6 +2455,7 @@ class StudioBridge(QObject):
             "title": str(meta.get("title") or self._project.get("name") or ""),
             "objective": str(meta.get("objective") or ""),
             "audience": str(meta.get("audience") or ""),
+            "tone": str(meta.get("tone") or ""),
             "slide_count": settings.target_slide_count,
             "theme": self.activeSlideTheme,
             "references": list(self._project.get("references") or []),
@@ -2309,10 +2645,16 @@ class StudioBridge(QObject):
         if not isinstance(plan, dict) or not plan.get("slides"):
             self.toastEmitted.emit("warn", "Chưa có slide nào để xuất.")
             return
-        src_path: Optional[Path] = None
+        src_pptx_bytes: Optional[bytes] = None
         src_pptx = self._project.get("source_pptx")
-        if self.reportMode in ("edit_pptx", "translate_pptx") and isinstance(src_pptx, dict) and src_pptx.get("file_id"):
-            src_path = get_uploaded_blob_path(str(src_pptx["file_id"]))
+        if self.reportMode in ("edit_pptx", "translate_pptx") and isinstance(src_pptx, dict) and src_pptx:
+            src_pptx_bytes, err_msg = resolve_source_pptx_bytes(src_pptx)
+            if src_pptx_bytes is None:
+                msg = err_msg or "Không tìm thấy tệp PPTX gốc để xuất bản sửa/dịch. Vui lòng chọn lại tệp PPTX / ZIP gốc."
+                self._set_status(msg)
+                self.toastEmitted.emit("error", msg)
+                self.currentProjectChanged.emit()
+                return
 
         manifest = build_export_manifest(
             slide_plan=plan,
@@ -2328,10 +2670,10 @@ class StudioBridge(QObject):
         qa_md = format_qa_report_markdown(self._qa_report or None, plan)
 
         # Nếu đang ở chế độ Dịch PPTX và đã có bản dịch -> xuất trực tiếp bản dịch giữ nguyên layout + mã ngôn ngữ đích
-        if self.reportMode == "translate_pptx" and self._last_translation_result and src_path is not None:
+        if self.reportMode == "translate_pptx" and self._last_translation_result and src_pptx_bytes is not None:
             tgt_lang = str(self._last_translation_result.get("target_lang") or "en")
             final_pptx = rebuild_translated_pptx_with_decisions(
-                src_path.read_bytes(), self._last_translation_result, self._diff_decisions
+                src_pptx_bytes, self._last_translation_result, self._diff_decisions
             )
             stem = ReportSettings.from_dict(self.reportSettings).format_output_stem(str(plan.get("title") or "deck"))
             out_path = Path(out_dir)
@@ -2357,7 +2699,7 @@ class StudioBridge(QObject):
             out_dir,
             copy.deepcopy(plan),
             dict(self.reportSettings),
-            source_pptx_path=src_path,
+            source_pptx_bytes=src_pptx_bytes,
             manifest=manifest,
             qa_report_md=qa_md,
             parent=self,

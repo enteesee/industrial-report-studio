@@ -9,8 +9,9 @@ from typing import Any
 
 CODE_EXTENSIONS: set[str] = {
     ".py", ".js", ".ts", ".tsx", ".jsx", ".java", ".c", ".h", ".cpp", ".hpp",
-    ".cs", ".go", ".rs", ".html", ".css", ".json", ".yaml", ".yml", ".toml",
-    ".sql", ".sh", ".bash", ".ps1", ".xml", ".ini", ".cfg",
+    ".cs", ".go", ".rs", ".html", ".htm", ".css", ".scss", ".json", ".yaml", ".yml", ".toml",
+    ".sql", ".sh", ".bash", ".ps1", ".bat", ".cmd", ".xml", ".ini", ".cfg",
+    ".php", ".rb", ".kt", ".swift", ".r", ".vb",
 }
 
 EXT_TO_LANGUAGE: dict[str, str] = {
@@ -28,7 +29,9 @@ EXT_TO_LANGUAGE: dict[str, str] = {
     ".go": "go",
     ".rs": "rust",
     ".html": "html",
+    ".htm": "html",
     ".css": "css",
+    ".scss": "scss",
     ".json": "json",
     ".yaml": "yaml",
     ".yml": "yaml",
@@ -37,9 +40,17 @@ EXT_TO_LANGUAGE: dict[str, str] = {
     ".sh": "bash",
     ".bash": "bash",
     ".ps1": "powershell",
+    ".bat": "batch",
+    ".cmd": "batch",
     ".xml": "xml",
     ".ini": "ini",
     ".cfg": "ini",
+    ".php": "php",
+    ".rb": "ruby",
+    ".kt": "kotlin",
+    ".swift": "swift",
+    ".r": "r",
+    ".vb": "vbnet",
 }
 
 

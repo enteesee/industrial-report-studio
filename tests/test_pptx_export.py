@@ -11,7 +11,7 @@ from PIL import Image
 from pptx import Presentation
 from pptx.util import Inches
 
-from app.ingest import get_uploaded_blob_path, ingest_file
+from app.ingest import ingest_file, resolve_source_pptx_bytes
 from app.pptx_export import (
     export_html,
     export_markdown,
@@ -270,14 +270,21 @@ def test_edit_existing_pptx_preserves_unselected_slides_and_original_file(
     prs_orig.save(orig_buf)
     orig_bytes = orig_buf.getvalue()
 
-    ing = ingest_file("factory_deck.pptx", orig_bytes, persist=True)
-    source_id = ing["file_id"]
+    orig_pptx_file = tmp_path / "factory_deck.pptx"
+    orig_pptx_file.write_bytes(orig_bytes)
+    orig_sha256 = hashlib.sha256(orig_pptx_file.read_bytes()).hexdigest()
+
+    ing = ingest_file("factory_deck.pptx", orig_bytes, persist=True, source_path=str(orig_pptx_file))
     slide_plan = ing["parsed_pptx"]
     assert len(slide_plan["slides"]) == 3
+    # Không copy file gốc vào uploads/ (kể cả .bin)
+    assert not (tmp_path / "uploads").exists() or list((tmp_path / "uploads").iterdir()) == []
 
-    saved_orig_path = get_uploaded_blob_path(source_id)
-    assert saved_orig_path is not None
-    orig_sha256 = hashlib.sha256(saved_orig_path.read_bytes()).hexdigest()
+    resolved_bytes, err_msg = resolve_source_pptx_bytes(
+        {"source_path": str(orig_pptx_file), "filename": "factory_deck.pptx", "source_id": ing["source_id"]}
+    )
+    assert err_msg == ""
+    assert resolved_bytes == orig_bytes
 
     slide_plan["slides"][0]["edited"] = False
     slide_plan["slides"][2]["edited"] = False
@@ -290,8 +297,8 @@ def test_edit_existing_pptx_preserves_unselected_slides_and_original_file(
     ]
     slide_plan["slides"][1]["notes"] = "Ghi chú mới cho slide 2 sau khi cập nhật."
 
-    out_bytes = export_pptx_bytes(slide_plan, source_pptx_path=saved_orig_path)
-    assert hashlib.sha256(saved_orig_path.read_bytes()).hexdigest() == orig_sha256
+    out_bytes = export_pptx_bytes(slide_plan, source_pptx_bytes=resolved_bytes)
+    assert hashlib.sha256(orig_pptx_file.read_bytes()).hexdigest() == orig_sha256
 
     prs_out = Presentation(io.BytesIO(out_bytes))
     assert len(prs_out.slides) == 3

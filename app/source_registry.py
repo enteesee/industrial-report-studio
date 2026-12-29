@@ -6,6 +6,8 @@ import copy
 import hashlib
 from typing import Any, Optional
 
+from app.code_context import CODE_EXTENSIONS
+
 SOURCE_ROLES: dict[str, str] = {
     "primary": "Nội dung chính",
     "data": "Số liệu / KPI",
@@ -16,38 +18,93 @@ SOURCE_ROLES: dict[str, str] = {
     "regulation": "Quy định / Tiêu chuẩn",
 }
 
+MODE_ROLE_LABELS: dict[str, dict[str, str]] = {
+    "edit_pptx": {
+        "primary": "Đối chiếu sửa",
+        "data": "Số liệu cập nhật",
+        "technical": "Kỹ thuật đối chiếu",
+        "code": "Code đối chiếu",
+        "style_reference": "Ảnh mẫu giao diện",
+        "content_pptx": "PPTX đối chiếu",
+        "regulation": "Quy chuẩn áp dụng",
+    },
+    "create_from_files": {
+        "primary": "Dữ kiện chính",
+        "data": "Dữ kiện KPI/Bảng",
+        "technical": "Dữ kiện kỹ thuật",
+        "code": "Dữ kiện mã nguồn",
+        "style_reference": "Chỉ lấy phong cách",
+        "content_pptx": "Dữ kiện slide cũ",
+        "regulation": "Tiêu chuẩn trích dẫn",
+    },
+    "create_from_text": {
+        "primary": "Tham chiếu phụ",
+        "data": "Số liệu bổ sung",
+        "technical": "Gợi ý kỹ thuật",
+        "code": "Code bổ sung",
+        "style_reference": "Ảnh mẫu phong cách",
+        "content_pptx": "Slide tham khảo",
+        "regulation": "Chuẩn tham khảo",
+    },
+    "translate_pptx": {
+        "primary": "Đối chiếu thuật ngữ",
+        "data": "Bảng số liệu gốc",
+        "technical": "Từ điển kỹ thuật",
+        "code": "Thuật ngữ mã nguồn",
+        "style_reference": "Ảnh tham khảo",
+        "content_pptx": "Bản dịch mẫu",
+        "regulation": "Quy chuẩn dịch",
+    },
+}
 
-def infer_source_role(filename: str, kind: str = "", explicit_role: str = "") -> str:
+
+def get_mode_role_label(role: str, mode: str = "create_from_files") -> str:
+    """Trả nhãn vai trò nguồn dễ hiểu theo từng chế độ làm việc."""
+    norm_mode = "create_from_text" if mode == "create" else mode
+    mode_map = MODE_ROLE_LABELS.get(norm_mode, {})
+    return mode_map.get(role) or SOURCE_ROLES.get(role, "Nội dung chính")
+
+
+def infer_source_role(filename: str, kind: str = "", explicit_role: str = "", extension: str = "") -> str:
     """Suy luận vai trò nguồn hợp lý nếu người dùng chưa chọn tay."""
     if explicit_role and explicit_role in SOURCE_ROLES:
         return explicit_role
-    ext = ("." + filename.rsplit(".", 1)[-1].lower()) if "." in (filename or "") else ""
-    if kind == "code" or ext in (
-        ".py", ".js", ".ts", ".tsx", ".jsx", ".java", ".c", ".h", ".cpp", ".hpp",
-        ".cs", ".go", ".rs", ".html", ".css", ".json", ".yaml", ".yml", ".toml",
-        ".sql", ".sh", ".bash", ".ps1",
-    ):
+    ext = (extension or "").strip().lower()
+    if not ext and "." in (filename or ""):
+        base = (filename or "").split(" (trong ")[0].strip()
+        ext = ("." + base.rsplit(".", 1)[-1].lower()) if "." in base else ""
+    if kind == "code" or ext in CODE_EXTENSIONS:
         return "code"
     if kind == "image" or ext in (".png", ".jpg", ".jpeg", ".webp"):
         return "style_reference"
-    if ext in (".csv", ".xlsx"):
+    if ext in (".csv", ".xlsx", ".xls"):
         return "data"
-    if ext == ".pptx":
+    if ext == ".pptx" or kind == "pptx":
         return "content_pptx"
     return "primary"
 
 
 def normalize_source_entry(raw: dict[str, Any], index: int = 0) -> dict[str, Any]:
-    """Chuẩn hóa 1 mục nguồn vào Source Registry (bảo toàn mọi trường cũ)."""
+    """Chuẩn hóa 1 mục nguồn vào Source Registry (bảo toàn mọi trường cũ & nguồn gốc ZIP)."""
     entry = copy.deepcopy(raw) if isinstance(raw, dict) else {}
     name = str(entry.get("name") or entry.get("filename") or f"Nguồn {index + 1}").strip()
+    orig_name = str(entry.get("original_filename") or name.split(" (trong ")[0].strip() or name).strip()
+    ext = str(entry.get("extension") or "").strip().lower()
+    if not ext and "." in orig_name:
+        ext = "." + orig_name.rsplit(".", 1)[-1].lower()
+
     content = str(entry.get("content") or entry.get("text") or "")
     sha = str(entry.get("sha256") or "").strip()
     if not sha:
         sha = hashlib.sha256(f"{name}:{content}".encode("utf-8")).hexdigest()
 
     sid = str(entry.get("source_id") or "").strip() or f"src_{sha[:10]}"
-    role = infer_source_role(name, kind=str(entry.get("kind") or ""), explicit_role=str(entry.get("role") or ""))
+    role = infer_source_role(
+        orig_name,
+        kind=str(entry.get("kind") or ""),
+        explicit_role=str(entry.get("role") or ""),
+        extension=ext,
+    )
 
     try:
         prio = max(1, min(3, int(entry.get("priority", 2))))
@@ -69,12 +126,22 @@ def normalize_source_entry(raw: dict[str, Any], index: int = 0) -> dict[str, Any
 
     entry["source_id"] = sid
     entry["name"] = name
+    entry["original_filename"] = orig_name
+    entry["extension"] = ext
     entry["sha256"] = sha
     entry["role"] = role
     entry["role_label"] = SOURCE_ROLES.get(role, "Nội dung chính")
     entry["priority"] = prio
     entry["enabled"] = entry.get("enabled", True) is not False
     entry["enabled_slides"] = enabled_slides
+    entry["from_zip"] = bool(entry.get("from_zip", False))
+    entry["archive_name"] = str(entry.get("archive_name") or "")
+    entry["archive_path"] = str(entry.get("archive_path") or "")
+    entry["source_path"] = str(entry.get("source_path") or "")
+    entry["inner_path"] = str(entry.get("inner_path") or "")
+    entry["origin_label"] = str(
+        entry.get("origin_label") or (f"trong {entry['archive_name']}" if entry["archive_name"] else "")
+    )
     entry.setdefault("locators", _extract_locators(entry))
     return entry
 
@@ -82,8 +149,8 @@ def normalize_source_entry(raw: dict[str, Any], index: int = 0) -> dict[str, Any
 def _extract_locators(entry: dict[str, Any]) -> list[dict[str, Any]]:
     """Trích chỉ mục vị trí (page / sheet / slide / line_range) để truy ngược trích dẫn."""
     locators: list[dict[str, Any]] = []
-    name = str(entry.get("name") or entry.get("filename") or "")
-    ext = ("." + name.rsplit(".", 1)[-1].lower()) if "." in name else ""
+    name = str(entry.get("original_filename") or entry.get("name") or entry.get("filename") or "")
+    ext = str(entry.get("extension") or "").lower() or (("." + name.rsplit(".", 1)[-1].lower()) if "." in name else "")
 
     tables = entry.get("tables")
     if isinstance(tables, list):
@@ -93,7 +160,7 @@ def _extract_locators(entry: dict[str, Any]) -> list[dict[str, Any]]:
                 cols_n = len(tbl.get("headers") or [])
                 locators.append(
                     {
-                        "type": "sheet" if ext == ".xlsx" else "table",
+                        "type": "sheet" if ext in (".xlsx", ".xls") else "table",
                         "label": str(tbl.get("name") or "Bảng"),
                         "range": f"R1C1:R{rows_n + 1}C{max(1, cols_n)}",
                     }

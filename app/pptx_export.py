@@ -1604,6 +1604,7 @@ def export_pptx_bytes(
     slide_plan: dict[str, Any],
     *,
     source_pptx_path: Optional[Path] = None,
+    source_pptx_bytes: Optional[bytes] = None,
     settings: Optional[ReportSettings | dict[str, Any]] = None,
 ) -> bytes:
     """
@@ -1622,8 +1623,13 @@ def export_pptx_bytes(
     report_subtitle = str(slide_plan.get("subtitle") or "")
     total_slides = max(1, len(slides_data))
 
-    if source_pptx_path is not None and source_pptx_path.exists() and source_pptx_path.is_file():
+    raw_orig: Optional[bytes] = None
+    if source_pptx_bytes is not None:
+        raw_orig = bytes(source_pptx_bytes)
+    elif source_pptx_path is not None and source_pptx_path.exists() and source_pptx_path.is_file():
         raw_orig = source_pptx_path.read_bytes()
+
+    if raw_orig is not None:
         prs = Presentation(io.BytesIO(raw_orig))
         orig_count = len(prs.slides)
 
@@ -1734,6 +1740,7 @@ def export_pptx_to_zip_bytes(
     slide_plan: dict[str, Any],
     *,
     source_pptx_path: Optional[Path] = None,
+    source_pptx_bytes: Optional[bytes] = None,
     settings: Optional[ReportSettings | dict[str, Any]] = None,
     entry_name: Optional[str] = None,
     manifest: Optional[dict[str, Any]] = None,
@@ -1749,13 +1756,19 @@ def export_pptx_to_zip_bytes(
         if isinstance(settings, ReportSettings)
         else ReportSettings.from_dict(settings if isinstance(settings, dict) else None)
     )
-    pptx_bytes = export_pptx_bytes(slide_plan, source_pptx_path=source_pptx_path, settings=cfg)
+    pptx_bytes = export_pptx_bytes(
+        slide_plan,
+        source_pptx_path=source_pptx_path,
+        source_pptx_bytes=source_pptx_bytes,
+        settings=cfg,
+    )
 
+    has_source_pptx = (source_pptx_bytes is not None) or (source_pptx_path is not None)
     if entry_name:
         inner_name = entry_name if entry_name.lower().endswith(".pptx") else f"{entry_name}.pptx"
     else:
         stem = cfg.format_output_stem(str(slide_plan.get("title") or "industrial_report"))
-        if source_pptx_path is not None and not stem.endswith("_edited"):
+        if has_source_pptx and not stem.endswith("_edited"):
             stem = f"{stem}_edited"
         inner_name = f"{stem}.pptx"
 
@@ -1775,6 +1788,7 @@ def export_report_to_disk(
     slide_plan: dict[str, Any],
     *,
     source_pptx_path: Optional[Path] = None,
+    source_pptx_bytes: Optional[bytes] = None,
     settings: Optional[ReportSettings | dict[str, Any]] = None,
     filename_override: Optional[str] = None,
     manifest: Optional[dict[str, Any]] = None,
@@ -1792,12 +1806,13 @@ def export_report_to_disk(
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    has_source_pptx = (source_pptx_bytes is not None) or (source_pptx_path is not None)
     stem = (
         Path(filename_override).stem
         if filename_override
         else cfg.format_output_stem(str(slide_plan.get("title") or "industrial_report"))
     )
-    if source_pptx_path is not None and not stem.endswith("_edited"):
+    if has_source_pptx and not stem.endswith("_edited"):
         stem = f"{stem}_edited"
 
     written_files: list[str] = []
@@ -1807,6 +1822,7 @@ def export_report_to_disk(
         zip_bytes, inner_name = export_pptx_to_zip_bytes(
             slide_plan,
             source_pptx_path=source_pptx_path,
+            source_pptx_bytes=source_pptx_bytes,
             settings=cfg,
             entry_name=f"{stem}.pptx",
             manifest=manifest,
@@ -1825,7 +1841,12 @@ def export_report_to_disk(
             "size_bytes": len(zip_bytes),
         }
 
-    pptx_bytes = export_pptx_bytes(slide_plan, source_pptx_path=source_pptx_path, settings=cfg)
+    pptx_bytes = export_pptx_bytes(
+        slide_plan,
+        source_pptx_path=source_pptx_path,
+        source_pptx_bytes=source_pptx_bytes,
+        settings=cfg,
+    )
     pptx_path = output_dir / f"{stem}.pptx"
     pptx_path.write_bytes(pptx_bytes)
     written_files.append(str(pptx_path))

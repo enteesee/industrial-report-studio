@@ -11,7 +11,13 @@ from typing import Any, Optional
 from PySide6.QtCore import QThread, Signal
 
 from app.ai_client import AIClientError, OpenAICompatibleClient
-from app.ingest import IngestError, ingest_file
+from app.ingest import (
+    IngestError,
+    extract_single_pptx_from_bytes,
+    ingest_any,
+    ingest_file,
+    read_file_bytes_safe,
+)
 from app.pipeline import (
     PipelineCancelledError,
     PipelineParseError,
@@ -253,18 +259,51 @@ class IngestWorker(QThread):
     def run(self) -> None:
         results: list[dict[str, Any]] = []
         errors: list[str] = []
+        warnings: list[str] = []
         for raw_path in self._paths:
-            p = Path(raw_path)
             try:
-                content = p.read_bytes()
-                parsed = ingest_file(p.name, content, persist=True, use_cache=True)
-                results.append(parsed)
+                display_name, content, resolved_p = read_file_bytes_safe(raw_path)
+                if self._purpose == "edit_pptx":
+                    pptx_display, pptx_bytes, meta = extract_single_pptx_from_bytes(display_name, content)
+                    orig_name = str(meta.get("original_filename") or display_name)
+                    is_zip = bool(meta.get("from_zip", False))
+                    parsed = ingest_file(
+                        orig_name,
+                        pptx_bytes,
+                        persist=False,
+                        use_cache=True,
+                        source_path="" if is_zip else str(resolved_p),
+                        archive_path=str(resolved_p) if is_zip else "",
+                        inner_path=str(meta.get("inner_path") or ""),
+                    )
+                    parsed["from_zip"] = is_zip
+                    parsed["archive_name"] = str(meta.get("archive_name") or "")
+                    parsed["archive_path"] = str(resolved_p) if is_zip else ""
+                    parsed["source_path"] = "" if is_zip else str(resolved_p)
+                    parsed["inner_path"] = str(meta.get("inner_path") or "")
+                    parsed["origin_label"] = str(meta.get("origin_label") or "")
+                    parsed["original_filename"] = orig_name
+                    parsed["filename"] = pptx_display
+                    if isinstance(parsed.get("parsed_pptx"), dict):
+                        parsed["parsed_pptx"]["source_pptx_name"] = pptx_display
+                    results.append(parsed)
+                else:
+                    out = ingest_any(
+                        display_name,
+                        content,
+                        persist=False,
+                        use_cache=True,
+                        source_path=str(resolved_p),
+                    )
+                    results.extend(out.get("files") or [])
+                    warnings.extend(out.get("warnings") or [])
             except (OSError, IngestError) as exc:
-                errors.append(f"{p.name}: {exc}")
+                msg = getattr(exc, "message", None) or str(exc)
+                errors.append(msg)
         if results:
             self.finishedOk.emit(
                 self._purpose,
-                json.dumps({"files": results, "errors": errors}, ensure_ascii=False),
+                json.dumps({"files": results, "errors": errors, "warnings": warnings}, ensure_ascii=False),
             )
         else:
             self.failed.emit("; ".join(errors) if errors else "Không đọc được tệp nào.")
@@ -282,6 +321,7 @@ class ExportWorker(QThread):
         slide_plan: dict[str, Any],
         settings: dict[str, Any],
         source_pptx_path: Optional[Path] = None,
+        source_pptx_bytes: Optional[bytes] = None,
         manifest: Optional[dict[str, Any]] = None,
         qa_report_md: Optional[str] = None,
         parent: Optional[Any] = None,
@@ -291,6 +331,7 @@ class ExportWorker(QThread):
         self._slide_plan = slide_plan
         self._settings = settings
         self._source_pptx_path = source_pptx_path
+        self._source_pptx_bytes = source_pptx_bytes
         self._manifest = manifest
         self._qa_report_md = qa_report_md
 
@@ -300,6 +341,7 @@ class ExportWorker(QThread):
                 Path(self._output_dir),
                 self._slide_plan,
                 source_pptx_path=self._source_pptx_path,
+                source_pptx_bytes=self._source_pptx_bytes,
                 settings=self._settings,
                 manifest=self._manifest,
                 qa_report_md=self._qa_report_md,

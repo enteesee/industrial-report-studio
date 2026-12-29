@@ -61,23 +61,20 @@ ApplicationWindow {
     // Hộp thoại Cài đặt / Kỹ năng .md / Style Reference / API / Glossary
     SettingsDrawer { id: settingsDrawer }
 
-    // Hộp thoại hệ thống chọn file & thư mục
+    // Hộp thoại hệ thống chọn file & thư mục (bộ lọc đa dạng dùng chung + hỗ trợ ZIP)
     FileDialog {
         id: addFilesDialog
-        title: "Chọn tệp tham chiếu (tài liệu, Excel, code, ảnh mẫu)"
+        title: "Chọn tệp tham chiếu hoặc gói .zip (Office, PDF, Code, Ảnh, ZIP)"
         fileMode: FileDialog.OpenFiles
-        nameFilters: [
-            "Tài liệu, Code & Ảnh (*.txt *.md *.csv *.xlsx *.docx *.pdf *.pptx *.png *.jpg *.jpeg *.webp *.py *.js *.ts *.java *.c *.cpp *.cs *.html *.css *.json *.yaml *.yml *.toml *.sql *.sh)",
-            "Tất cả (*.*)"
-        ]
+        nameFilters: studio.referenceFileFilters
         onAccepted: studio.addReferenceFiles(selectedFiles)
     }
 
     FileDialog {
         id: openPptxDialog
-        title: "Chọn tệp PowerPoint (.pptx) gốc"
+        title: "Chọn tệp PowerPoint (.pptx) gốc hoặc gói .zip chứa 1 PPTX"
         fileMode: FileDialog.OpenFile
-        nameFilters: ["PowerPoint (*.pptx)"]
+        nameFilters: studio.pptxOrZipFileFilters
         onAccepted: studio.loadExistingPptx(selectedFile)
     }
 
@@ -283,7 +280,7 @@ ApplicationWindow {
             // Cột trái: 4 Chế độ + Nguồn tham chiếu
             LeftDock {
                 id: leftDock
-                Layout.preferredWidth: win.width >= 1160 ? 228 : (win.width >= 940 ? 204 : 186)
+                Layout.preferredWidth: win.width >= 1160 ? 246 : (win.width >= 940 ? 216 : 196)
                 Layout.fillHeight: true
                 onRequestAddFiles: addFilesDialog.open()
                 onRequestLoadPptx: openPptxDialog.open()
@@ -294,31 +291,31 @@ ApplicationWindow {
                 }
             }
 
-            // Cột giữa: Sân khấu Slide làm tâm điểm thị giác + Prompt Bar + Filmstrip
+            // Cột giữa: Thanh chế độ riêng + Sân khấu Slide + Prompt Bar + Filmstrip
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.leftMargin: win.isCompactWindow ? 12 : 20
-                Layout.rightMargin: win.isCompactWindow ? 12 : 20
-                Layout.topMargin: win.isCompactWindow ? 10 : 14
-                Layout.bottomMargin: win.isCompactWindow ? 8 : 12
-                spacing: win.isCompactWindow ? 8 : 11
+                Layout.leftMargin: win.isCompactWindow ? 12 : 18
+                Layout.rightMargin: win.isCompactWindow ? 12 : 18
+                Layout.topMargin: win.isCompactWindow ? 8 : 12
+                Layout.bottomMargin: win.isCompactWindow ? 8 : 10
+                spacing: win.isCompactWindow ? 7 : 9
 
-                // Tiêu đề slide + Nút Khung mẫu + Nút Chạy AI
+                // Tiêu đề slide + Nút phụ theo chế độ + Nút Chạy AI nhãn riêng theo chế độ
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: 10
+                    spacing: 8
 
                     ColumnLayout {
                         Layout.fillWidth: true
-                        spacing: 3
+                        spacing: 2
 
                         Text {
                             Layout.fillWidth: true
                             text: studio.selectedSlide.title || studio.currentProjectName
                             color: studio.palette.text
                             font.family: studio.sansFont
-                            font.pixelSize: win.isCompactWindow ? 14 : 16
+                            font.pixelSize: win.isCompactWindow ? 14 : 15
                             font.weight: Font.DemiBold
                             font.letterSpacing: -0.25
                             elide: Text.ElideRight
@@ -326,6 +323,12 @@ ApplicationWindow {
 
                         RowLayout {
                             spacing: 6
+                            StudioChip {
+                                text: studio.modeMeta.badge || "MODE"
+                                monospace: true
+                                tone: "accent"
+                                implicitHeight: 19
+                            }
                             Text {
                                 text: "Slide " + (studio.selectedSlideIndex + 1) + " / " + Math.max(1, studio.slidesList.length)
                                 color: studio.palette.textSecondary
@@ -351,25 +354,451 @@ ApplicationWindow {
                     }
 
                     StudioButton {
-                        visible: win.width >= 900 && !studio.isRunning
+                        visible: !studio.isRunning && studio.reportMode === "create_from_files" && win.width >= 960
+                        text: "Lập dàn ý"
+                        iconName: "file"
+                        variant: "secondary"
+                        implicitHeight: win.isCompactWindow ? 30 : 34
+                        fontSize: 11
+                        onClicked: studio.startPipeline(true, false)
+                    }
+
+                    StudioButton {
+                        visible: win.width >= 1040 && !studio.isRunning && studio.reportMode !== "edit_pptx" && studio.reportMode !== "translate_pptx"
                         text: "Khung mẫu"
                         iconName: "grid"
                         variant: "secondary"
                         implicitHeight: win.isCompactWindow ? 30 : 34
-                        fontSize: 12
+                        fontSize: 11
                         onClicked: studio.generateDemoPlan()
                     }
 
                     StudioButton {
-                        text: studio.isRunning ? "Dừng" : (studio.reportMode === "translate_pptx" ? "Dịch PPTX" : "Chạy AI")
+                        text: studio.isRunning ? "Dừng" : (studio.modeMeta.run_label || "Chạy AI")
                         iconName: studio.isRunning ? "stop" : "play"
                         variant: studio.isRunning ? "danger" : "primary"
                         implicitHeight: win.isCompactWindow ? 30 : 34
                         fontSize: 12
-                        horizontalPadding: win.isCompactWindow ? 12 : 16
+                        horizontalPadding: win.isCompactWindow ? 12 : 15
                         onClicked: {
                             if (studio.isRunning) studio.stopPipeline()
                             else studio.runWithPrompt(freePromptInput.text)
+                        }
+                    }
+                }
+
+                // ==================== DẢI ĐIỀU KHIỂN RIÊNG BIỆT CHO 4 CHẾ ĐỘ ====================
+                Rectangle {
+                    id: modeContextStrip
+                    Layout.fillWidth: true
+                    implicitHeight: modeStripCol.implicitHeight + 16
+                    radius: DesignTokens.rMd
+                    color: studio.palette.surfaceRaised
+                    border.width: 1
+                    border.color: studio.modeValidation.valid ? studio.palette.border : studio.palette.ragAmber
+
+                    ColumnLayout {
+                        id: modeStripCol
+                        anchors.left: parent.left; anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: 8
+                        spacing: 7
+
+                        // ---------- CHẾ ĐỘ 1: SỬA SLIDE (edit_pptx) ----------
+                        ColumnLayout {
+                            visible: studio.reportMode === "edit_pptx"
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 7
+
+                                StudioChip {
+                                    property var _srcPptx: studio.currentProject.source_pptx || ({})
+                                    property string _rawPptx: String(_srcPptx.original_filename || studio.modeValidation.pptx_name || "deck.pptx")
+                                    property string _shortPptx: _rawPptx.length > 28 ? (_rawPptx.slice(0, 26) + "…") : _rawPptx
+                                    text: studio.modeValidation.has_pptx
+                                          ? ("PPTX gốc: " + _shortPptx + (_srcPptx.from_zip ? " · ZIP" : ""))
+                                          : "Thiếu PPTX / ZIP gốc"
+                                    tone: studio.modeValidation.has_pptx ? "green" : "amber"
+                                    implicitHeight: 24
+                                }
+
+                                StudioButton {
+                                    text: studio.modeValidation.has_pptx ? "Đổi PPTX / ZIP" : "Mở PPTX / ZIP gốc"
+                                    iconName: "slide"
+                                    variant: studio.modeValidation.has_pptx ? "secondary" : "accentSoft"
+                                    implicitHeight: 26; fontSize: 11; iconSize: 12; horizontalPadding: 9
+                                    onClicked: openPptxDialog.open()
+                                }
+
+                                StudioChip {
+                                    visible: !win.isCompactWindow
+                                    text: {
+                                        var p = (studio.currentProject.report_meta && studio.currentProject.report_meta.ai_permission) || "layout"
+                                        if (p === "text_only") return "Quyền: Chỉ sửa chữ"
+                                        if (p === "content") return "Quyền: Nội dung & Số liệu"
+                                        if (p === "redesign" || p === "full") return "Quyền: Thiết kế lại"
+                                        return "Quyền: Nội dung + Bố cục"
+                                    }
+                                    tone: "neutral"
+                                    implicitHeight: 24
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                StudioButton {
+                                    visible: studio.liveDiff.length > 0
+                                    text: "Diff Accept/Reject (" + studio.liveDiff.length + ")"
+                                    iconName: "diff"
+                                    variant: "accentSoft"
+                                    implicitHeight: 26; fontSize: 11; iconSize: 12; horizontalPadding: 9
+                                    onClicked: { settingsDrawer.activeSection = 3; settingsDrawer.open() }
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                Text {
+                                    text: "Slide đích:"
+                                    color: studio.palette.textSecondary
+                                    font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium
+                                }
+
+                                StudioButton {
+                                    text: "Slide " + (studio.selectedSlideIndex + 1)
+                                    variant: "secondary"
+                                    implicitHeight: 24; fontSize: 10; horizontalPadding: 8
+                                    onClicked: studio.selectOnlyCurrentSlideForEdit()
+                                }
+                                StudioButton {
+                                    text: "Tất cả"
+                                    variant: "secondary"
+                                    implicitHeight: 24; fontSize: 10; horizontalPadding: 8
+                                    onClicked: studio.selectAllSlidesForEdit()
+                                }
+
+                                Row {
+                                    spacing: 4
+                                    Repeater {
+                                        model: Math.min(8, studio.slidesList.length)
+                                        StudioChip {
+                                            property var selArr: (studio.currentProject.report_meta && studio.currentProject.report_meta.selected_slide_indices) || []
+                                            property bool picked: selArr.indexOf(index) >= 0
+                                            text: String(index + 1)
+                                            monospace: true
+                                            clickable: true
+                                            active: picked
+                                            implicitHeight: 22
+                                            onClicked: studio.toggleSlideEditSelection(index)
+                                        }
+                                    }
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                StudioTextField {
+                                    visible: !win.isCompactWindow
+                                    Layout.preferredWidth: 128
+                                    implicitHeight: 26
+                                    monospace: true; fontSize: 10
+                                    text: (studio.currentProject.report_meta && studio.currentProject.report_meta.slide_scope_expr) || ""
+                                    placeholderText: "VD: 1,3-5 | all"
+                                    onEditingFinished: studio.updateReportMetaField("slide_scope_expr", text)
+                                }
+                            }
+                        }
+
+                        // ---------- CHẾ ĐỘ 2: TẠO TỪ FILE (create_from_files) ----------
+                        ColumnLayout {
+                            visible: studio.reportMode === "create_from_files"
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 7
+
+                                StudioChip {
+                                    text: studio.modeValidation.factual_sources_count > 0
+                                          ? (studio.modeValidation.factual_sources_count + " nguồn dữ kiện sẵn sàng")
+                                          : "Bắt buộc nạp ≥ 1 nguồn dữ kiện"
+                                    tone: studio.modeValidation.factual_sources_count > 0 ? "green" : "amber"
+                                    implicitHeight: 24
+                                }
+
+                                StudioChip {
+                                    visible: {
+                                        for (var i = 0; i < studio.referencesList.length; i++)
+                                            if (studio.referencesList[i].from_zip) return true
+                                        return false
+                                    }
+                                    text: {
+                                        for (var i = 0; i < studio.referencesList.length; i++) {
+                                            if (studio.referencesList[i].from_zip && studio.referencesList[i].archive_name)
+                                                return "Đọc trong RAM · " + studio.referencesList[i].archive_name
+                                        }
+                                        return "Đọc từ ZIP trong RAM"
+                                    }
+                                    tone: "accent"
+                                    implicitHeight: 24
+                                }
+
+                                StudioChip {
+                                    visible: !win.isCompactWindow
+                                    text: "Outline từ dữ kiện · Trích dẫn [Nguồn: tên]"
+                                    tone: "neutral"
+                                    implicitHeight: 24
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                StudioButton {
+                                    text: "+ Nạp file / ZIP"
+                                    iconName: "import"
+                                    variant: studio.modeValidation.factual_sources_count === 0 ? "accentSoft" : "secondary"
+                                    implicitHeight: 26; fontSize: 11; iconSize: 12; horizontalPadding: 10
+                                    onClicked: addFilesDialog.open()
+                                }
+                            }
+
+                            Flow {
+                                visible: studio.referencesList.length > 0
+                                Layout.fillWidth: true
+                                spacing: 5
+                                Repeater {
+                                    model: studio.referencesList.slice(0, 6)
+                                    StudioChip {
+                                        property string _fn: String(modelData.original_filename || modelData.name || "Nguồn")
+                                        property string _shortFn: _fn.length > 22 ? (_fn.slice(0, 20) + "…") : _fn
+                                        text: _shortFn
+                                              + " · " + studio.getModeRoleLabelForMode(modelData.role || "primary", studio.reportMode)
+                                              + (modelData.from_zip ? " · ZIP" : "")
+                                        tone: modelData.enabled !== false ? (modelData.role === "style_reference" ? "amber" : "accent") : "neutral"
+                                        implicitHeight: 22
+                                    }
+                                }
+                            }
+
+                            Text {
+                                visible: studio.referencesList.length === 0
+                                Layout.fillWidth: true
+                                text: "Nạp Excel (.xlsx/.xls), CSV, Word, PDF, PPTX, code hoặc nén vào .zip (kéo thả trực tiếp vào cửa sổ). Đọc tại chỗ / trong RAM — không copy tệp gốc vào thư mục app."
+                                color: studio.palette.textSecondary
+                                font.family: studio.sansFont; font.pixelSize: 11
+                                wrapMode: Text.Wrap
+                            }
+                        }
+
+                        // ---------- CHẾ ĐỘ 3: TẠO TỪ MÔ TẢ (create_from_text) ----------
+                        ColumnLayout {
+                            visible: studio.reportMode === "create_from_text"
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 7
+
+                                StudioChip {
+                                    text: "Không bắt buộc file"
+                                    tone: "green"
+                                    implicitHeight: 22
+                                }
+                                StudioChip {
+                                    text: "Số ước tính gắn thẻ [GIẢ ĐỊNH]"
+                                    tone: "amber"
+                                    implicitHeight: 22
+                                }
+                                Text {
+                                    visible: !win.isCompactWindow
+                                    Layout.fillWidth: true
+                                    text: studio.modeValidation.enabled_sources_count > 0
+                                          ? ("Có " + studio.modeValidation.enabled_sources_count + " file tham chiếu bổ sung (tùy chọn)")
+                                          : "File bên cột trái chỉ là tham chiếu bổ sung tùy chọn"
+                                    color: studio.palette.textMuted
+                                    font.family: studio.sansFont; font.pixelSize: 10
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                StudioTextField {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 160
+                                    implicitHeight: 30
+                                    fontSize: 11
+                                    text: (studio.currentProject.report_meta && studio.currentProject.report_meta.objective) || ""
+                                    placeholderText: "Mục tiêu / Chủ đề báo cáo (bắt buộc)..."
+                                    onEditingFinished: studio.updateReportMetaField("objective", text)
+                                }
+
+                                StudioTextField {
+                                    visible: !win.isCompactWindow
+                                    Layout.preferredWidth: 155
+                                    implicitHeight: 30
+                                    fontSize: 11
+                                    text: (studio.currentProject.report_meta && studio.currentProject.report_meta.audience) || ""
+                                    placeholderText: "Đối tượng đọc..."
+                                    onEditingFinished: studio.updateReportMetaField("audience", text)
+                                }
+
+                                StudioDropdown {
+                                    Layout.preferredWidth: 92
+                                    compact: true
+                                    model: [
+                                        { v: 6, label: "6 slide" },
+                                        { v: 8, label: "8 slide" },
+                                        { v: 10, label: "10 slide" },
+                                        { v: 12, label: "12 slide" },
+                                        { v: 16, label: "16 slide" }
+                                    ]
+                                    textRole: "label"
+                                    currentIndex: {
+                                        var c = Number((studio.reportSettings && studio.reportSettings.target_slide_count) || 8)
+                                        var vals = [6, 8, 10, 12, 16]
+                                        var idx = vals.indexOf(c)
+                                        return idx >= 0 ? idx : 1
+                                    }
+                                    onActivated: function(idx) {
+                                        var vals = [6, 8, 10, 12, 16]
+                                        studio.updateReportMetaField("slide_count", String(vals[idx] || 8))
+                                    }
+                                }
+
+                                StudioDropdown {
+                                    visible: win.width >= 1020
+                                    Layout.preferredWidth: 148
+                                    compact: true
+                                    model: [
+                                        { id: "Điều hành / Ngắn gọn", label: "Điều hành" },
+                                        { id: "Kỹ thuật chi tiết", label: "Kỹ thuật sâu" },
+                                        { id: "Đề xuất đầu tư", label: "Đề xuất đầu tư" },
+                                        { id: "Đào tạo / SOP", label: "Đào tạo / SOP" }
+                                    ]
+                                    textRole: "label"
+                                    currentIndex: {
+                                        var t = String((studio.currentProject.report_meta && studio.currentProject.report_meta.tone) || "")
+                                        var ids = ["Điều hành / Ngắn gọn", "Kỹ thuật chi tiết", "Đề xuất đầu tư", "Đào tạo / SOP"]
+                                        var idx = ids.indexOf(t)
+                                        return idx >= 0 ? idx : 0
+                                    }
+                                    onActivated: function(idx) {
+                                        var ids = ["Điều hành / Ngắn gọn", "Kỹ thuật chi tiết", "Đề xuất đầu tư", "Đào tạo / SOP"]
+                                        studio.updateReportMetaField("tone", ids[idx] || "Điều hành / Ngắn gọn")
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---------- CHẾ ĐỘ 4: DỊCH TÀI LIỆU (translate_pptx) ----------
+                        ColumnLayout {
+                            visible: studio.reportMode === "translate_pptx"
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 7
+
+                                StudioChip {
+                                    property var _srcTrPptx: studio.currentProject.source_pptx || ({})
+                                    property string _rawTrPptx: String(_srcTrPptx.original_filename || studio.modeValidation.pptx_name || "deck.pptx")
+                                    property string _shortTrPptx: _rawTrPptx.length > 28 ? (_rawTrPptx.slice(0, 26) + "…") : _rawTrPptx
+                                    text: studio.modeValidation.has_pptx
+                                          ? ("PPTX gốc: " + _shortTrPptx + (_srcTrPptx.from_zip ? " · ZIP" : ""))
+                                          : "Thiếu PPTX / ZIP gốc để dịch"
+                                    tone: studio.modeValidation.has_pptx ? "green" : "amber"
+                                    implicitHeight: 24
+                                }
+
+                                StudioButton {
+                                    text: studio.modeValidation.has_pptx ? "Đổi PPTX / ZIP" : "Mở PPTX / ZIP gốc"
+                                    iconName: "slide"
+                                    variant: studio.modeValidation.has_pptx ? "secondary" : "accentSoft"
+                                    implicitHeight: 26; fontSize: 11; iconSize: 12; horizontalPadding: 9
+                                    onClicked: openPptxDialog.open()
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                StudioChip {
+                                    visible: !win.isCompactWindow
+                                    text: "Giữ layout · số liệu · mã thiết bị"
+                                    tone: "neutral"
+                                    implicitHeight: 22
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                Text { text: "Nguồn:"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 11 }
+                                StudioDropdown {
+                                    Layout.preferredWidth: 126
+                                    compact: true
+                                    model: [
+                                        { code: "auto", name: "Tự nhận diện" },
+                                        { code: "vi", name: "Tiếng Việt" },
+                                        { code: "en", name: "English" },
+                                        { code: "ja", name: "日本語" },
+                                        { code: "zh", name: "中文" },
+                                        { code: "ko", name: "한국어" }
+                                    ]
+                                    textRole: "name"
+                                    currentIndex: {
+                                        var s = String((studio.currentProject.report_meta && studio.currentProject.report_meta.translate_source_lang) || "auto")
+                                        var codes = ["auto", "vi", "en", "ja", "zh", "ko"]
+                                        var idx = codes.indexOf(s)
+                                        return idx >= 0 ? idx : 0
+                                    }
+                                    onActivated: function(idx) {
+                                        var codes = ["auto", "vi", "en", "ja", "zh", "ko"]
+                                        var tgt = String((studio.currentProject.report_meta && studio.currentProject.report_meta.translate_target_lang) || "en")
+                                        studio.setTranslateLanguages(codes[idx] || "auto", tgt)
+                                    }
+                                }
+
+                                Text { text: "→ Đích:"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 11 }
+                                StudioDropdown {
+                                    Layout.preferredWidth: 142
+                                    compact: true
+                                    model: studio.supportedLanguages
+                                    textRole: "name"
+                                    subtitleRole: "code"
+                                    currentIndex: {
+                                        var tgt = String((studio.currentProject.report_meta && studio.currentProject.report_meta.translate_target_lang) || "en")
+                                        for (var i = 0; i < studio.supportedLanguages.length; i++)
+                                            if (studio.supportedLanguages[i].code === tgt) return i
+                                        return 1
+                                    }
+                                    onActivated: function(idx) {
+                                        if (idx >= 0 && idx < studio.supportedLanguages.length) {
+                                            var src = String((studio.currentProject.report_meta && studio.currentProject.report_meta.translate_source_lang) || "auto")
+                                            studio.setTranslateLanguages(src, studio.supportedLanguages[idx].code)
+                                        }
+                                    }
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                StudioButton {
+                                    property int gCnt: studio.currentProject.glossary ? Object.keys(studio.currentProject.glossary).length : 0
+                                    property int dCnt: studio.currentProject.do_not_translate ? studio.currentProject.do_not_translate.length : 0
+                                    text: "Glossary (" + gCnt + ") · Không dịch (" + dCnt + ")"
+                                    iconName: "translate"
+                                    variant: "secondary"
+                                    implicitHeight: 28; fontSize: 11; iconSize: 12; horizontalPadding: 9
+                                    onClicked: { settingsDrawer.activeSection = 3; settingsDrawer.open() }
+                                }
+                            }
                         }
                     }
                 }
@@ -440,9 +869,7 @@ ApplicationWindow {
                                     id: freePromptInput
                                     Layout.fillWidth: true
                                     text: studio.userPrompt
-                                    placeholderText: studio.reportMode === "translate_pptx"
-                                        ? "Prompt tự do (không bắt buộc) — vd: giữ nguyên thuật ngữ SCADA, văn phong ngắn gọn..."
-                                        : "Prompt tự do (không bắt buộc) — vd: sửa slide này theo code mới, viết thành hướng dẫn..."
+                                    placeholderText: studio.modeMeta.prompt_placeholder || "Prompt tự do (không bắt buộc)..."
                                     color: studio.palette.text
                                     placeholderTextColor: studio.palette.textMuted
                                     selectionColor: DesignTokens.withAlpha(studio.palette.accent, 0.3)
@@ -613,13 +1040,70 @@ ApplicationWindow {
         }
     }
 
-    // Toast tinh tế góc dưới phải
+    // Vùng kéo thả đa định dạng toàn cửa sổ (Office, PDF, Code, Ảnh, ZIP)
+    DropArea {
+        id: globalDropArea
+        anchors.fill: parent
+        z: 95
+        onEntered: function(drag) {
+            if (drag.hasUrls) drag.accept(Qt.CopyAction)
+        }
+        onDropped: function(drop) {
+            if (drop.hasUrls && drop.urls.length > 0) {
+                var list = []
+                for (var i = 0; i < drop.urls.length; i++) list.push(String(drop.urls[i]))
+                studio.handleDroppedUrls(list)
+                drop.acceptProposedAction()
+            }
+        }
+    }
+
+    Rectangle {
+        visible: globalDropArea.containsDrag
+        anchors.fill: parent
+        z: 96
+        color: DesignTokens.withAlpha(studio.palette.bg, 0.84)
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(480, parent.width - 48)
+            height: 156
+            radius: DesignTokens.rXl
+            color: studio.palette.surfaceRaised
+            border.width: 2
+            border.color: studio.palette.accent
+
+            ColumnLayout {
+                anchors.centerIn: parent
+                spacing: 8
+                IconGlyph {
+                    Layout.alignment: Qt.AlignHCenter
+                    name: "upload"; width: 28; height: 28
+                    strokeColor: studio.palette.accentFg
+                }
+                Text {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: "Thả tệp hoặc gói .zip vào đây để nạp"
+                    color: studio.palette.text
+                    font.family: studio.sansFont; font.pixelSize: 15; font.weight: Font.DemiBold
+                }
+                Text {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: "PPTX, XLSX, XLS, CSV, DOCX, PDF, Code, Ảnh, ZIP (đọc trực tiếp trong RAM)"
+                    color: studio.palette.textSecondary
+                    font.family: studio.sansFont; font.pixelSize: 11
+                }
+            }
+        }
+    }
+
+    // Toast tinh tế căn giữa phía trên (không che nút Xuất báo cáo / Prompt / Filmstrip)
     Rectangle {
         visible: win.toastMessage.length > 0
-        anchors.bottom: parent.bottom; anchors.right: parent.right
-        anchors.bottomMargin: 16; anchors.rightMargin: 18
-        width: Math.min(390, toastRow.implicitWidth + 24)
-        height: Math.max(36, toastTxt.implicitHeight + 16)
+        anchors.top: parent.top; anchors.horizontalCenter: parent.horizontalCenter
+        anchors.topMargin: 54
+        width: Math.min(460, Math.min(parent.width - 48, toastTxt.implicitWidth + 44))
+        height: Math.max(34, toastTxt.implicitHeight + 14)
         radius: DesignTokens.rMd
         color: studio.palette.surfaceRaised
         border.width: 1

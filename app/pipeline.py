@@ -943,6 +943,7 @@ async def run_pipeline(
     title: str = "",
     objective: str = "",
     audience: str = "Ban Giám đốc & Quản lý vận hành",
+    tone: str = "",
     slide_count: int = 8,
     theme: Any = DEFAULT_THEME_ID,
     references: Optional[list[dict[str, Any]]] = None,
@@ -1109,17 +1110,31 @@ async def run_pipeline(
             edit_regions=edit_regions,
         )
     else:
-        is_concept = (mode in ("create_from_text", "create")) and not processed_refs
+        is_concept = mode in ("create_from_text", "create")
+        is_grounded = mode == "create_from_files"
         mode_label = (
-            "LUỒNG GROUNDED — TẠO MỚI TỪ KHO FILE THAM CHIẾU"
-            if mode == "create_from_files"
-            else "LUỒNG CONCEPT — TẠO MỚI TỪ MÔ TẢ VĂN BẢN TỰ DO"
+            "LUỒNG GROUNDED — TẠO MỚI TỪ KHO FILE DỮ KIỆN (BẮT BUỘC TRÍCH DẪN NGUỒN)"
+            if is_grounded
+            else "LUỒNG CONCEPT — TẠO MỚI TỪ MÔ TẢ VĂN BẢN TỰ DO (KHÔNG BẮT BUỘC FILE)"
         )
-        concept_rule = (
-            "\nQUY TẮC CONCEPT: Mọi con số giả định/ước tính chưa có tài liệu gốc BẮT BUỘC gắn nhãn `[ASSUMPTION]` và ghi rõ phân loại `fact / estimate / forecast`."
-            if is_concept
-            else ""
-        )
+        source_roles_summary = ""
+        if processed_refs:
+            role_lines = [
+                f"- {r.get('name', 'Nguồn')} [Vai trò: {r.get('role_label') or r.get('role', 'primary')}]"
+                for r in processed_refs[:12]
+            ]
+            source_roles_summary = "\nDanh sách nguồn & vai trò đang bật:\n" + "\n".join(role_lines)
+        if is_grounded:
+            mode_rule = (
+                "\nQUY TẮC GROUNDED (TẠO TỪ FILE): Lập dàn ý và toàn bộ số liệu BẮT BUỘC dựa trên các nguồn dữ kiện đã nạp; "
+                "mọi luận điểm/số liệu phải ghi trích dẫn rõ `[Nguồn: <tên tệp>]`; tôn trọng vai trò từng nguồn và tuyệt đối không bịa số liệu ngoài nguồn."
+            )
+        else:
+            mode_rule = (
+                "\nQUY TẮC CONCEPT (TẠO TỪ MÔ TẢ): Mọi con số giả định/ước tính chưa có tài liệu gốc BẮT BUỘC gắn thẻ `[GIẢ ĐỊNH]` "
+                "(hoặc `[ASSUMPTION]`) và tách rõ phân loại `fact / estimate / forecast`. File đính kèm (nếu có) chỉ đóng vai trò tham chiếu bổ sung."
+            )
+        tone_line = f"\nTông / Giọng văn báo cáo: {tone.strip()}" if (tone or "").strip() else ""
         user_directive_block = (
             f"\nCHỈ ĐẠO ƯU TIÊN TỪ NGƯỜI DÙNG (THẮNG MẶC ĐỊNH TRONG KHUNG KHÓA):\n{combined_user_prompt}"
             if combined_user_prompt
@@ -1132,11 +1147,11 @@ async def run_pipeline(
             f"KPI gợi ý: {', '.join(tpl['suggested_kpis'])}\n"
             f"Tiêu đề mong muốn: {title or '(đề xuất tiêu đề công nghiệp phù hợp)'}\n"
             f"Mục tiêu báo cáo: {objective or 'Trình bày hiện trạng, phân tích số liệu và kế hoạch hành động'}\n"
-            f"Đối tượng đọc: {audience or 'Ban Giám đốc & Quản lý vận hành'}\n"
+            f"Đối tượng đọc: {audience or 'Ban Giám đốc & Quản lý vận hành'}{tone_line}\n"
             f"Số slide mục tiêu: {slide_count}\n"
             f"Theme mục tiêu: {resolved_theme['id']}\n"
             f"Bố cục hợp lệ: {', '.join(ALL_LAYOUTS)}"
-            f"{concept_rule}{user_directive_block}\n"
+            f"{source_roles_summary}{mode_rule}{user_directive_block}\n"
         )
 
     before_initial_plan = copy.deepcopy(existing_slide_plan) if is_edit_mode else None
