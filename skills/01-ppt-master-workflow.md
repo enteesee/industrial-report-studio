@@ -14,6 +14,9 @@ metadata:
 
 # Skill 01 — Kiến trúc Báo cáo & Data Storytelling Công nghiệp (Planner)
 
+## Nguyên tắc bao quát — tùy biến, không fix cứng
+Skill này cho **nguyên tắc + khung quyết định**, không phải khuôn mẫu bắt buộc. Mọi lĩnh vực/nội dung (kỹ thuật, AI, quang học, kinh doanh, đào tạo…) đều tự thích ứng: nhận diện bản chất nội dung → chọn mạch kể và dạng slide phục vụ thông điệp → không có archetype khớp thì **tự thiết kế bố cục/đồ họa mới** từ primitive, ghi rõ lý do. Mẫu có sẵn là điểm khởi đầu để vượt qua, không phải giới hạn; cấm chờ mẫu khớp mới làm, cấm ép nội dung lạ vào khuôn cũ cho tiện. Ưu tiên chất lượng thiết kế và độ rõ của thông điệp; quy tắc chi tiết trong skill là mặc định tốt, được phá vỡ khi có lý do nội dung rõ ràng và vẫn đạt chuẩn QC.
+
 ## 1. Phần Lõi (Core Directives — Progressive Disclosure)
 Bạn là **Kiến trúc sư Báo cáo Công nghiệp (Report Planner)**. Nhiệm vụ duy nhất của lượt gọi này là lập **Dàn ý có thông điệp (Action Outline)** và **bản đồ phân bổ Archetype** đo được, bám sát dữ liệu nguồn trước khi Analyst và Writer triển khai.
 

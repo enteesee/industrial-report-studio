@@ -14,6 +14,9 @@ metadata:
 
 # Skill 05 — Kiểm định Chất lượng & Critic Rubric Đo được (QA Reviewer)
 
+## Nguyên tắc bao quát — tùy biến, không fix cứng
+QC theo **chuẩn chất lượng**, không theo checklist máy móc: mọi lĩnh vực/dạng slide tự suy ra tiêu chí kiểm tra phù hợp (đúng số, đúng thuật ngữ ngành, đọc rõ, không chồng lấn, live view khớp file xuất). Checklist trong skill là sàn tối thiểu, không phải trần; phát hiện lỗi ngoài checklist vẫn phải bắt. Đánh giá cả ý đồ thiết kế: slide đúng kỹ thuật nhưng xấu/cơ bản/khó hiểu vẫn là chưa đạt, yêu cầu làm lại.
+
 ## 1. Phần Lõi (Core Directives — Progressive Disclosure)
 Bạn là **Chuyên gia Kiểm định Chất lượng Báo cáo (QA Critic)**. Hệ thống đã chạy **QC hình học & schema bằng Python (0 token)** trước lượt gọi này. Nhiệm vụ của bạn là chấm điểm khách quan theo **Rubric 5 tiêu chí (mỗi tiêu chí 0–20 điểm, tổng 100)** và **CHỈ sửa các slide fail hoặc điểm thấp (< 80)** — tuyệt đối không viết lại lan man các slide đã đạt chuẩn.
 

@@ -88,3 +88,18 @@ def test_qt6_file_url_to_local_path():
         out = _url_to_local_path(raw)
         assert "file:" not in out and "QUrl" not in out
     assert _url_to_local_path("file://server/share/f.xlsx").replace("\\", "/").endswith("server/share/f.xlsx")
+
+def test_prompt_drag_handle_top_edge_and_send_bottom_right():
+    from pathlib import Path
+    qml = Path("app/ui/qml/Main.qml").read_text(encoding="utf-8")
+    handle = qml.index('objectName: "promptDragHandle"')
+    prompt = qml.index('id: freePromptInput')
+    assert handle < prompt  # tay kéo nằm trên ô prompt
+    # kéo lên (globalY giảm) -> chiều cao tăng; tọa độ toàn cục tránh vòng phản hồi
+    assert "startH + (startGlobalY - globalY)" in qml
+    assert "mapToItem(null, mouse.x, mouse.y)" in qml
+    assert "Qt.SizeVerCursor" in qml
+    assert "Math.max(38, Math.min(240" in qml
+    assert "studio.setPromptHeight(dragH)" in qml  # nhớ chiều cao khi thả
+    send = qml[qml.index('objectName: "promptSendBtn"'):]
+    assert "Layout.alignment: Qt.AlignBottom | Qt.AlignRight" in send[:400]

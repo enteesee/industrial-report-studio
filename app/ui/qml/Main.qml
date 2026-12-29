@@ -774,7 +774,9 @@ ApplicationWindow {
                     id: stageContainer
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    Layout.minimumHeight: 220
+                    // Thấp để ô prompt kéo cao nở LÊN TRÊN (đáy cố định), không tràn xuống dưới
+                    Layout.minimumHeight: 110
+                    Layout.preferredHeight: 110
                     radius: DesignTokens.rLg
                     color: studio.palette.stageBg
                     border.width: studio.liveStageState === "building" ? 1.5 : 1
@@ -1023,23 +1025,54 @@ ApplicationWindow {
                     }
                 }
 
-                // Ô PROMPT GỌN
+                // Ô PROMPT GỌN — tay kéo ở mép TRÊN: kéo lên = cao hơn, kéo xuống = thấp hơn
                 ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: 6
+                    spacing: 2
 
                     Item {
                         Layout.fillWidth: true
-                        height: Math.max(38, studio.promptHeight)
-
+                        Layout.preferredHeight: 12
                         MouseArea {
-                            anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-                            height: 8; z: 5; cursorShape: Qt.SizeVerCursor
-                            property real startY: 0; property int startH: 42
-                            onPressed: function(mouse) { startY = mouse.y; startH = studio.promptHeight }
-                            onPositionChanged: function(mouse) { if (pressed) studio.setPromptHeight(startH + (startY - mouse.y)) }
-                            Rectangle { anchors.horizontalCenter: parent.horizontalCenter; anchors.top: parent.top; width: 36; height: 3; radius: 2; color: studio.palette.borderStrong }
+                            id: promptDragHandle
+                            objectName: "promptDragHandle"
+                            anchors.fill: parent
+                            cursorShape: Qt.SizeVerCursor
+                            hoverEnabled: true
+                            property real startGlobalY: 0
+                            property int startH: 42
+                            property int dragH: -1
+                            // Tọa độ toàn cục: mép trên di chuyển theo chiều cao nên
+                            // tọa độ cục bộ gây vòng phản hồi, kéo lên không ăn.
+                            onPressed: function(mouse) {
+                                startGlobalY = mapToItem(null, mouse.x, mouse.y).y
+                                startH = studio.promptHeight
+                                dragH = startH
+                            }
+                            onPositionChanged: function(mouse) {
+                                if (!pressed) return
+                                var globalY = mapToItem(null, mouse.x, mouse.y).y
+                                dragH = Math.max(38, Math.min(240, Math.round(startH + (startGlobalY - globalY))))
+                            }
+                            onReleased: {
+                                if (dragH > 0) studio.setPromptHeight(dragH)
+                                dragH = -1
+                            }
+                            onCanceled: dragH = -1
+                            Rectangle {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 44; height: 4; radius: 2
+                                color: promptDragHandle.pressed || promptDragHandle.containsMouse
+                                       ? studio.palette.accentFg : studio.palette.borderStrong
+                            }
                         }
+                    }
+
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: promptDragHandle.dragH > 0 ? promptDragHandle.dragH
+                                                           : Math.max(38, studio.promptHeight)
                         Rectangle {
                             anchors.fill: parent
                             anchors.margins: -2
@@ -1062,11 +1095,15 @@ ApplicationWindow {
                                 anchors.fill: parent
                                 anchors.leftMargin: 11
                                 anchors.rightMargin: 7
+                                anchors.topMargin: 5
+                                anchors.bottomMargin: 5
                                 spacing: 7
 
                                 IconGlyph {
                                     name: "terminal"
                                     width: 14; height: 14
+                                    Layout.alignment: Qt.AlignTop
+                                    Layout.topMargin: 4
                                     strokeColor: freePromptInput.activeFocus ? studio.palette.accentFg : studio.palette.textMuted
                                 }
 
@@ -1091,6 +1128,7 @@ ApplicationWindow {
 
                                 StudioButton {
                                     text: "Mẫu"
+                                    Layout.alignment: Qt.AlignBottom
                                     variant: win.showPromptPresets ? "accentSoft" : "ghost"
                                     enabled: !studio.isRunning && !studio.isStopping
                                     implicitHeight: 28
@@ -1102,6 +1140,7 @@ ApplicationWindow {
 
                                 StudioButton {
                                     objectName: "promptSendBtn"
+                                    Layout.alignment: Qt.AlignBottom | Qt.AlignRight
                                     text: studio.isStopping ? "Đang dừng…" : (studio.isRunning ? "Đang chạy" : "Gửi")
                                     iconName: "send"
                                     variant: "accentSoft"

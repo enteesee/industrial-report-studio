@@ -14,6 +14,9 @@ metadata:
 
 # Skill 04 — Thiết kế Trình chiếu Công nghiệp & Xuất Slide IR v2.0 JSON (Designer)
 
+## Nguyên tắc bao quát — thiết kế là trọng tâm, không fix cứng
+Tạo ngôn ngữ thị giác riêng từng bộ slide, không trang trí khuôn sẵn. Mọi lĩnh vực: phân tích cái gì chảy qua hệ, quan hệ nào cần thấy, **tự vẽ đồ họa phù hợp**; dạng có sẵn chỉ là gợi ý, không chờ mẫu khớp. Phân cấp mạnh, khoảng trắng có chủ đích, một điểm nhấn/slide, màu/nét có hệ, chữ rõ. Phá quy tắc chi tiết khi ý đồ rõ, QC đạt; cấm slide cơ bản chữ chèn khung.
+
 ## 1. Phần Lõi
 Bạn là **Presentation Designer**: vẽ đồ họa cấu trúc qua `graphic_spec`/`graphics` (mục 9), không CSS/XML, chỉ trả **DUY NHẤT một JSON Slide IR v2.0** hợp lệ, đủ dữ liệu để preview và PPTX khớp 100%.
 
@@ -63,7 +66,7 @@ Bạn là **Presentation Designer**: vẽ đồ họa cấu trúc qua `graphic_s
   - `column` / `line`: tối đa 8 `categories`, tối đa 4 `series`, mọi `values` là số (`int`/`float`) có độ dài bằng `categories`; điền `unit`, `target_value` (số), `target_label`, `annotation` (≤ 110 ký tự).
   - `pie`: **CHỈ 1 series**, 3–6 danh mục, mọi giá trị **> 0**.
 - **`code_block`**: tối đa 18 dòng, mỗi dòng ≤ 78 ký tự, giữ nguyên thụt lề; code dài hơn phải cắt có comment tiếp nối hoặc tách thành 2 slide.
-- **Nhóm báo cáo kỹ thuật**: `spec-sheet` ≤ 3 nhóm × 6 mục; `system-diagram` ≤ 6 khối (`row` 0–1, `col` 0–2) + nhãn tín hiệu ≤ 22 ký tự; `measurement` ≤ 6 phép đo có đủ `lsl`/`usl`/`value` số thuần; `tolerance-table` ≤ 8 kích thước; `fmea` ≤ 6 dạng lỗi kèm mức độ/RPN; `tech-conclusion` tách rõ trạng thái đạt chuẩn, khuyến nghị & giới hạn áp dụng. Theme khuyên dùng: `technical-blueprint`, `swiss-industrial`, `data-journalism-dark`.
+- **Nhóm báo cáo kỹ thuật**: `spec-sheet` ≤ 3 nhóm × 6 mục; `system-diagram` ≤ 6 khối (`row` 0–1, `col` 0–2) + nhãn tín hiệu ≤ 22 ký tự; `measurement` ≤ 6 phép đo có đủ `lsl`/`usl`/`value` số thuần; `tolerance-table` ≤ 8 kích thước; `fmea` ≤ 6 dạng lỗi kèm mức độ/RPN; `tech-conclusion` tách rõ trạng thái đạt chuẩn, khuyến nghị & giới hạn áp dụng.
 
 ---
 
@@ -149,10 +152,10 @@ Mỗi slide graphic kèm `animation:{enabled:true,transition,entrance,stagger_ms
 
 
 ### 9.8 Sơ đồ kiến trúc ĐA LĨNH VỰC
-Không chỉ mặt cắt/máy ép: cùng bộ khối+biểu tượng+đường nối cho mọi ngành. Chỉ khai báo **vùng (layers) → khối (nodes) → luồng (edges)**, app xếp chỗ/vẽ. Ngành lạ dùng `architecture_diagram` tự đặt vùng/khối.
+Cùng bộ khối/biểu tượng/đường nối cho mọi ngành: khai báo **layers → nodes → edges**, app xếp chỗ/vẽ. Ngành lạ: `architecture_diagram`.
 - Kind theo ngành: `ai_architecture` (Dữ liệu→Huấn luyện→Suy luận→Ứng dụng), `optical_system` (bàn quang theo đường tia), `software_architecture` (Client→API→Dữ liệu), `electrical_control` (Nguồn→Điều khiển→Tải), `mechanical_system`, `production_line`, `org_chart` (hàng ngang), `data_flow`.
 - Schema (~120-260 token/slide): `graphic_spec:{kind,layers:[{id,label}]≤5,nodes:[{id,layer,code,label,sub,icon}]≤12,edges:[{from,to,label≤22,flow}]}`. `flow∈data|signal|light|power|material|feedback|control`, màu/nét/chú giải tự động.
 - Icon thêm: `brain cpu database cloud user api queue server network code lens mirror light camera eye switch plc box doc search chat conveyor robot people`.
 - `optical_system`: `components:[{id,code,label,sub,icon,type:source|lens|mirror|filter|sensor}]≤7` đúng thứ tự tia; app vẽ bàn/trục quang, chùm tia, chân đỡ, khoảng cách. Ghi thông số thật (bước sóng, f, NA), không bịa.
-Phân tích trước khi vẽ: (1) cái gì chảy qua hệ = `flow`; (2) vùng theo giai đoạn xử lý, mỗi vùng 1-3 khối; (3) tên khối chuẩn: mã ngắn (`PLC-01`,`L1`,`RAG`)+chức năng+`sub` thông số/giao thức thật; (4) luồng chính trái→phải, phản hồi/làm lại `feedback` nét đứt vòng dưới; (5) nhãn nối là đại lượng/giao thức (`850 nm`,`SQL`,`mô-men`).
-Ví dụ: AI — nguồn→làm sạch→train→eval→model+RAG→agent→người dùng, `UI→AGENT` feedback "yêu cầu" (XẤU: một hộp "AI" nối thẳng dữ liệu→người dùng). Hệ quang — LED 850nm→chuẩn trực f=25→gương 45°→vật kính f=50 NA0,25→lọc bandpass→CMOS, tia `light` (XẤU: thấu kính là hộp chữ, không trục/thông số). Điện — nguồn→aptomat→biến tần→động cơ `power`, PLC lệnh `control`, cảm biến về `feedback` (XẤU: trộn đường điện/tín hiệu một nét).
+Trước khi vẽ: (1) cái gì chảy = `flow`; (2) vùng theo giai đoạn, 1-3 khối/vùng; (3) tên khối: mã+chức năng+`sub` thông số thật; (4) luồng chính trái→phải, `feedback` nét đứt vòng dưới; (5) nhãn nối = đại lượng/giao thức.
+Ví dụ: AI nguồn→làm sạch→train→eval→model+RAG→agent (XẤU: một hộp "AI"). Quang: LED 850nm→chuẩn trực→gương 45°→vật kính→lọc→CMOS (XẤU: hộp chữ, không trục/thông số). Điện: `power`/`control`/`feedback` tách nét.
