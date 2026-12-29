@@ -411,6 +411,9 @@ class StudioBridge(QObject):
         self._scene_cache: dict[str, Any] = {}
         self._scene_revision: int = 0  # tăng mỗi lần đổi font/theme: ép live view vẽ lại
         self._live_diff: list[dict[str, Any]] = []
+        self._live_partial: dict[str, Any] = {}
+        self._live_changed_blocks: list[str] = []
+        self._live_expected_total: int = 0
         self._pending_before_plan: Optional[dict[str, Any]] = None
         self._pending_proposed_plan: Optional[dict[str, Any]] = None
         self._diff_decisions: dict[int, str] = {}
@@ -1019,13 +1022,20 @@ class StudioBridge(QObject):
 
     @Property("QVariantList", notify=slidesChanged)
     def slidesMetaList(self) -> list[dict[str, Any]]:
-        """Tiêu đề/layout cho filmstrip — không biên dịch scene (chống đơ)."""
-        return [
+        """Tiêu đề/layout cho filmstrip — không biên dịch scene (chống đơ).
+        Đang dựng realtime: thêm ô chờ cho slide chưa tới để filmstrip lớn dần."""
+        meta = [
             {"title": str(s.get("title") or f"Slide {i + 1}"),
-             "layout": str(s.get("layout") or "agenda")}
-            if isinstance(s, dict) else {"title": f"Slide {i + 1}", "layout": "agenda"}
+             "layout": str(s.get("layout") or "agenda"), "pending": False}
+            if isinstance(s, dict) and s else
+            {"title": f"Slide {i + 1}", "layout": "agenda", "pending": True}
             for i, s in enumerate(self._raw_slides())
         ]
+        if self._is_running and self._live_expected_total > len(meta):
+            for i in range(len(meta), self._live_expected_total):
+                meta.append({"title": f"Slide {i + 1} · đang chờ AI",
+                             "layout": "pending", "pending": True})
+        return meta
 
     @Property(int, notify=selectedSlideChanged)
     def selectedSlideIndex(self) -> int:
@@ -1129,6 +1139,14 @@ class StudioBridge(QObject):
     @Property(str, notify=runStateChanged)
     def liveActiveSkill(self) -> str:
         return self._live_active_skill
+
+    @Property("QVariantMap", notify=liveDataChanged)
+    def livePartial(self) -> dict[str, Any]:
+        return dict(self._live_partial)
+
+    @Property("QVariantList", notify=liveDataChanged)
+    def liveChangedBlocks(self) -> list[str]:
+        return list(self._live_changed_blocks)
 
     @Property("QVariantList", notify=liveDataChanged)
     def liveLogs(self) -> list[dict[str, str]]:
@@ -3609,6 +3627,9 @@ class StudioBridge(QObject):
         self._live_step_label = "Phân tích yêu cầu & chuẩn bị ngữ cảnh"
         self._live_slide_summary = ""
         self._live_active_skill = ""
+        self._live_partial = {}
+        self._live_changed_blocks = []
+        self._live_expected_total = 0
         self._set_active_ai(feature_label_for(self.reportMode), self._live_step_label)
         if not approved_outline:
             self._live_logs = []
@@ -3662,6 +3683,7 @@ class StudioBridge(QObject):
         self._pipeline_worker.stepStarted.connect(self._on_worker_step_started)
         self._pipeline_worker.stepCompleted.connect(self._on_worker_step_completed)
         self._pipeline_worker.slideProgress.connect(self._on_worker_slide_progress)
+        self._pipeline_worker.livePartial.connect(self._on_worker_live_partial)
         self._pipeline_worker.diffReady.connect(self._on_worker_diff)
         self._pipeline_worker.usageUpdated.connect(self._on_worker_usage)
         self._pipeline_worker.outlineReady.connect(self._on_worker_outline_ready)
@@ -3778,6 +3800,9 @@ class StudioBridge(QObject):
                 plan["slides"][slide_index] = slide_obj
 
             tot_eff = max(total, len(plan["slides"]))
+            self._live_expected_total = max(self._live_expected_total, tot_eff)
+            if isinstance(raw, dict) and raw.get("changed_blocks"):
+                self._live_changed_blocks = list(raw["changed_blocks"])
             title_txt = str(slide_obj.get("title") or f"Slide {slide_index + 1}")
             layout_tag = str(slide_obj.get("layout") or "agenda").upper()
             verb = "Kiểm định" if step_name == "qa" else "Đang dựng"
@@ -3796,6 +3821,36 @@ class StudioBridge(QObject):
             self.runStateChanged.emit()
         except Exception:
             self.runStateChanged.emit()
+
+    def _on_worker_live_partial(self, payload_json: str) -> None:
+        """Slide đang dựng dở từ stream: hiện ngay tiêu đề/layout/khối đã thấy."""
+        if self._is_stopping:
+            return
+        try:
+            data = json.loads(payload_json)
+        except (ValueError, TypeError):
+            return
+        self._live_partial = data if isinstance(data, dict) else {}
+        total = int(self._live_partial.get("total_slides") or 0)
+        if total:
+            self._live_expected_total = max(self._live_expected_total, total)
+        idx = int(self._live_partial.get("slide_index", -1))
+        if idx >= 0:
+            self._live_stage_state = "building"
+            self._current_processing_slide = idx
+            title = str(self._live_partial.get("title") or "")
+            layout = str(self._live_partial.get("layout") or "").upper()
+            blocks = self._live_partial.get("blocks") or []
+            self._live_step_label = (
+                f"AI đang dựng Slide {idx + 1}/{max(total, idx + 1)}"
+                + (f" · {layout}" if layout else ""))
+            self._live_slide_summary = (
+                (title + " · " if title else "")
+                + ("khối đã thấy: " + ", ".join(blocks) if blocks else "đang nhận dữ liệu…"))
+            self._live_changed_blocks = list(blocks)
+        self.liveDataChanged.emit()
+        self.runStateChanged.emit()
+        self.slidesChanged.emit()
 
     def _on_worker_diff(self, diff_json: str) -> None:
         try:

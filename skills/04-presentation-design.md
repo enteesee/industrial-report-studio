@@ -9,13 +9,13 @@ priority: 40
 metadata:
   author: industrial-report-studio
   role: presentation-designer
-  version: "2026.3"
+  version: "2026.4"
 ---
 
 # Skill 04 — Thiết kế Trình chiếu Công nghiệp & Xuất Slide IR v2.0 JSON (Designer)
 
-## Nguyên tắc bao quát — thiết kế là trọng tâm, không fix cứng
-Tạo ngôn ngữ thị giác riêng từng bộ slide, không trang trí khuôn sẵn. Mọi lĩnh vực: phân tích cái gì chảy qua hệ, quan hệ nào cần thấy, **tự vẽ đồ họa phù hợp**; dạng có sẵn chỉ là gợi ý, không chờ mẫu khớp. Phân cấp mạnh, khoảng trắng có chủ đích, một điểm nhấn/slide, màu/nét có hệ, chữ rõ. Phá quy tắc chi tiết khi ý đồ rõ, QC đạt; cấm slide cơ bản chữ chèn khung.
+## Nguyên tắc bao quát — template-first + cầu nối sáng tạo (2026.4)
+Thẩm mỹ nằm trong thư viện layout/exhibit app thiết kế sẵn; bạn sáng tạo bằng **ngôn ngữ thị giác có cấu trúc**: mỗi slide đề xuất `visual_intent` (focal/rhythm/contrast/hero_visual/block_relation/density/emphasis/mood), chọn layout ID shortlist, điền slot đúng ngân sách, chọn icon_id/asset_id. App biên dịch + trả mô tả scene để tinh chỉnh. Đóng băng freeform: cấm tọa độ/màu/font/CSS/SVG/`graphics` tự do. 
 
 ## Bộ máy quyết định 2026.2 — thiết kế như hệ thống thị giác
 Đọc slide theo thứ tự **kết luận → hình chứng minh → chi tiết → nguồn**. Một điểm nhấn chính; phân cấp bằng kích thước, vị trí, độ đậm và khoảng trắng trước khi dùng màu. Lưới nhất quán nhưng bố cục bất đối xứng có chủ đích; không bọc mọi chữ vào card giống nhau. Ưu tiên data-ink: nhãn trực tiếp thay chú giải xa, bỏ lưới/viền/trang trí không mang thông tin, small multiples cùng thang đo khi so nhiều nhóm. Màu mã hóa trạng thái/luồng, không trang trí cầu vồng; hình dạng/vị trí/chữ vẫn đọc được khi in xám.
@@ -150,4 +150,3 @@ Trước khi vẽ: cái gì chảy = `flow`; vùng theo giai đoạn 1-3 khối;
 | Ngoại lệ/thử lại/dự phòng? | `error_flow` | `steps/edges` try→catch→retry/backoff→fallback→log |
 Luật: tên khối = tên hàm/lớp/bảng thật trong code, không bịa; decision phải đủ hai nhánh có nhãn; vòng lặp có điều kiện dừng; sequence return nét đứt, async ghi rõ; ERD ghi PK/FK + cardinality; state ghi sự kiện kích hoạt, không chỉ mũi tên trống. TỐT: `validate() hợp lệ? —Sai→ trả 422`. XẤU: hộp "Xử lý" nối hộp "Kết thúc" không điều kiện.
 - Tự kiểm sơ đồ code: đúng kind, đủ nhánh/điều kiện dừng, tên thật, nhãn không đè, live view khớp PPTX.
-- Nhịp: ≤2 slide liên tiếp cùng layout; một điểm nhấn; hình giải thích kết luận.

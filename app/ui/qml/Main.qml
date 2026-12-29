@@ -933,6 +933,17 @@ ApplicationWindow {
                                     elide: Text.ElideRight
                                 }
 
+                                Repeater {
+                                    model: studio.liveStageState === "building" ? studio.liveChangedBlocks : []
+                                    StudioChip {
+                                        objectName: "liveChangedBlockChip"
+                                        text: "✎ " + modelData
+                                        tone: "accent"
+                                        implicitHeight: 20
+                                        tooltipText: "Khối AI vừa thêm/sửa trên slide đang dựng"
+                                    }
+                                }
+
                                 StudioChip {
                                     objectName: "liveActiveSkillChip"
                                     visible: studio.liveActiveSkill.length > 0 && (studio.liveStageState === "analysis" || studio.liveStageState === "building")
@@ -1218,6 +1229,8 @@ ApplicationWindow {
                                 radius: DesignTokens.rSm
                                 property bool active: index === studio.selectedSlideIndex
                                 property bool buildingNow: studio.liveStageState === "building" && index === studio.currentProcessingSlide
+                                property bool pending: !!(modelData && modelData.pending)
+                                opacity: pending ? 0.45 : 1.0
                                 color: active
                                        ? (navMa.containsMouse ? studio.palette.selectedHoverBg : studio.palette.selectedBg)
                                        : (navMa.pressed ? studio.palette.surfaceActive : (navMa.containsMouse ? studio.palette.surfaceHover : studio.palette.surfaceRaised))

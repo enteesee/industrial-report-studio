@@ -25,6 +25,8 @@ from app.ingest import (
     retrieve_relevant_chunks,
 )
 from app.qc_code import run_code_qc
+from app.live_stream import SlideStreamExtractor, changed_blocks
+from app.template_first import apply_template_first, designer_slot_prompt
 from app.skills_loader import (
     build_slide_type_skill_guidance,
     get_skill_display_label,
@@ -512,8 +514,19 @@ def normalize_slide(slide: dict[str, Any], index: int = 0) -> dict[str, Any]:
     # Đồ họa nâng cao: giữ nguyên bản vẽ cấu trúc + hiệu ứng qua mọi bước chuẩn hóa.
     if isinstance(slide.get("graphic_spec"), dict):
         result["graphic_spec"] = copy.deepcopy(slide["graphic_spec"])
-    if isinstance(slide.get("graphics"), list):
-        result["graphics"] = copy.deepcopy(slide["graphics"][:220])
+    # Template-first: đóng băng freeform — primitive `graphics` từ model bị
+    # loại; khối người dùng tự thêm (scene_added/overrides) giữ nguyên.
+    for _k in ("icon_id", "asset_id", "role"):
+        if slide.get(_k):
+            result[_k] = str(slide[_k])
+    if isinstance(slide.get("visual_intent"), dict):
+        result["visual_intent"] = copy.deepcopy(slide["visual_intent"])
+    if slide.get("section_number"):
+        result["section_number"] = int(slide["section_number"])
+    if isinstance(slide.get("scene_added"), list):
+        result["scene_added"] = copy.deepcopy(slide["scene_added"])
+    if isinstance(slide.get("scene_overrides"), dict):
+        result["scene_overrides"] = copy.deepcopy(slide["scene_overrides"])
     if isinstance(slide.get("animation"), dict):
         result["animation"] = copy.deepcopy(slide["animation"])
 
@@ -685,6 +698,7 @@ def normalize_slide_plan(
         raw_slides = []
 
     slides = [normalize_slide(s, idx) for idx, s in enumerate(raw_slides)]
+    slides, _tf_report = apply_template_first(slides)
     out: dict[str, Any] = {
         "title": str(plan.get("title") or default_title).strip(),
         "subtitle": str(plan.get("subtitle") or "").strip(),
@@ -1716,8 +1730,7 @@ async def run_pipeline(
                 "`graphic_spec:{kind: cover_art|system_diagram|process_flow|donut_infographic|bar_infographic|cross_section|timeline_graphic|ai_architecture|optical_system|software_architecture|electrical_control|mechanical_system|production_line|org_chart|data_flow|architecture_diagram|code_flowchart|sequence_diagram|class_diagram|state_diagram|erd_diagram|call_graph|folder_tree|error_flow, ...dữ liệu}` "
                 "Sơ đồ code: thuật toán dùng code_flowchart (steps type start/process/decision/io/end + edges nhãn Đúng/Sai/vòng lặp), tương tác theo thời gian sequence_diagram (actors/messages, return nét đứt), cấu trúc lớp class_diagram, trạng thái state_diagram (transitions nhãn sự kiện [điều kiện]/hành động), dữ liệu erd_diagram (fields PK/FK, quan hệ 1-N), phụ thuộc call_graph, cây thư mục folder_tree, ngoại lệ/thử lại error_flow. "
                 "Sơ đồ kiến trúc khai báo layers/nodes/edges+flow (data|signal|light|power|material|feedback|control), hệ quang khai báo components theo thứ tự đường tia. "
-                "để app vẽ hình khối thật. Nguyên tắc: skill rộng và tùy biến theo nội dung/lĩnh vực, không fix cứng mẫu có sẵn — "
-                "kind trên là gợi ý khởi đầu; nội dung lạ thì tự ghép layers/nodes/edges để vẽ đúng bản chất. "
+                "để app vẽ hình khối thật. " + designer_slot_prompt() + " "
                 "TUYỆT ĐỐI KHÔNG tự đặt tọa độ/kích thước/màu/cỡ chữ và KHÔNG dùng `graphics` primitive tự do: "
                 "bạn chỉ quyết nội dung, dạng sơ đồ, khối, nhãn và luồng; app lo toàn bộ hình học đẹp tất định "
                 "(căn lưới, phân cấp, chống chồng/tràn, chấm thẩm mỹ, tự dựng lại khi xấu). "
@@ -1770,6 +1783,50 @@ async def run_pipeline(
         def _on_step_retry(info: dict[str, Any]) -> None:
             retry_notes.append(str(info.get("message") or ""))
 
+        # --- Live view realtime: phát từng slide/khối ngay khi stream về ---
+        _live_extractor = SlideStreamExtractor()
+        _live_state = {"slides": 0, "chars": 0, "last_partial": 0.0, "prev": {}}
+        _loop = asyncio.get_running_loop()
+
+        def _schedule(event_type: str, payload: dict[str, Any]) -> None:
+            if emit_cb is not None:
+                _loop.create_task(_emit(emit_cb, event_type, payload))
+
+        def _on_live_chunk(chunk: str) -> None:
+            _live_state["chars"] += len(chunk or "")
+            if step == "designer":
+                got = _live_extractor.feed(chunk or "")
+                for raw_slide in got["slides"]:
+                    idx = _live_state["slides"]
+                    _live_state["slides"] += 1
+                    norm = normalize_slide(raw_slide, idx)
+                    norm, _tf = apply_template_first([norm])
+                    slide_obj = norm[0]
+                    blocks = changed_blocks(_live_state["prev"].get(idx), slide_obj)
+                    _live_state["prev"][idx] = slide_obj
+                    _schedule("slide_progress", {
+                        "step": "designer", "slide_index": idx,
+                        "total_slides": max(target_slides_n, idx + 1),
+                        "slide": slide_obj, "edited": True, "realtime": True,
+                        "changed_blocks": blocks,
+                        "summary": _summarize_slide_for_live_log(
+                            slide_obj, idx, max(target_slides_n, idx + 1)),
+                    })
+                partial = got.get("partial") or {}
+                now = _loop.time()
+                if partial.get("blocks") and now - _live_state["last_partial"] >= 0.15:
+                    _live_state["last_partial"] = now
+                    _schedule("live_partial", {
+                        "step": step, "total_slides": target_slides_n, **partial})
+            else:
+                now = _loop.time()
+                if now - _live_state["last_partial"] >= 0.25:
+                    _live_state["last_partial"] = now
+                    _schedule("live_partial", {
+                        "step": step, "slide_index": -1,
+                        "total_slides": target_slides_n,
+                        "chars": _live_state["chars"], "blocks": []})
+
         try:
             if step == "writer" and target_slides_n > 4:
                 # Chống 504: chia writer thành nhóm 3 slide/lượt, checkpoint từng nhóm
@@ -1793,6 +1850,7 @@ async def run_pipeline(
                             model=step_model, temperature=step_temp,
                             max_tokens=max(4096, step_max_tokens * (_b - _a + 1) // max(1, target_slides_n)),
                             response_format=response_format, stream=True,
+                            on_chunk=_on_live_chunk,
                             on_retry=_on_step_retry, cancel_event=cancel_event,
                             budget_guard=tracker.make_guard(step, extra_spent_fn=lambda: int(_usage.get("total_tokens") or 0)),
                             log_feature=feature_key, log_step=step)
@@ -1826,7 +1884,8 @@ async def run_pipeline(
                     temperature=step_temp,
                     max_tokens=step_max_tokens,
                     response_format=response_format,
-                    stream=use_streaming,
+                    stream=True if step in ("designer", "writer", "planner") else use_streaming,
+                    on_chunk=_on_live_chunk,
                     on_retry=_on_step_retry,
                     budget_guard=tracker.make_guard(step),
                     cancel_event=cancel_event,

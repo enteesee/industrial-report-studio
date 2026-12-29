@@ -249,3 +249,18 @@ Bỏ toàn bộ 6 theme cơ bản cũ (`executive-light`, `industrial-steel`, `c
 - Nguồn: https://chatgpt.com/c/6b33a10e-2a48-83ec-9745-4765eeb6bb71 (user chia sẻ; thử mở trực tiếp từ VM 29/12/2026 không trích được nội dung, nên áp dụng bản tóm tắt user/parent gửi, chưa đọc được nguồn GPT dẫn trong đó).
 - Áp dụng: Evidence Store + Claim-Evidence Graph (`extract_atomic_facts` F01.., `build_claim_evidence_graph`, phân loại fact/observation/insight/hypothesis/recommendation, claim có số không evidence bị liệt unsupported), Headline-first Writer + thesis xuyên suốt ở planner, Layout Catalog qua slot archetype/density/accent_role (designer chỉ chọn intent ngữ nghĩa, app lo hình học), Deterministic QC rubric 100 điểm Python tính + mã lỗi E_* cho critique, targeted JSON Patch tối đa 1 vòng, context theo nhiệm vụ (một slide/lượt sửa), benchmark 24 prompt (`docs/benchmark_prompts.json` + `app/benchmark.py` đo token/slide đạt khi chạy model thật).
 - Chưa làm: benchmark chưa chạy với Qwen nội bộ nên chưa có số token/slide đạt thật; Python tính số dẫn xuất mới ở mức trích dữ kiện nguyên tử, chưa có bộ tính KPI dẫn xuất riêng.
+
+## Template-first Scene Compiler + cầu nối sáng tạo + live realtime (29/12/2026)
+
+Nghiên cứu `research_notes/ai-pptx-beautiful-workflow-20261229-1214/report.md`:
+đóng băng freeform, thư viện layout/exhibit trưởng thành do app thiết kế sẵn
+(`app/template_first.py`), Qwen chỉ ghost deck/action title, chọn layout ID
+shortlist, điền slot ngân sách cứng, chọn icon/asset ID local. Cầu nối sáng
+tạo: Qwen đề xuất `visual_intent` (focal/rhythm/contrast/hero_visual/
+block_relation/density/emphasis/mood), app biên dịch thành layout/variant/
+asset thật và trả mô tả scene để Qwen tinh chỉnh — không khóa chết sáng tạo,
+không tọa độ mù. Live view realtime (`app/live_stream.py`): bóc slide hoàn
+chỉnh từ JSON stream Designer ngay khi đóng ngoặc, phát slide/khối đang dựng,
+filmstrip placeholder thêm dần; trước đây chỉ phát sau khi JSON xong toàn bộ.
+Deck mẫu trưởng thành 10 slide: `docs/images/template-first-deck-mau.png`;
+mốc stream chậm: `docs/images/live-stream-milestones.png`.

@@ -14,7 +14,8 @@ AI (Designer) có 2 cách ra đồ họa:
    ai_architecture / optical_system / software_architecture /
    electrical_control / mechanical_system / production_line / org_chart /
    data_flow / architecture_diagram).
-2. `graphics`: danh sách primitive tự do AI tự vẽ (schema validate chặt).
+2. `graphics`: ĐÃ ĐÓNG BĂNG (template-first 29/12/2026) — model không còn
+   sinh primitive tự do; chỉ còn khối người dùng tự thêm trên live view.
 
 Font: chỉ dùng font cơ bản Windows có sẵn (Calibri/Arial/Times New
 Roman/Consolas/Courier New/Segoe UI/Tahoma/Verdana), KHÔNG nhúng font
@@ -453,8 +454,14 @@ def _p(ptype: str, x: float, y: float, w: float, h: float, **kw: Any) -> dict[st
 
 def _header(prims: list, slide: dict, theme: dict, kicker: str = "") -> None:
     prims.append(_p("rect", 0, 0, CANVAS_W, 14, fill="$accent"))
+    # Tracker phần báo cáo + vạch accent: dấu hiệu exhibit trưởng thành.
+    prims.append(_p("rect", 72, 46, 44, 6, fill="$accent"))
     if kicker:
-        prims.append(_p("text", 72, 44, 900, 34, text=kicker.upper(), font_size=13, bold=True, color="$accent"))
+        prims.append(_p("text", 130, 36, 900, 34, text=kicker.upper(), font_size=13, bold=True, color="$accent"))
+    role = str(slide.get("role") or "").upper()
+    if role:
+        prims.append(_p("text", 1250, 36, 278, 34, text=role, font="Consolas",
+                        font_size=11.5, bold=True, color="$muted", align="right"))
     _title = str(slide.get("title") or "")
     _tsize = 34 if len(_title) <= 52 else (30 if len(_title) <= 72 else 27)
     _cy = 150 if len(_title) <= 52 else 172
@@ -471,32 +478,51 @@ def _footer(prims: list, slide: dict, number: int, total: int) -> None:
 
 
 def _gen_cover(slide: dict, theme: dict, spec: dict) -> list[dict]:
+    """Bìa full-bleed trưởng thành: panel mực phải + contour/dot-matrix,
+    tiêu đề action-title khổ lớn trái, dải số liệu chân trang. Chất liệu
+    nằm trong template, model chỉ điền chữ + chọn icon_id/asset_id."""
     prims: list[dict] = []
-    prims.append(_p("polygon", 0, 0, 0, 0, points=[[980, 0], [1600, 0], [1600, 900], [1240, 900]], fill="$accent", alpha=0.14))
-    prims.append(_p("polygon", 0, 0, 0, 0, points=[[1180, 0], [1600, 0], [1600, 520]], fill="$accent2", alpha=0.20))
-    for i, r in enumerate((430, 330, 235)):
-        prims.append(_p("ellipse", 1600 - r, -r // 2, r * 2, r * 2, fill="", line="$accent", line_width=1.4, alpha=0.35 - i * 0.08))
-    for gx in range(6):
+    light = bool(theme.get("is_light", True))
+    ink = "#14181F" if light else "$surface_alt"
+    on_ink = "#FFFFFF" if light else "$text"
+    # Panel phải full-bleed + lớp chất liệu (contour rings, dot matrix, band).
+    prims.append(_p("rect", 1060, 0, 540, 900, fill=ink))
+    prims.append(_p("polygon", 0, 0, 0, 0, points=[[1060, 900], [1600, 900], [1600, 560]], fill="$accent", alpha=0.92))
+    for i, r in enumerate((265, 200, 140)):
+        prims.append(_p("ellipse", 1335 - r, 285 - r, r * 2, r * 2, fill="",
+                        line="$accent", line_width=1.6, alpha=0.55 - i * 0.12))
+    for gx in range(5):
         for gy in range(4):
-            prims.append(_p("ellipse", 1160 + gx * 62, 560 + gy * 62, 9, 9, fill="$accent", alpha=0.45))
-    prims.append(_p("rect", 96, 120, 84, 10, fill="$accent"))
-    prims.append(_p("text", 96, 152, 900, 40, text=str(spec.get("kicker") or "BÁO CÁO KỸ THUẬT").upper(), font_size=15, bold=True, color="$accent"))
-    prims.append(_p("text", 96, 210, 1020, 300, text=str(slide.get("title") or ""), font_size=54, bold=True, color="$text", line_spacing=1.04))
-    prims.append(_p("text", 96, 520, 880, 110, text=str(slide.get("conclusion") or ""), font_size=19, color="$muted", line_spacing=1.25))
-    chips = spec.get("chips") or slide.get("bullets") or []
-    x = 96.0
-    for chip in list(chips)[:4]:
-        label = str(chip)
-        w = min(360.0, 46 + len(label) * 10.5)
-        prims.append(_p("round_rect", x, 680, w, 52, fill="$surface", line="$border", line_width=1.2, radius=26))
-        prims.append(_p("ellipse", x + 18, 698, 16, 16, fill="$accent"))
-        prims.append(_p("text", x + 46, 690, w - 56, 34, text=label, font_size=14, bold=True, color="$text", valign="middle"))
-        x += w + 22
-    icon = str(spec.get("icon") or "factory")
-    prims.append(_p("ellipse", 1268, 300, 190, 190, fill="$surface", line="$accent", line_width=2.5))
-    prims.append(_p("icon", 1318, 350, 90, 90, name=icon, line="$accent", line_width=2.2))
+            prims.append(_p("ellipse", 1140 + gx * 54, 120 + gy * 54, 8, 8, fill=on_ink, alpha=0.35))
+    icon = str(spec.get("icon") or slide.get("icon_id") or "factory")
+    prims.append(_p("ellipse", 1218, 330, 224, 224, fill="", line=on_ink, line_width=2.2, alpha=0.85))
+    prims.append(_p("icon", 1278, 390, 104, 104, name=icon, line=on_ink, line_width=2.4))
+    prims.append(_p("text", 1130, 610, 400, 40, text=str(spec.get("panel_label") or "BÁO CÁO ĐIỀU HÀNH · KỸ THUẬT"),
+                    font="Consolas", font_size=12.5, bold=True, color=on_ink, align="center"))
+    # Cột chữ trái: kicker, action title khổ lớn, kết luận, dải số liệu.
+    prims.append(_p("rect", 96, 104, 88, 10, fill="$accent"))
+    prims.append(_p("text", 96, 136, 880, 40, text=str(spec.get("kicker") or "BÁO CÁO KỸ THUẬT").upper(),
+                    font_size=15, bold=True, color="$accent"))
+    title = str(slide.get("title") or "")
+    tsize = 56 if len(title) <= 58 else (48 if len(title) <= 80 else 42)
+    prims.append(_p("text", 96, 196, 900, 330, text=title, font_size=tsize, bold=True,
+                    color="$text", line_spacing=1.04,
+                    font=str(theme.get("title_font_family") or theme.get("font_family") or "")))
+    prims.append(_p("text", 96, 548, 860, 120, text=str(slide.get("conclusion") or ""),
+                    font_size=19, color="$muted", line_spacing=1.28))
+    chips = [str(c) for c in (spec.get("chips") or slide.get("bullets") or [])][:4]
+    if chips:
+        prims.append(_p("line", 96, 706, 880, 2, points=[[96, 706], [976, 706]], line="$border", line_width=1.4))
+        cw = 880 / len(chips)
+        for i, chip in enumerate(chips):
+            x = 96 + i * cw
+            prims.append(_p("rect", x, 730, 34, 6, fill="$accent" if i == 0 else "$accent2"))
+            prims.append(_p("text", x, 750, cw - 18, 74, text=chip, font_size=16.5,
+                            bold=True, color="$text", line_spacing=1.15))
+    if slide.get("source"):
+        prims.append(_p("text", 96, 846, 880, 30, text=str(slide["source"]),
+                        font_size=11, color="$muted"))
     return prims
-
 
 def _gen_system(slide: dict, theme: dict, spec: dict) -> list[dict]:
     prims: list[dict] = []

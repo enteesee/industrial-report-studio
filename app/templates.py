@@ -32,11 +32,12 @@ TECH_LAYOUTS = (
     "tech-conclusion",
 )
 
-ALL_LAYOUTS = VALID_LAYOUTS + ("code", "graphic") + TECH_LAYOUTS
+ALL_LAYOUTS = VALID_LAYOUTS + ("section", "code", "graphic") + TECH_LAYOUTS
 
 LAYOUT_CATALOG: list[dict[str, str]] = [
     {"id": "cover", "name": "Bìa báo cáo", "desc": "Tiêu đề, phụ đề, phạm vi kỳ báo cáo & thông tin phát hành"},
     {"id": "agenda", "name": "Mục lục", "desc": "Mục tiêu cuộc họp & cấu trúc các phần trình bày"},
+    {"id": "section", "name": "Chuyển phần", "desc": "Số phần khổng lồ + band mực, slide thở giữa các phần"},
     {"id": "kpi", "name": "Thẻ KPI & RAG", "desc": "3–4 chỉ số cốt lõi với giá trị mono, biến động & chip RAG"},
     {"id": "table", "name": "Bảng dày dữ liệu", "desc": "Bảng vận hành/kỹ thuật căn số phải, nổi bật trạng thái"},
     {"id": "chart", "name": "Biểu đồ Native", "desc": "Biểu đồ cột / đường / tròn nhúng dữ liệu chỉnh sửa được"},

@@ -53,15 +53,66 @@ def _chip(prims, x, y, rag, label=""):
 
 def _base(slide, theme, kicker):
     prims: list[dict] = []
+    motif = str(theme.get("motif") or "")
+    if "blueprint" in motif or str(theme.get("design_language") or "") == "blueprint":
+        for gx in range(100, 1600, 100):
+            prims.append(_p("line", gx, 0, 1, 900, points=[[gx, 0], [gx, 900]],
+                            line="$border", line_width=0.7, alpha=0.35))
+        for gy in range(100, 900, 100):
+            prims.append(_p("line", 0, gy, 1600, 1, points=[[0, gy], [1600, gy]],
+                            line="$border", line_width=0.7, alpha=0.35))
+    elif "tick" in motif or str(theme.get("design_language") or "") == "data_journalism":
+        for gx in range(72, 1528, 72):
+            prims.append(_p("rect", gx, 872, 22, 4, fill="$border", alpha=0.8))
     _header(prims, slide, theme, kicker)
+    return prims
+
+
+def _section(slide, theme):
+    """Chuyển phần số lớn: band mực trái + số phần khổng lồ + hàng nội dung."""
+    prims: list[dict] = []
+    light = bool(theme.get("is_light", True))
+    ink = "#14181F" if light else "$surface_alt"
+    on_ink = "#FFFFFF" if light else "$text"
+    num = int(slide.get("section_number") or 1)
+    prims.append(_p("rect", 0, 0, 520, 900, fill=ink))
+    prims.append(_p("polygon", 0, 0, 0, 0, points=[[0, 900], [520, 900], [520, 640]],
+                    fill="$accent", alpha=0.92))
+    for i, r in enumerate((280, 205, 135)):
+        prims.append(_p("ellipse", 400 - r, 300 - r, r * 2, r * 2, fill="",
+                        line="$accent", line_width=1.5, alpha=0.5 - i * 0.1))
+    prims.append(_p("text", 72, 150, 400, 40, text="PHẦN", font="Consolas",
+                    font_size=15, bold=True, color="$accent"))
+    prims.append(_p("text", 64, 196, 430, 300, text=f"{num:02d}", font_size=210,
+                    bold=True, color=on_ink, line_spacing=0.95))
+    prims.append(_p("text", 72, 560, 390, 90,
+                    text=str(slide.get("conclusion") or ""), font_size=15.5,
+                    color=on_ink, line_spacing=1.3))
+    prims.append(_p("rect", 600, 128, 72, 9, fill="$accent"))
+    title = str(slide.get("title") or "")
+    prims.append(_p("text", 600, 162, 880, 230, text=title,
+                    font_size=46 if len(title) <= 56 else 40, bold=True,
+                    color="$text", line_spacing=1.08))
+    items = [str(i) for i in (slide.get("bullets") or [])][:4]
+    y = 452.0
+    for i, item in enumerate(items):
+        _txt(prims, 600, y, 90, 52, f"{num}.{i+1}", 17, bold=True,
+             color="$accent", font="Consolas", valign="middle")
+        _txt(prims, 706, y, 770, 64, item, 20, bold=True, color="$text",
+             line_spacing=1.18, valign="middle")
+        if i < len(items) - 1:
+            prims.append(_p("line", 600, y + 76, 880, 1.5,
+                            points=[[600, y + 76], [1480, y + 76]],
+                            line="$border", line_width=1.2))
+        y += 92
     return prims
 
 
 def _agenda(slide, theme):
     prims = _base(slide, theme, "Mục lục / Chuyển phần")
     items = [str(i) for i in (slide.get("bullets") or [])][:5]
-    if str(slide.get("variant") or "") in ("alt", "editorial", "rows", "statement", "asymmetric_60_40") and items:
-        # Editorial: số lớn bên trái, hàng chữ có đường kẻ — không lưới thẻ đều.
+    if items:
+        # Editorial mặc định: số lớn bên trái, hàng chữ có đường kẻ.
         prims.append(_p("rect", X, TOP, 10, BOT - TOP, fill="$accent"))
         row = (BOT - TOP) / len(items)
         for i, item in enumerate(items):
@@ -105,11 +156,15 @@ def _kpi(slide, theme):
     for i, k in enumerate(kpis):
         x = X + i * (cw + gap)
         r = _rag(k.get("rag"))
-        _card(prims, x, TOP, cw, ch)
-        prims.append(_p("rect", x, TOP, cw, 12, fill=RAG[r]))
+        # Typographic, không hộp thẻ đều: rule màu trên + hairline ngăn cột.
+        prims.append(_p("rect", x, TOP, cw, 8, fill=RAG[r]))
+        if i:
+            prims.append(_p("line", x - gap / 2, TOP + 24, 1.5, ch - 24,
+                            points=[[x - gap / 2, TOP + 24], [x - gap / 2, TOP + ch]],
+                            line="$border", line_width=1.2))
         _txt(prims, x + 26, TOP + 34, cw - 196, 58, str(k.get("label") or "KPI"), 15, bold=True, color="$muted", line_spacing=1.15)
         val = f"{k.get('value', '—')} {k.get('unit', '')}".strip()
-        _txt(prims, x + 26, TOP + 104, cw - 52, 92, val, 40 if len(val) <= 10 else 32, bold=True, color="$text", valign="middle")
+        _txt(prims, x + 26, TOP + 104, cw - 52, 92, val, 52 if len(val) <= 8 else (44 if len(val) <= 11 else 34), bold=True, color="$text", valign="middle")
         if k.get("delta"):
             _txt(prims, x + 26, TOP + 208, cw - 52, 40, str(k["delta"]), 14, bold=True, color=RAG[r], font="Consolas")
         if k.get("target"):
@@ -118,13 +173,13 @@ def _kpi(slide, theme):
         if len(spark) >= 2 and not k.get("reason"):
             lo, hi = min(spark), max(spark)
             bw = (cw - 52) / len(spark)
-            spark_base = TOP + ch - 112
+            spark_base = TOP + ch - 56
             for j, v in enumerate(spark):
-                bh = 18 + 44 * ((v - lo) / (hi - lo) if hi > lo else 0.5)
+                bh = 12 + 34 * ((v - lo) / (hi - lo) if hi > lo else 0.5)
                 prims.append(_p("rect", x + 26 + j * bw + 3, spark_base - bh, bw - 6, bh,
                                 fill=palette[i % len(palette)], alpha=0.35 + 0.65 * (j + 1) / len(spark)))
         prog = k.get("progress")
-        if isinstance(prog, (int, float)):
+        if isinstance(prog, (int, float)) and len(spark) < 2:
             prims.append(_p("round_rect", x + 26, TOP + ch - 92, cw - 52, 14, fill="$surface_alt", radius=7))
             prims.append(_p("round_rect", x + 26, TOP + ch - 92, max(14.0, (cw - 52) * min(100.0, float(prog)) / 100.0), 14, fill=RAG[r], radius=7))
         if k.get("reason"):
@@ -162,15 +217,16 @@ def _chart(slide, theme):
         prims.append(_p("line", X + 90, ty, chart_w - 150, 2,
                         points=[[X + 90, ty], [X + chart_w - 60, ty]],
                         line="$accent", line_width=2.4, dash="dash"))
-        _txt(prims, X + chart_w - 360, ty + 8, 300, 30,
+        _txt(prims, X + 96, ty - 34, 340, 30,
              str(chart.get("target_label") or f"Mục tiêu {target:g}"), 12.5,
              bold=True, color="$accent", align="left")
     if chart.get("annotation"):
         _txt(prims, X + 30, TOP + 66, chart_w - 60, 36, str(chart["annotation"]), 13.5, bold=True, color="$accent")
     if bullets:
         bx = X + chart_w + 28
-        _card(prims, bx, TOP, W - chart_w - 28, BOT - TOP, fill="$surface_alt")
-        _txt(prims, bx + 28, TOP + 24, W - chart_w - 84, 40, "Nhận định", 18, bold=True, color="$text")
+        prims.append(_p("rect", bx, TOP, W - chart_w - 28, BOT - TOP, fill="$surface_alt"))
+        prims.append(_p("rect", bx, TOP, 10, BOT - TOP, fill="$accent"))
+        _txt(prims, bx + 34, TOP + 24, W - chart_w - 90, 40, "NHẬN ĐỊNH", 15, bold=True, color="$accent")
         _bullets(prims, bullets, bx + 28, TOP + 88, W - chart_w - 84, BOT - TOP - 116, 15, max_items=5)
     return prims
 
@@ -198,7 +254,7 @@ def _table(slide, theme):
 
 def _two_col(slide, theme, kicker="Phân tích hai cột"):
     prims = _base(slide, theme, kicker)
-    widths = [W * 0.58 - 14, W * 0.42 - 14] if str(slide.get("variant") or "") in ("alt", "editorial", "rows", "statement", "asymmetric_60_40") else [(W - 28) / 2] * 2
+    widths = [(W - 28) / 2] * 2 if str(slide.get("variant") or "") == "symmetric" else [W * 0.58 - 14, W * 0.42 - 14]
     xs = [X, X + widths[0] + 28]
     for i, (title, items) in enumerate([
         (slide.get("left_title") or "Cột trái", slide.get("left_bullets") or []),
@@ -289,7 +345,7 @@ def _image_caption(slide, theme):
 def _conclusion(slide, theme, kicker="Kết luận & quyết định"):
     prims = _base(slide, theme, kicker)
     items = [str(i) for i in (slide.get("bullets") or slide.get("recommendations") or [])][:5]
-    if str(slide.get("variant") or "") in ("alt", "editorial", "rows", "statement", "asymmetric_60_40") and items:
+    if items and str(slide.get("variant") or "") != "cards":
         prims.append(_p("rect", X, TOP, 560, BOT - TOP, fill="$accent"))
         _txt(prims, X + 40, TOP + 44, 480, 60, "QUYẾT ĐỊNH", 15, bold=True, color="#FFFFFF")
         _txt(prims, X + 40, TOP + 116, 480, BOT - TOP - 170,
@@ -325,7 +381,7 @@ def _conclusion(slide, theme, kicker="Kết luận & quyết định"):
 def _appendix(slide, theme):
     prims = _base(slide, theme, "Phụ lục & tham chiếu")
     items = [str(i) for i in (slide.get("bullets") or []) if str(i).strip()][:8]
-    if str(slide.get("variant") or "") in ("alt", "editorial", "rows", "statement", "asymmetric_60_40") and len(items) > 3:
+    if len(items) > 3:
         half = (len(items) + 1) // 2
         for c, part in enumerate((items[:half], items[half:])):
             x = X + c * ((W - 28) / 2 + 28)
@@ -450,11 +506,15 @@ def compile_layout_scene(slide: dict, theme: dict, number: int = 1, total: int =
     layout = str(slide.get("layout") or "agenda").lower()
     if layout == "cover":
         cover_slide = dict(slide); cover_slide["bullets"] = []
-        prims = _gen_cover(cover_slide, theme, {})
-        if slide.get("bullets"):
-            _bullets(prims, slide.get("bullets"), 96, 664, 1180, 180, 14.5, max_items=4)
+        return _gen_cover(slide, theme, {})
+    if layout == "section":
+        prims = _section(slide, theme)
+        if slide.get("source"):
+            _txt(prims, 72, 852, 400, 30, str(slide["source"]), 10.5,
+                 color="#FFFFFF" if theme.get("is_light", True) else "$muted")
+        _footer(prims, {**slide, "source": ""}, number, total)
         return prims
-    if layout in ("agenda", "section", "title"):
+    if layout in ("agenda", "title"):
         prims = _agenda(slide, theme)
     elif layout == "kpi":
         prims = _kpi(slide, theme)

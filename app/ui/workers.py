@@ -38,6 +38,7 @@ class PipelineWorker(QThread):
     stepStarted = Signal(str, str)
     stepCompleted = Signal(str, str)
     slideProgress = Signal(int, int, str)
+    livePartial = Signal(str)
     diffReady = Signal(str)
     usageUpdated = Signal(str)
     outlineReady = Signal(str)
@@ -103,6 +104,8 @@ class PipelineWorker(QThread):
                         int(payload.get("total_slides", 0)),
                         json.dumps(payload, ensure_ascii=False),
                     )
+                elif event_type == "live_partial":
+                    self.livePartial.emit(json.dumps(payload, ensure_ascii=False))
                 elif event_type == "diff":
                     self.diffReady.emit(
                         json.dumps(payload.get("changes") or [], ensure_ascii=False)
