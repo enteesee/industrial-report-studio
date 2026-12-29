@@ -802,7 +802,7 @@ def _render_native_table(
     lang = _theme_lang(theme)
     max_cols = min(len(headers), 8)
     headers = headers[:max_cols]
-    max_rows = min(len(rows), 12)
+    max_rows = min(len(rows), 8)
     rows = [r[:max_cols] for r in rows[:max_rows]]
     hl_set = set(highlight_rows or [])
 
@@ -1634,7 +1634,7 @@ def _render_slide_content(
             )
             code_lang = str(raw_cb.get("language") or fmt_cb["language"] or "code").upper()
             code_file = str(raw_cb.get("filename") or "").strip()
-            code_hdr = f"{code_file}  //  {code_lang}" if code_file else code_lang
+            code_hdr = f"{code_file or 'source_code'}  //  {code_lang}"
             code_bg = _hex_to_rgb("#0F141A") if theme.get("is_light") else _hex_to_rgb("#11161C")
             code_fg = _hex_to_rgb("#E6EDF3")
             variant = str(slide_data.get("variant") or "code_left_explain_right").lower()
@@ -1659,7 +1659,7 @@ def _render_slide_content(
                     _add_rect(slide, m, box_y, cw, box_h, fill_rgb=surface_rgb, border_rgb=border_rgb, border_pt=0.75)
                     _add_bullets_box(
                         slide, m + 0.14, box_y + 0.06, cw - 0.28, box_h - 0.12,
-                        bullets, font_name=font_name, base_pt=10.5, color=text_rgb, accent=accent_rgb, max_items=4,
+                        bullets, font_name=font_name, base_pt=10.5, color=text_rgb, accent=accent_rgb, max_items=5,
                     )
             else:
                 cx, code_w = grid.span(0, 7)
@@ -1678,12 +1678,12 @@ def _render_slide_content(
                 _add_rect(slide, ex, top, exp_w, 0.38, fill_rgb=surface_alt_rgb, border_rgb=border_rgb, border_pt=0.5)
                 _add_textbox(
                     slide, ex + 0.14, top + 0.04, exp_w - 0.28, 0.30,
-                    str(slide_data.get("right_title") or "Giải thích & Tham số chính"),
+                    str(slide_data.get("right_title") or "Tham số & Luồng xử lý"),
                     font_name=font_name, font_size=Pt(11.5), color=accent_rgb, bold=True, valign=MSO_ANCHOR.MIDDLE,
                 )
                 _add_bullets_box(
                     slide, ex + 0.14, top + 0.48, exp_w - 0.28, avail_h - 0.58,
-                    bullets, font_name=font_name, base_pt=base_pt - 1.0, color=text_rgb, accent=accent_rgb, max_items=6,
+                    bullets, font_name=font_name, base_pt=base_pt - 1.0, color=text_rgb, accent=accent_rgb, max_items=5,
                 )
 
         elif layout == "process":
@@ -1898,7 +1898,7 @@ def _render_slide_content(
                     {"date": f"Mốc {i + 1}", "title": f"Giai đoạn {i + 1}", "detail": b, "rag": "amber"}
                     for i, b in enumerate((slide_data.get("bullets") or [])[:5])
                 ]
-            milestones = milestones[:6]
+            milestones = milestones[:5]
             if milestones:
                 n = len(milestones)
                 track_y = top + 0.65
@@ -1924,13 +1924,19 @@ def _render_slide_content(
                     # Thẻ chi tiết mốc
                     _add_rect(slide, mx, card_top, card_w, card_h, fill_rgb=surface_rgb, border_rgb=border_rgb, border_pt=1.0)
                     _add_rect(slide, mx, card_top, card_w, 0.06, fill_rgb=_hex_to_rgb(rag_hex))
+                    _rag_lbl = RAG_COLORS.get(str(ms.get("rag") or "amber").lower(), RAG_COLORS["amber"])[1]
                     _add_textbox(
-                        slide, mx + 0.1, card_top + 0.14, card_w - 0.2, 0.55,
+                        slide, mx + 0.1, card_top + 0.12, card_w - 0.2, 0.26,
+                        f"GATE 0{i + 1}   ·   {_rag_lbl}",
+                        font_name=mono_font, font_size=Pt(8.5), color=_hex_to_rgb(rag_hex), bold=True,
+                    )
+                    _add_textbox(
+                        slide, mx + 0.1, card_top + 0.42, card_w - 0.2, 0.55,
                         str(ms.get("title") or ""),
                         font_name=font_name, font_size=Pt(11.5), color=text_rgb, bold=True,
                     )
                     _add_textbox(
-                        slide, mx + 0.1, card_top + 0.72, card_w - 0.2, card_h - 0.85,
+                        slide, mx + 0.1, card_top + 1.0, card_w - 0.2, card_h - 1.13,
                         str(ms.get("detail") or ""),
                         font_name=font_name, font_size=Pt(10.0), color=muted_rgb,
                     )
@@ -2802,7 +2808,7 @@ def _render_slide_content(
                 # 2. Bảng ma trận rủi ro chiều cao chặt (không kéo hàng rỗng dọc)
                 headers = ["Rủi ro / Vấn đề", "Tác động", "Mức", "Hành động khắc phục", "Owner", "Hạn"]
                 rows = []
-                for r in risks[:8]:
+                for r in risks[:7]:
                     rag_code = str(r.get("rag") or "amber").lower()
                     _, rag_label = RAG_COLORS.get(rag_code, RAG_COLORS["amber"])
                     rows.append(
@@ -3256,7 +3262,13 @@ def export_report_to_disk(
         else ReportSettings.from_dict(settings if isinstance(settings, dict) else None)
     )
     output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        output_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise OSError(
+            f"Không tạo/ghi được thư mục xuất '{output_dir}' ({exc}). "
+            "Máy công ty có thể chặn ghi — hãy chọn thư mục khác hoặc định dạng ZIP."
+        ) from exc
 
     has_source_pptx = (source_pptx_bytes is not None) or (source_pptx_path is not None)
     stem = (
@@ -3281,7 +3293,10 @@ def export_report_to_disk(
             qa_report_md=qa_report_md,
         )
         zip_path = output_dir / f"{stem}.zip"
-        zip_path.write_bytes(zip_bytes)
+        try:
+            zip_path.write_bytes(zip_bytes)
+        except OSError as exc:
+            raise OSError(f"Không ghi được file ZIP '{zip_path.name}' ({exc}). Hãy chọn thư mục xuất khác.") from exc
         written_files.append(str(zip_path))
         return {
             "format": "zip",
@@ -3300,7 +3315,13 @@ def export_report_to_disk(
         settings=cfg,
     )
     pptx_path = output_dir / f"{stem}.pptx"
-    pptx_path.write_bytes(pptx_bytes)
+    try:
+        pptx_path.write_bytes(pptx_bytes)
+    except OSError as exc:
+        raise OSError(
+            f"Không ghi được file PPTX '{pptx_path.name}' ({exc}). "
+            "Máy công ty có thể chặn ghi đuôi .pptx — hãy chọn định dạng ZIP."
+        ) from exc
     written_files.append(str(pptx_path))
 
     result: dict[str, Any] = {

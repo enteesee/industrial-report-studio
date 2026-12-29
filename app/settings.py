@@ -64,7 +64,7 @@ class ReportSettings:
     table_style: str = "striped"
     speaker_notes_enabled: bool = True
     filename_pattern: str = "{title}_{date}"
-    export_format: str = "pptx"      # "pptx" | "zip" | "both"
+    export_format: str = "zip"       # mặc định ZIP: máy công ty có thể chặn ghi .pptx trực tiếp
 
     def get_slide_dimensions_inches(self) -> tuple[float, float]:
         """Trả (width_inches, height_inches) thực tế cho python-pptx."""
@@ -196,7 +196,7 @@ class ReportSettings:
         d.speaker_notes_enabled = bool(data.get("speaker_notes_enabled", d.speaker_notes_enabled))
         d.filename_pattern = str(data.get("filename_pattern") or d.filename_pattern).strip() or "{title}_{date}"
         ef = str(data.get("export_format") or d.export_format).lower()
-        d.export_format = ef if ef in VALID_EXPORT_FORMATS else "pptx"
+        d.export_format = ef if ef in VALID_EXPORT_FORMATS else "zip"
         return d
 
 
@@ -228,7 +228,7 @@ BUILTIN_PRESETS: list[dict[str, Any]] = [
             slide_size="a4_landscape",
             theme_id="editorial-executive",
             confidentiality_label="Nội bộ — Ban Giám đốc",
-            export_format="pptx",
+            export_format="zip",
             density="compact",
         ).to_dict(),
     },
@@ -240,7 +240,7 @@ BUILTIN_PRESETS: list[dict[str, Any]] = [
             slide_size="16:10",
             theme_id="technical-blueprint",
             confidentiality_label="Tài liệu Kỹ thuật",
-            export_format="both",
+            export_format="zip",
             density="detailed",
         ).to_dict(),
     },

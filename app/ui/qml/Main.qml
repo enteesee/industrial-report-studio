@@ -92,7 +92,7 @@ ApplicationWindow {
 
     FolderDialog {
         id: exportFolderDialog
-        title: "Chọn thư mục xuất (" + String(studio.reportSettings.export_format || "pptx").toUpperCase() + ")"
+        title: "Chọn thư mục xuất (" + String(studio.reportSettings.export_format || "zip").toUpperCase() + ")"
         onAccepted: studio.exportReport(selectedFolder)
     }
 

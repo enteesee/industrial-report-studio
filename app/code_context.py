@@ -216,7 +216,7 @@ def format_code_block_for_slide(
     code: str,
     *,
     language: str = "python",
-    max_lines: int = 18,
+    max_lines: int = 15,
     max_line_chars: int = 78,
 ) -> dict[str, Any]:
     """

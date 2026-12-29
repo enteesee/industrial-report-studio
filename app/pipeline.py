@@ -292,7 +292,7 @@ def normalize_slide(slide: dict[str, Any], index: int = 0) -> dict[str, Any]:
         steps_norm.append(st_entry)
 
     milestones_norm: list[dict[str, str]] = []
-    for i_ms, ms in enumerate(slide.get("milestones") or [], start=1):
+    for i_ms, ms in enumerate((slide.get("milestones") or [])[:5], start=1):
         if not isinstance(ms, dict):
             continue
         milestones_norm.append(
@@ -325,7 +325,7 @@ def normalize_slide(slide: dict[str, Any], index: int = 0) -> dict[str, Any]:
                     vals = vals[:col_count]
                 norm_rows.append(vals)
         if headers:
-            table_norm = {"headers": headers[:8], "rows": [r[:8] for r in norm_rows[:12]]}
+            table_norm = {"headers": headers[:8], "rows": [r[:8] for r in norm_rows[:8]]}
             if isinstance(raw_table.get("highlight_rows"), list):
                 table_norm["highlight_rows"] = [int(i) for i in raw_table["highlight_rows"] if isinstance(i, int) and i >= 0]
             if isinstance(raw_table.get("highlight_cols"), list):
@@ -379,7 +379,7 @@ def normalize_slide(slide: dict[str, Any], index: int = 0) -> dict[str, Any]:
                 chart_norm["target_label"] = str(raw_chart["target_label"]).strip()
 
     risks: list[dict[str, str]] = []
-    for r in slide.get("risks") or []:
+    for r in (slide.get("risks") or [])[:7]:
         if not isinstance(r, dict):
             continue
         risks.append(
@@ -1129,7 +1129,7 @@ async def summarize_chunks_if_needed(
             try:
                 est_in = 0
                 if budget_tracker is not None:
-                    est_in = budget_tracker.check_before_call("chunking", sys_prompt + "\n" + chunk_text)
+                    est_in = budget_tracker.check_before_call("chunking", sys_prompt + "\n" + chunk_text, max_output_tokens=max_tokens)
                 res = await client.chat_completion(
                     messages=[
                         {"role": "system", "content": sys_prompt},
@@ -1139,6 +1139,7 @@ async def summarize_chunks_if_needed(
                     temperature=min(0.2, temperature),
                     max_tokens=max_tokens,
                     cancel_event=cancel_event,
+                    budget_guard=budget_tracker.make_guard("chunking") if budget_tracker is not None else None,
                     log_feature=log_feature,
                     log_step=f"chunk_{idx}",
                 )
@@ -1654,7 +1655,7 @@ async def run_pipeline(
 
         # Kiểm soát ngân sách TRƯỚC khi gọi AI
         full_prompt_text = skill.content + "\n" + user_prompt
-        est_in = tracker.check_before_call(step, full_prompt_text)
+        est_in = tracker.check_before_call(step, full_prompt_text, max_output_tokens=step_max_tokens)
 
         retry_notes: list[str] = []
 
@@ -1685,6 +1686,7 @@ async def run_pipeline(
                             max_tokens=max(4096, step_max_tokens * (_b - _a + 1) // max(1, target_slides_n)),
                             response_format=response_format, stream=True,
                             on_retry=_on_step_retry, cancel_event=cancel_event,
+                            budget_guard=tracker.make_guard(step, extra_spent_fn=lambda: int(_usage.get("total_tokens") or 0)),
                             log_feature=feature_key, log_step=step)
                     except AIClientError as _err:
                         if _is_transient_ai_error(_err) and _b > _a:
@@ -1718,6 +1720,7 @@ async def run_pipeline(
                     response_format=response_format,
                     stream=use_streaming,
                     on_retry=_on_step_retry,
+                    budget_guard=tracker.make_guard(step),
                     cancel_event=cancel_event,
                     log_feature=feature_key,
                     log_step=step,
@@ -1893,7 +1896,7 @@ async def run_pipeline(
                         f"Lỗi cần sửa: {json.dumps(fail_issues, ensure_ascii=False)}\n"
                         f"Các slide fail: {json.dumps(fail_slides, ensure_ascii=False)}"
                     )
-                    est_rep = tracker.check_before_call(f"repair_r{repair_rounds_done}", repair_prompt)
+                    est_rep = tracker.check_before_call(f"repair_r{repair_rounds_done}", repair_prompt, max_output_tokens=effective_max_tokens)
                     rep_res = await client.chat_completion(
                         messages=[
                             {"role": "system", "content": "Bạn là bộ sửa lỗi JSON Slide IR chính xác. Chỉ trả JSON gọn cho các slide fail."},
@@ -1908,6 +1911,7 @@ async def run_pipeline(
                             reasoning_effort=client.reasoning_effort,
                         ),
                         response_format={"type": "json_object"},
+                        budget_guard=tracker.make_guard(f"repair_r{repair_rounds_done}"),
                         cancel_event=cancel_event,
                         log_feature=feature_key,
                         log_step=f"repair_r{repair_rounds_done}",

@@ -214,7 +214,7 @@ Rectangle {
                         ]
                         textRole: "label"
                         currentIndex: {
-                            var f = studio.reportSettings.export_format || "pptx"
+                            var f = studio.reportSettings.export_format || "zip"
                             return f === "zip" ? 0 : (f === "both" ? 2 : 1)
                         }
                         onActivated: function(idx) {
@@ -565,7 +565,7 @@ Rectangle {
             variant: "primary"
             fontSize: 13
             iconSize: 15
-            tooltipText: "Xuất tệp " + String(studio.reportSettings.export_format || "pptx").toUpperCase()
+            tooltipText: "Xuất tệp " + String(studio.reportSettings.export_format || "zip").toUpperCase()
             onClicked: insp.requestExport()
         }
     }

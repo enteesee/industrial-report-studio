@@ -235,5 +235,5 @@ def run_desktop_app(argv: Optional[list[str]] = None) -> int:
     app.setFont(QFont(ui_sans, 10))
 
     engine, studio = create_desktop_engine()
-    app.aboutToQuit.connect(lambda: studio.saveCurrentProject(True))
+    app.aboutToQuit.connect(studio.prepareShutdown)
     return app.exec()

@@ -148,6 +148,7 @@ Item {
         anchors.fill: parent
         hoverEnabled: true
         cursorShape: root.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+        onPressed: if (root.enabled) root.forceActiveFocus()
         onClicked: if (root.enabled) root.clicked()
     }
 

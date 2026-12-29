@@ -2047,6 +2047,7 @@ Dialog {
                     color: studio.palette.bg; border.width: 1; border.color: studio.palette.border
                     TextArea {
                         id: glossaryArea; anchors.fill: parent; padding: 8
+                        text: studio.glossaryText
                         placeholderText: "Phế phẩm = Scrap\nDừng máy = Downtime"
                         color: studio.palette.text; placeholderTextColor: studio.palette.textMuted
                         font.family: studio.monoFont; font.pixelSize: 11; wrapMode: TextArea.Wrap; background: Item {}
@@ -2063,6 +2064,7 @@ Dialog {
                     color: studio.palette.bg; border.width: 1; border.color: studio.palette.border
                     TextArea {
                         id: dntArea; anchors.fill: parent; padding: 8
+                        text: studio.doNotTranslateText
                         placeholderText: "OEE\nCNC-04\nCAPA"
                         color: studio.palette.text; placeholderTextColor: studio.palette.textMuted
                         font.family: studio.monoFont; font.pixelSize: 11; wrapMode: TextArea.Wrap; background: Item {}

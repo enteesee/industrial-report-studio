@@ -2757,6 +2757,7 @@ class OpenAICompatibleClient:
         on_reasoning_chunk: Optional[Callable[[str], None]] = None,
         on_retry: Optional[Callable[[dict[str, Any]], None]] = None,
         on_reset: Optional[Callable[[], None]] = None,
+        budget_guard: Optional[Callable[[int, int, int], None]] = None,
         max_empty_retries: int = 2,
         max_tokens_ceiling: Optional[int] = None,
         cancel_event: Optional[Any] = None,
@@ -2811,6 +2812,9 @@ class OpenAICompatibleClient:
         transient_retries = 0
         max_transient_retries = 3
         cur_stream = stream
+        spent_tokens = 0  # token đã tiêu/reserve ở các lượt thử trước trong cùng lời gọi
+        agg_usage: dict[str, Any] = {}
+        est_prompt_tokens = max(1, len(_concat_messages_text(messages)) // 3)
 
         for retry_idx in range(total_allowed_retries + 1):
             if cancel_event is not None and cancel_event.is_set():
@@ -2820,6 +2824,8 @@ class OpenAICompatibleClient:
             # thử lại tối đa 3 lần, mỗi lần nhẹ hơn — giảm max_tokens, hạ reasoning,
             # streaming đứt thì fallback non-streaming. Không chết cả tác vụ vì 1 lượt đứt.
             while True:
+                if budget_guard is not None:
+                    budget_guard(est_prompt_tokens, cur_max, spent_tokens)
                 try:
                     if cur_stream:
                         outcome = await self._chat_completion_stream_once(
@@ -2848,6 +2854,7 @@ class OpenAICompatibleClient:
                     if not _is_transient_ai_error(err) or transient_retries >= max_transient_retries:
                         raise
                     transient_retries += 1
+                    spent_tokens += est_prompt_tokens + cur_max
                     prev_max, prev_reasoning, prev_stream = cur_max, cur_reasoning, cur_stream
                     cur_max = max(4096, cur_max // 2)
                     if cur_reasoning in ("high", "medium"):
@@ -2902,6 +2909,14 @@ class OpenAICompatibleClient:
                     await asyncio.sleep(self.backoff_base * (2 ** (transient_retries - 1)))
 
             total_latency_ms += outcome["latency_ms"]
+            for _uk, _uv in (outcome["usage"] or {}).items():
+                if isinstance(_uv, bool):
+                    agg_usage[_uk] = bool(agg_usage.get(_uk) or _uv)
+                elif isinstance(_uv, (int, float)):
+                    agg_usage[_uk] = agg_usage.get(_uk, 0) + _uv
+                elif _uk not in agg_usage:
+                    agg_usage[_uk] = _uv
+            spent_tokens += int((outcome["usage"] or {}).get("total_tokens") or 0)
             content = outcome["content"]
             reasoning_content = outcome["reasoning_content"]
             finish_reason = outcome["finish_reason"]
@@ -2915,7 +2930,7 @@ class OpenAICompatibleClient:
                     content=content,
                     reasoning_content=reasoning_content,
                     finish_reason=finish_reason,
-                    usage=usage,
+                    usage=dict(agg_usage),
                     attempts_tried=retry_idx + 1,
                     last_max_tokens=cur_max,
                     used_streaming=cur_stream,
@@ -2933,7 +2948,7 @@ class OpenAICompatibleClient:
                 return ChatResult(
                     content=content,
                     model=outcome["returned_model"],
-                    usage=usage,
+                    usage=dict(agg_usage),
                     latency_ms=total_latency_ms,
                     used_max_completion_tokens=outcome["used_fallback"],
                     used_streaming=cur_stream,
@@ -3024,7 +3039,7 @@ class OpenAICompatibleClient:
                     content=content,
                     reasoning_content=reasoning_content,
                     finish_reason=finish_reason,
-                    usage=usage,
+                    usage=dict(agg_usage),
                     attempts_tried=retry_idx + 1,
                     last_max_tokens=cur_max,
                     used_streaming=cur_stream,
@@ -3040,7 +3055,7 @@ class OpenAICompatibleClient:
             return ChatResult(
                 content=content,
                 model=outcome["returned_model"],
-                usage=usage,
+                usage=dict(agg_usage),
                 latency_ms=total_latency_ms,
                 used_max_completion_tokens=outcome["used_fallback"],
                 used_streaming=cur_stream,
@@ -3453,6 +3468,7 @@ class OpenAICompatibleClient:
                                 # Đọc SSE tăng dần theo từng dòng
                                 raw_non_sse_lines: list[str] = []
                                 saw_sse = False
+                                saw_done = False
                                 async for line in response.aiter_lines():
                                     if cancel_event is not None and cancel_event.is_set():
                                         raise asyncio.CancelledError("Đã dừng streaming theo yêu cầu người dùng.")
@@ -3466,6 +3482,7 @@ class OpenAICompatibleClient:
                                     saw_sse = True
                                     data_str = stripped[5:].strip()
                                     if data_str == "[DONE]":
+                                        saw_done = True
                                         break
                                     try:
                                         chunk = json.loads(data_str)
@@ -3551,6 +3568,15 @@ class OpenAICompatibleClient:
                                                 returned_model = str(body_obj["model"])
                                     except json.JSONDecodeError:
                                         pass
+                                if saw_sse and not saw_done and not finish_reason:
+                                    raise AIClientError(
+                                        code="STREAM_INTERRUPTED",
+                                        url=safe_url,
+                                        network_info=net_info,
+                                        message="Luồng streaming bị cắt cụt: máy chủ đóng kết nối trước khi gửi dấu kết thúc [DONE]/finish_reason.",
+                                        hint="App sẽ tự thử lại nhẹ hơn hoặc chuyển non-streaming.",
+                                        **scrub_kw,
+                                    )
                                 break
                             finally:
                                 self._active_responses.discard(response)

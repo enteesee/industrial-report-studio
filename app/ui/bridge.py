@@ -423,6 +423,8 @@ class StudioBridge(QObject):
         self._outline_draft: str = ""
         self._awaiting_outline_approval: bool = False
         self._pending_outline_outputs: dict[str, Any] = {}
+        self._run_project_id: str = ""
+        self._run_mode: str = ""
 
         # Status
         self._status_message: str = "Sẵn sàng — Industrial Report Studio (PySide6/QML)"
@@ -570,11 +572,35 @@ class StudioBridge(QObject):
                     "references": self._project.get("references"),
                     "free_text": self._project.get("free_text"),
                     "source_pptx": self._project.get("source_pptx"),
+                    "glossary": self._project.get("glossary") or {},
+                    "do_not_translate": self._project.get("do_not_translate") or [],
+                    "creativity_level": self._project.get("creativity_level"),
                     "last_qa": self._project.get("last_qa"),
+                    "last_usage": self._project.get("last_usage") or {},
+                    "usage_history": self._project.get("usage_history") or [],
                 },
             )
             self._projects_list = list_projects()
             self.projectsChanged.emit()
+        except Exception:
+            pass
+
+    def _guard_not_running(self, action: str = "thao tác này") -> bool:
+        """Chặn đổi project/mode/sửa dữ liệu khi AI đang chạy để kết quả không đè dữ liệu khác."""
+        if self._is_running or self._is_stopping:
+            msg = f"AI đang chạy — hãy dừng hoặc chờ hoàn tất trước khi {action}."
+            self._set_status(msg)
+            self.toastEmitted.emit("warn", msg)
+            return True
+        return False
+
+    def _run_origin_mismatch(self) -> bool:
+        return bool(self._run_project_id and self._run_project_id != self._project.get("id"))
+
+    def prepareShutdown(self) -> None:
+        """Đóng app giữa chừng: lưu ngay project + slide đang dựng dở, không mất dữ liệu."""
+        try:
+            self._autosave()
         except Exception:
             pass
 
@@ -964,6 +990,28 @@ class StudioBridge(QObject):
     @Property(bool, notify=undoRedoChanged)
     def canRedo(self) -> bool:
         return len(self._redo_stack) > 0
+
+    @Property(str, notify=currentProjectChanged)
+    def glossaryText(self) -> str:
+        merged: dict[str, Any] = {}
+        try:
+            app_g, _ = load_app_glossary()
+            merged.update(app_g or {})
+        except Exception:
+            pass
+        merged.update(self._project.get("glossary") or {})
+        return "\n".join(f"{k} = {v}" for k, v in merged.items())
+
+    @Property(str, notify=currentProjectChanged)
+    def doNotTranslateText(self) -> str:
+        items: list[str] = []
+        try:
+            _, app_dnt = load_app_glossary()
+            items.extend(app_dnt or [])
+        except Exception:
+            pass
+        items.extend(self._project.get("do_not_translate") or [])
+        return "\n".join(dict.fromkeys(str(x) for x in items if str(x).strip()))
 
     @Property(bool, notify=runStateChanged)
     def isRunning(self) -> bool:
@@ -1706,6 +1754,9 @@ class StudioBridge(QObject):
 
     @Slot(str)
     def createNewProject(self, name: str) -> None:
+        if self._guard_not_running("tạo project mới"):
+            return
+        self._autosave()
         clean = (name or "").strip() or "Báo cáo công nghiệp mới"
         demo = build_demo_slide_plan(template_id=self.templateId)
         default_settings = ReportSettings.from_dict(self._config.default_report_settings).to_dict()
@@ -1727,6 +1778,9 @@ class StudioBridge(QObject):
 
     @Slot(str)
     def openProject(self, project_id: str) -> None:
+        if self._guard_not_running("đổi project"):
+            return
+        self._autosave()
         loaded = get_project(project_id)
         if loaded is None:
             self.toastEmitted.emit("error", "Không tìm thấy project để mở.")
@@ -1749,6 +1803,8 @@ class StudioBridge(QObject):
 
     @Slot(str)
     def renameCurrentProject(self, new_name: str) -> None:
+        if self._guard_not_running("đổi tên project"):
+            return
         try:
             self._project = rename_project(self._project["id"], new_name)
             self._projects_list = list_projects()
@@ -1760,6 +1816,8 @@ class StudioBridge(QObject):
 
     @Slot(str)
     def deleteCurrentProject(self, project_id: str) -> None:
+        if self._guard_not_running("xóa project"):
+            return
         target_id = project_id or self._project["id"]
         delete_project(target_id)
         self._projects_list = list_projects()
@@ -1775,6 +1833,8 @@ class StudioBridge(QObject):
 
     @Slot(str)
     def saveCurrentSnapshot(self, label: str) -> None:
+        if self._guard_not_running("lưu phiên bản"):
+            return
         self._autosave()
         snap = save_snapshot(self._project["id"], label=label)
         reloaded = get_project(self._project["id"])
@@ -1786,6 +1846,8 @@ class StudioBridge(QObject):
 
     @Slot(str)
     def restoreProjectSnapshot(self, snapshot_id: str) -> None:
+        if self._guard_not_running("khôi phục phiên bản"):
+            return
         try:
             self._push_undo()
             restored = restore_snapshot(self._project["id"], snapshot_id)
@@ -1801,6 +1863,8 @@ class StudioBridge(QObject):
 
     @Slot(str)
     def setReportMode(self, mode: str) -> None:
+        if self._guard_not_running("đổi chế độ"):
+            return
         if mode in ("create_from_text", "create_from_files", "edit_pptx", "translate_pptx"):
             self._project["mode"] = mode
             self._autosave()
@@ -1900,12 +1964,16 @@ class StudioBridge(QObject):
 
     @Slot(str)
     def setTemplateId(self, template_id: str) -> None:
+        if self._guard_not_running("đổi mẫu"):
+            return
         self._project["template_id"] = template_id
         self._autosave()
         self.currentProjectChanged.emit()
 
     @Slot(str, str)
     def updateReportMetaField(self, key: str, value: str) -> None:
+        if self._guard_not_running("sửa thông tin báo cáo"):
+            return
         meta = dict(self._project.get("report_meta") or {})
         if key == "slide_count":
             try:
@@ -1926,6 +1994,8 @@ class StudioBridge(QObject):
 
     @Slot(str)
     def updateReportSettings(self, patch_json: str) -> None:
+        if self._guard_not_running("sửa cài đặt báo cáo"):
+            return
         try:
             patch = json.loads(patch_json)
         except json.JSONDecodeError:
@@ -1948,6 +2018,8 @@ class StudioBridge(QObject):
 
     @Slot(str)
     def selectTheme(self, theme_id: str) -> None:
+        if self._guard_not_running("đổi theme"):
+            return
         resolved = resolve_theme(theme_id)
         self._project["theme"] = resolved
         if isinstance(self._project.get("slide_plan"), dict):
@@ -1967,6 +2039,8 @@ class StudioBridge(QObject):
 
     @Slot(str)
     def applyPreset(self, preset_id: str) -> None:
+        if self._guard_not_running("nạp preset"):
+            return
         preset = get_preset(preset_id)
         if not preset:
             return
@@ -2003,6 +2077,8 @@ class StudioBridge(QObject):
 
     @Slot("QVariantList")
     def addReferenceFiles(self, raw_paths: list[Any]) -> None:
+        if self._guard_not_running("thêm tài liệu tham chiếu"):
+            return
         paths = [_url_to_local_path(str(p)) for p in raw_paths if str(p).strip()]
         if not paths:
             return
@@ -2014,6 +2090,8 @@ class StudioBridge(QObject):
 
     @Slot(str)
     def loadExistingPptx(self, raw_path: str) -> None:
+        if self._guard_not_running("nạp PPTX gốc"):
+            return
         path = _url_to_local_path(raw_path)
         if not path:
             return
@@ -2195,6 +2273,8 @@ class StudioBridge(QObject):
 
     @Slot(int)
     def removeReference(self, index: int) -> None:
+        if self._guard_not_running("xóa tài liệu tham chiếu"):
+            return
         refs = list(self._project.get("references") or [])
         if 0 <= index < len(refs):
             refs.pop(index)
@@ -2206,6 +2286,8 @@ class StudioBridge(QObject):
 
     @Slot(str)
     def setFreeText(self, text: str) -> None:
+        if self._guard_not_running("sửa văn bản nguồn"):
+            return
         self._project["free_text"] = text
         self._autosave()
         self.referencesChanged.emit()
@@ -2225,6 +2307,8 @@ class StudioBridge(QObject):
 
     @Slot(str, "QVariant")
     def updateCurrentSlideField(self, field: str, value: Any) -> None:
+        if self._guard_not_running("sửa slide"):
+            return
         plan = self._project.get("slide_plan")
         if not isinstance(plan, dict) or not isinstance(plan.get("slides"), list):
             return
@@ -2245,6 +2329,8 @@ class StudioBridge(QObject):
 
     @Slot(str)
     def updateCurrentSlideJson(self, json_text: str) -> None:
+        if self._guard_not_running("sửa slide"):
+            return
         plan = self._project.get("slide_plan")
         if not isinstance(plan, dict) or not isinstance(plan.get("slides"), list):
             return
@@ -2267,6 +2353,8 @@ class StudioBridge(QObject):
 
     @Slot(str)
     def addSlide(self, layout: str = "two-col") -> None:
+        if self._guard_not_running("thêm slide"):
+            return
         plan = self._project.get("slide_plan")
         if not isinstance(plan, dict):
             plan = {"title": self._project.get("name", "Báo cáo"), "subtitle": "", "theme": self._project.get("theme"), "slides": []}
@@ -2377,6 +2465,8 @@ class StudioBridge(QObject):
 
     @Slot(int)
     def duplicateSlide(self, index: int) -> None:
+        if self._guard_not_running("nhân bản slide"):
+            return
         plan = self._project.get("slide_plan")
         if not isinstance(plan, dict) or not (0 <= index < len(plan.get("slides") or [])):
             return
@@ -2393,6 +2483,8 @@ class StudioBridge(QObject):
 
     @Slot(int)
     def deleteSlide(self, index: int) -> None:
+        if self._guard_not_running("xóa slide"):
+            return
         plan = self._project.get("slide_plan")
         if not isinstance(plan, dict) or len(plan.get("slides") or []) <= 1:
             self.toastEmitted.emit("warn", "Bộ báo cáo cần ít nhất 1 slide.")
@@ -2408,6 +2500,8 @@ class StudioBridge(QObject):
 
     @Slot(int, int)
     def moveSlide(self, from_index: int, to_index: int) -> None:
+        if self._guard_not_running("đổi thứ tự slide"):
+            return
         """Đổi thứ tự slide bằng kéo thả (drag-and-drop) hoặc nút lên/xuống."""
         plan = self._project.get("slide_plan")
         if not isinstance(plan, dict):
@@ -2425,6 +2519,8 @@ class StudioBridge(QObject):
 
     @Slot()
     def undo(self) -> None:
+        if self._guard_not_running("hoàn tác"):
+            return
         if not self._undo_stack:
             return
         cur = self._project.get("slide_plan")
@@ -2441,6 +2537,8 @@ class StudioBridge(QObject):
 
     @Slot()
     def redo(self) -> None:
+        if self._guard_not_running("làm lại"):
+            return
         if not self._redo_stack:
             return
         cur = self._project.get("slide_plan")
@@ -2512,6 +2610,8 @@ class StudioBridge(QObject):
 
     @Slot(int)
     def mergeSlideWithNext(self, index: int) -> None:
+        if self._guard_not_running("gộp slide"):
+            return
         plan = self._project.get("slide_plan")
         if not isinstance(plan, dict) or index + 1 >= len(plan.get("slides") or []):
             return
@@ -2525,6 +2625,8 @@ class StudioBridge(QObject):
 
     @Slot(int)
     def splitCurrentSlide(self, index: int) -> None:
+        if self._guard_not_running("tách slide"):
+            return
         plan = self._project.get("slide_plan")
         if not isinstance(plan, dict) or not (0 <= index < len(plan.get("slides") or [])):
             return
@@ -2537,6 +2639,8 @@ class StudioBridge(QObject):
 
     @Slot(int, str)
     def setSlideDiffDecision(self, slide_index: int, decision: str) -> None:
+        if self._guard_not_running("duyệt diff"):
+            return
         """Accept / Reject từng slide sau lượt chạy AI / Dịch (SPEC 14 & 15)."""
         if self._pending_before_plan is None or self._pending_proposed_plan is None:
             return
@@ -2556,6 +2660,8 @@ class StudioBridge(QObject):
 
     @Slot(str)
     def decideAllSlideDiffs(self, decision: str) -> None:
+        if self._guard_not_running("duyệt diff"):
+            return
         if self._pending_before_plan is None or self._pending_proposed_plan is None:
             return
         dec = "reject" if str(decision).lower() == "reject" else "accept"
@@ -2576,6 +2682,8 @@ class StudioBridge(QObject):
 
     @Slot(str, str)
     def setTranslateLanguages(self, source_lang: str, target_lang: str) -> None:
+        if self._guard_not_running("đổi ngôn ngữ dịch"):
+            return
         meta = dict(self._project.get("report_meta") or {})
         meta["translate_source_lang"] = (source_lang or "auto").strip().lower()
         meta["translate_target_lang"] = (target_lang or "").strip().lower()
@@ -2585,6 +2693,8 @@ class StudioBridge(QObject):
 
     @Slot(str, str, bool)
     def saveGlossaryConfig(self, glossary_lines: str, dnt_lines: str, save_global: bool = True) -> None:
+        if self._guard_not_running("sửa Glossary"):
+            return
         glossary: dict[str, str] = {}
         for ln in (glossary_lines or "").splitlines():
             if "=" in ln:
@@ -2626,6 +2736,8 @@ class StudioBridge(QObject):
         merged_dnt = list(dict.fromkeys(list(app_dnt) + list(self._project.get("do_not_translate") or [])))
 
         self._pre_run_slide_plan = copy.deepcopy(self._project.get("slide_plan"))
+        self._run_project_id = str(self._project.get("id") or "")
+        self._run_mode = "translate_pptx"
         self._is_running = True
         self._is_stopping = False
         self._current_step = "translate"
@@ -2661,6 +2773,19 @@ class StudioBridge(QObject):
         self._translate_worker.start()
 
     def _on_translate_ok(self, res: dict[str, Any]) -> None:
+        if self._run_origin_mismatch():
+            origin_id = self._run_project_id
+            self._is_running = False
+            self._is_stopping = False
+            self._run_project_id = ""
+            if isinstance(res.get("after_plan"), dict):
+                try:
+                    save_project(origin_id, {"slide_plan": res["after_plan"], "last_usage": res.get("usage") or {}})
+                except Exception:
+                    pass
+            self.runStateChanged.emit()
+            self._set_status("Dịch hoàn tất cho project gốc — đã lưu vào đúng project đó.")
+            return
         self._is_running = False
         self._is_stopping = False
         self._current_step = "done"
@@ -3181,6 +3306,8 @@ class StudioBridge(QObject):
 
     @Slot()
     def generateDemoPlan(self) -> None:
+        if self._guard_not_running("tạo khung mẫu"):
+            return
         self._push_undo()
         meta = self._project.get("report_meta") or {}
         settings = ReportSettings.from_dict(self._project.get("report_settings"))
@@ -3250,6 +3377,8 @@ class StudioBridge(QObject):
         bcfg.allow_over_budget = bool(allow_over_budget or self._budget_cfg.allow_over_budget)
 
         self._pre_run_slide_plan = copy.deepcopy(self._project.get("slide_plan"))
+        self._run_project_id = str(self._project.get("id") or "")
+        self._run_mode = self.reportMode
         self._is_running = True
         self._is_stopping = False
         self._current_step = "starting"
@@ -3383,6 +3512,7 @@ class StudioBridge(QObject):
             self._selected_slide_index = min(
                 max(0, self._selected_slide_index), len(sp["slides"]) - 1
             )
+            self._autosave()
             self.slidesChanged.emit()
             self.selectedSlideChanged.emit()
 
@@ -3438,6 +3568,7 @@ class StudioBridge(QObject):
             )
             # Live View tự bám theo slide đang dựng/chỉnh sửa theo thời gian thực
             self._selected_slide_index = slide_index
+            self._autosave()
             self.slidesChanged.emit()
             self.selectedSlideChanged.emit()
             self.runStateChanged.emit()
@@ -3465,6 +3596,21 @@ class StudioBridge(QObject):
 
     def _on_worker_finished(self, result_json: str) -> None:
         result = json.loads(result_json)
+        if self._run_origin_mismatch():
+            # Kết quả thuộc project gốc: lưu vào đúng project đó, không đè project đang mở.
+            origin_id = self._run_project_id
+            self._is_running = False
+            self._is_stopping = False
+            self._run_project_id = ""
+            plan = result.get("slide_plan")
+            if isinstance(plan, dict) and plan.get("slides"):
+                try:
+                    save_project(origin_id, {"slide_plan": plan, "last_qa": result.get("qa"), "last_usage": result.get("usage") or {}})
+                except Exception:
+                    pass
+            self.runStateChanged.emit()
+            self._set_status("AI hoàn tất cho project gốc — đã lưu vào đúng project đó, không đè project đang mở.")
+            return
         self._is_running = False
         self._is_stopping = False
         self._current_processing_slide = -1
@@ -3550,6 +3696,7 @@ class StudioBridge(QObject):
         err = json.loads(err_json)
         self._is_running = False
         self._is_stopping = False
+        self._run_project_id = ""
         self._current_step = "budget_stopped"
         self._live_stage_state = "error"
         self._live_step_label = "Vượt ngân sách token"
@@ -3566,6 +3713,7 @@ class StudioBridge(QObject):
         err = json.loads(err_json)
         self._is_running = False
         self._is_stopping = False
+        self._run_project_id = ""
         self._current_step = "error"
         self._live_stage_state = "error"
         self._live_step_label = "Lỗi xử lý AI"
@@ -3586,6 +3734,7 @@ class StudioBridge(QObject):
     def _on_worker_cancelled(self, message: str) -> None:
         self._is_running = False
         self._is_stopping = False
+        self._run_project_id = ""
         self._current_step = "cancelled"
         self._live_stage_state = "stopped"
         self._live_step_label = "Đã dừng"
@@ -3646,21 +3795,27 @@ class StudioBridge(QObject):
             out_path.mkdir(parents=True, exist_ok=True)
             fmt = str(self.reportSettings.get("export_format") or "zip").lower()
             written: list[str] = []
-            if fmt in ("zip", "both"):
-                z_bytes, inner = export_translated_zip_bytes(
-                    final_pptx, base_stem=stem, target_lang=tgt_lang, manifest=manifest, qa_report_md=qa_md
-                )
-                zp = out_path / f"{stem}_{tgt_lang}.zip"
-                zp.write_bytes(z_bytes)
-                written.append(str(zp))
-            if fmt in ("pptx", "both"):
-                pp = out_path / f"{stem}_{tgt_lang}.pptx"
-                pp.write_bytes(final_pptx)
-                written.append(str(pp))
+            try:
+                if fmt in ("zip", "both"):
+                    z_bytes, inner = export_translated_zip_bytes(
+                        final_pptx, base_stem=stem, target_lang=tgt_lang, manifest=manifest, qa_report_md=qa_md
+                    )
+                    zp = out_path / f"{stem}_{tgt_lang}.zip"
+                    zp.write_bytes(z_bytes)
+                    written.append(str(zp))
+                if fmt in ("pptx", "both"):
+                    pp = out_path / f"{stem}_{tgt_lang}.pptx"
+                    pp.write_bytes(final_pptx)
+                    written.append(str(pp))
+            except OSError as exc:
+                msg = f"Không ghi được file xuất ({exc}). Máy công ty có thể chặn ghi đuôi Office — hãy chọn định dạng ZIP hoặc thư mục khác."
+                self._set_status(msg)
+                self.toastEmitted.emit("error", msg)
+                return
             self._on_export_ok(json.dumps({"format": fmt, "files": written}, ensure_ascii=False))
             return
 
-        self._set_status(f"Đang xuất báo cáo ({self.reportSettings.get('export_format', 'pptx').upper()})...")
+        self._set_status(f"Đang xuất báo cáo ({self.reportSettings.get('export_format', 'zip').upper()})...")
         self._export_worker = ExportWorker(
             out_dir,
             copy.deepcopy(plan),

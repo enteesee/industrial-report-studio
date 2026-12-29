@@ -439,11 +439,11 @@ class BudgetTracker:
             return None
         return max(0, self.config.total_budget_tokens - self.total_tokens)
 
-    def check_before_call(self, step: str, prompt_text: str) -> int:
-        """Kiểm tra trước khi gọi AI; ném BudgetExceededError nếu vượt trần và chưa cho phép vượt."""
+    def check_before_call(self, step: str, prompt_text: str, max_output_tokens: int = 0) -> int:
+        """Kiểm tra trước khi gọi AI (gồm token đầu ra dự trữ); ném BudgetExceededError nếu vượt trần."""
         est_in = estimate_tokens_heuristic(prompt_text, calibration=self.config.calibration_factor)
         projected_in = self.prompt_tokens + est_in
-        projected_total = self.total_tokens + est_in
+        projected_total = self.total_tokens + est_in + max(0, int(max_output_tokens))
 
         if (
             self.config.max_input_tokens > 0
@@ -475,6 +475,26 @@ class BudgetTracker:
                 current=projected_total,
             )
         return est_in
+
+    def make_guard(self, step: str, extra_spent_fn=None):
+        """Guard retry: chặn trước lượt thử lại sẽ vượt ngân sách (đã tiêu + dự phóng)."""
+        def _guard(estimated_prompt_tokens: int, max_tokens: int, spent_tokens: int) -> None:
+            if self.config.allow_over_budget:
+                return
+            extra = int(extra_spent_fn() or 0) if extra_spent_fn else 0
+            projected = self.total_tokens + extra + max(0, int(spent_tokens)) + max(0, int(estimated_prompt_tokens)) + max(0, int(max_tokens))
+            if self.config.total_budget_tokens > 0 and projected > self.config.total_budget_tokens:
+                raise BudgetExceededError(
+                    code="TOTAL_BUDGET_EXCEEDED",
+                    message=(
+                        f"Dừng trước khi thử lại bước '{step}': dự phóng tổng token ({projected:,}) "
+                        f"vượt ngân sách cả lượt ({self.config.total_budget_tokens:,}). "
+                        "Hãy tăng ngân sách hoặc bật 'Cho vượt ngân sách'."
+                    ),
+                    limit=self.config.total_budget_tokens,
+                    current=projected,
+                )
+        return _guard
 
     def record_call(
         self,

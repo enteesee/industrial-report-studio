@@ -583,6 +583,9 @@ def _extract_xlsx(content: bytes) -> tuple[str, list[dict[str, Any]]]:
     try:
         for sheet_name in wb.sheetnames:
             ws = wb[sheet_name]
+            # Sheet ẩn/rất ẩn không nạp và không gửi AI (có thể chứa dữ liệu nội bộ).
+            if getattr(ws, "sheet_state", "visible") != "visible":
+                continue
             raw_rows: list[list[str]] = []
             for row in ws.iter_rows(values_only=True):
                 vals = ["" if v is None else str(v).strip() for v in row]

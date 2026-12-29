@@ -609,18 +609,43 @@ def save_config(
     if not new_model:
         new_model = DEFAULT_MODEL
 
-    # Giữ nguyên key và mật khẩu proxy cũ nếu UI không gửi mới hoặc gửi chuỗi mask
+    # Giữ nguyên key và mật khẩu proxy cũ nếu UI không gửi mới hoặc gửi chuỗi mask.
+    # Config hỏng: sao lưu nguyên bản trước khi ghi đè + cố cứu key/proxy, không mất trắng.
     file_existing_key = ""
     file_existing_proxy = ""
+    existing_unknown: dict[str, Any] = {}
     if path.exists():
+        raw_text = ""
         try:
-            existing_raw = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(existing_raw, dict):
-                file_existing_key = str(existing_raw.get("api_key", "") or "").strip()
-                file_existing_proxy = str(existing_raw.get("proxy_url", "") or "").strip()
-        except (OSError, json.JSONDecodeError):
-            file_existing_key = ""
-            file_existing_proxy = ""
+            raw_text = path.read_text(encoding="utf-8")
+            existing_raw = json.loads(raw_text)
+            if not isinstance(existing_raw, dict):
+                raise ValueError("config root is not an object")
+            file_existing_key = str(existing_raw.get("api_key", "") or "").strip()
+            file_existing_proxy = str(existing_raw.get("proxy_url", "") or "").strip()
+            existing_unknown = dict(existing_raw)
+        except (OSError, ValueError):
+            if raw_text.strip():
+                try:
+                    from datetime import datetime, timezone
+                    stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+                    backup = path.with_name(f"{path.name}.corrupt-{stamp}.bak")
+                    if not backup.exists():
+                        backup.write_text(raw_text, encoding="utf-8")
+                        _chmod_600_safe(backup)
+                except OSError:
+                    pass
+                for field_name in ("api_key", "proxy_url"):
+                    m = re.search(rf'"{field_name}"\s*:\s*"((?:[^"\\]|\\.)*)"', raw_text)
+                    if m:
+                        try:
+                            salvaged = json.loads(f'"{m.group(1)}"')
+                        except ValueError:
+                            salvaged = m.group(1)
+                        if field_name == "api_key":
+                            file_existing_key = str(salvaged).strip()
+                        else:
+                            file_existing_proxy = str(salvaged).strip()
 
     if clear_api_key:
         stored_key = ""
@@ -713,6 +738,7 @@ def save_config(
         new_skill_assignments = dict(current.skill_assignments)
 
     payload = {
+        **existing_unknown,
         "base_url": new_base,
         "api_key": stored_key,
         "model": new_model,

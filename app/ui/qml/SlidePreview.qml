@@ -1439,10 +1439,10 @@ Item {
                     spacing: Math.round(8 * root.sc)
 
                     property bool isRiskMode: root.currentLayout === "risk-action" && (slideData.risks || []).length > 0
-                    property var tblHeaders: isRiskMode ? ["Rủi ro / Vấn đề", "Tác động", "Mức", "Hành động khắc phục", "Owner", "Hạn"] : ((slideData.table && slideData.table.headers) ? slideData.table.headers : [])
+                    property var tblHeaders: isRiskMode ? ["Rủi ro / Vấn đề", "Tác động", "Mức", "Hành động khắc phục", "Owner", "Hạn"] : ((slideData.table && slideData.table.headers) ? slideData.table.headers.slice(0, 8) : [])
                     property var tblRows: {
                         if (isRiskMode) return slideData.risks.slice(0, 7).map(function(r) { return [r.risk || "", r.impact || "", root.ragLabel(r.rag), r.action || "", r.owner || "", r.deadline || ""] })
-                        return (slideData.table && slideData.table.rows) ? slideData.table.rows.slice(0, 8) : []
+                        return (slideData.table && slideData.table.rows) ? slideData.table.rows.slice(0, 8).map(function(r) { return r.slice(0, 8) }) : []
                     }
                     property var hlRows: (slideData.table && slideData.table.highlight_rows) ? slideData.table.highlight_rows : []
                     property int riskRedCount: { var c = 0, a = slideData.risks || []; for (var i = 0; i < a.length; i++) if (String(a[i].rag || "").toLowerCase() === "red") c++; return c }

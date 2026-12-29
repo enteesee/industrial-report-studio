@@ -136,7 +136,7 @@ def test_empty_content_only_reasoning_content_retries_and_recovers() -> None:
     assert res.retry_count == 1
     assert len(retry_events) == 1
     assert retry_events[0]["reason"] == "reasoning_exhausted"
-    assert res.usage["reasoning_tokens"] == 180
+    assert res.usage["reasoning_tokens"] == 2228  # tổng mọi lượt thử (2048 + 180), không chỉ lượt cuối
 
 
 def test_finish_reason_length_recovers_on_second_retry_x4_tokens() -> None:
@@ -228,8 +228,8 @@ def test_empty_content_failure_causes_and_token_reporting() -> None:
     assert calls_r["n"] == 3  # 1 gốc + 2 retry
     assert exc_r.value.code == "EMPTY_CONTENT"
     assert "suy luận (reasoning)" in exc_r.value.message
-    assert "1,024" in exc_r.value.message
-    assert "410" in exc_r.value.message
+    assert "3,072" in exc_r.value.message  # tổng token suy luận mọi lượt thử
+    assert "1,230" in exc_r.value.message  # tổng token vào mọi lượt thử (410 x 3)
 
     # 2. Bộ lọc nội dung -> dừng ngay (không retry vô ích) và báo rõ bộ lọc
     calls_f = {"n": 0}
@@ -285,7 +285,7 @@ def test_empty_content_failure_causes_and_token_reporting() -> None:
     assert calls_e["n"] == 3
     assert exc_e.value.code == "EMPTY_CONTENT"
     assert "finish_reason=stop" in exc_e.value.message
-    assert "88" in exc_e.value.message
+    assert "264" in exc_e.value.message  # tổng token vào mọi lượt thử (88 x 3)
 
 
 def test_streaming_reasoning_only_retry_and_empty_stream() -> None:
@@ -338,7 +338,7 @@ def test_streaming_reasoning_only_retry_and_empty_stream() -> None:
     assert res.content == "Xin chào nhà máy!"
     assert "".join(got_content_chunks) == "Xin chào nhà máy!"
     assert len(got_reasoning_chunks) >= 2
-    assert res.usage["reasoning_tokens"] == 20
+    assert res.usage["reasoning_tokens"] == 532  # tổng mọi lượt thử (512 + 20)
     assert res.retry_count == 1
 
     # Stream hoàn toàn rỗng cả 3 lần -> báo lỗi rõ ràng

@@ -458,13 +458,13 @@ async def translate_pptx_deck(
         user_msg_parts.append("Các đoạn cần dịch (JSON id -> text):\n" + json.dumps(items_payload, ensure_ascii=False))
         user_msg = "\n\n".join(user_msg_parts)
 
-        est_in = tracker.check_before_call(f"translate_batch_{b_idx}", sys_prompt + "\n" + user_msg)
         max_tok = compute_artifact_max_tokens(
             "translate",
             count=max(1, len(batch) // 4),
             user_cap=bcfg.max_output_tokens,
             reasoning_effort=client.reasoning_effort,
         )
+        est_in = tracker.check_before_call(f"translate_batch_{b_idx}", sys_prompt + "\n" + user_msg, max_output_tokens=max_tok)
         try:
             res = await client.chat_completion(
                 messages=[
@@ -475,6 +475,7 @@ async def translate_pptx_deck(
                 temperature=0.1,
                 max_tokens=max_tok,
                 response_format={"type": "json_object"},
+                budget_guard=tracker.make_guard(f"translate_batch_{b_idx}"),
                 cancel_event=cancel_event,
                 log_feature="translate_pptx",
                 log_step=f"translate_{b_idx}/{len(batches)}",
