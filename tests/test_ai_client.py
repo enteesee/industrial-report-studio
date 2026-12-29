@@ -1237,3 +1237,842 @@ def test_config_and_bridge_proxy_ca_extra_headers_security_and_qml(tmp_path: Pat
 
     engine.deleteLater()
     QCoreApplication.processEvents()
+
+
+def _assert_no_raw_html(err: AIClientError) -> None:
+    """Đảm bảo không còn DOCTYPE hay thẻ HTML thô trong diagnostic, message, server_detail và attempts."""
+    fields = [
+        err.diagnostic,
+        err.message,
+        err.server_detail,
+        *[str(a.get("detail") or "") for a in err.attempts],
+    ]
+    raw_markers = (
+        "<!doctype",
+        "doctype xhtml",
+        "<html",
+        "<head",
+        "<meta",
+        "<script",
+        "<style",
+        "<noscript",
+        "<body",
+        "<title>",
+        "</html>",
+    )
+    for text in fields:
+        lowered = text.lower()
+        for marker in raw_markers:
+            assert marker not in lowered, f"Phát hiện mã HTML thô '{marker}' trong: {text!r}"
+
+
+def test_html_403_xhtml_firewall_block_page_diagnosis_and_scrub() -> None:
+    """Case thực tế: /models trả HTML 403 DOCTYPE XHTML 1.0 Transitional từ tường lửa/proxy công ty."""
+    api_key = "sk-corp-html403-secret-1122"
+    proxy_pwd = "ProxyPassHtml403!99"
+    proxy_url = f"http://corpuser:{proxy_pwd}@proxy.corp.local:8080"
+    hdr_secret = "HdrSecretHtml403!88"
+    long_filler = " ".join(["Corporate security enforcement notice."] * 20)
+
+    xhtml_403 = f"""<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN"
+    "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head>
+  <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+  <title>403 Forbidden &amp; Corporate Firewall</title>
+  <style type="text/css">body {{ font-family: Arial; background: #fff; }}</style>
+  <script type="text/javascript">var secretScriptMarker = "DO_NOT_SHOW_SCRIPT";</script>
+  <noscript>DO_NOT_SHOW_NOSCRIPT</noscript>
+</head>
+<body>
+  <h1>Access Denied</h1>
+  <p>Your request was   blocked   by corporate firewall &amp; web policy.
+     Leak test: {api_key} / {proxy_url} / {hdr_secret}. {long_filler}</p>
+</body>
+</html>"""
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            403,
+            headers={
+                "Content-Type": "text/html; charset=utf-8",
+                "Server": "Corp-Proxy-WAF",
+                "Set-Cookie": "corp_sid=COOKIE_SECRET_403; HttpOnly",
+            },
+            text=xhtml_403,
+        )
+
+    client = OpenAICompatibleClient(
+        base_url="https://ai-gateway.corp.local/v1",
+        api_key=api_key,
+        proxy_mode="manual",
+        proxy_url=proxy_url,
+        extra_headers={"X-Corp-Token": hdr_secret},
+        transport=httpx.MockTransport(handler),
+        backoff_base=0.0,
+        env={},
+    )
+
+    with pytest.raises(AIClientError) as exc_info:
+        asyncio.run(client.list_models())
+
+    err = exc_info.value
+    assert err.code == "HTTP_403"
+    assert err.status_code == 403
+    assert err.html_category == "firewall_blocked"
+    assert "tường lửa" in err.html_classification.lower() or "proxy" in err.html_classification.lower()
+    assert err.content_type == "text/html; charset=utf-8"
+    assert err.final_url == "https://ai-gateway.corp.local/v1/models"
+
+    _assert_no_raw_html(err)
+    assert "DO_NOT_SHOW_SCRIPT" not in err.diagnostic
+    assert "DO_NOT_SHOW_NOSCRIPT" not in err.diagnostic
+    assert "font-family" not in err.diagnostic
+
+    # Có title & text chính đã giải mã entity (&amp; -> &), cắt gọn ~300 ký tự
+    assert "403 Forbidden & Corporate Firewall" in err.diagnostic
+    assert "Access Denied" in err.diagnostic
+    assert "blocked by corporate firewall & web policy" in err.diagnostic
+    assert "text/html; charset=utf-8" in err.diagnostic
+    assert "https://ai-gateway.corp.local/v1/models" in err.diagnostic
+    assert len(err.server_detail) < 500
+    assert len(err.attempts) == 1
+    assert "tường lửa" in err.attempts[0]["detail"].lower()
+
+    # Hint tiếng Việt đầy đủ
+    hint_low = err.hint.lower()
+    assert "proxy" in hint_low
+    assert "vpn" in hint_low
+    assert "/v1" in err.hint
+    assert "không nhập mật khẩu sso" in hint_low
+
+    # Scrub tuyệt đối mọi secret
+    dumped = json.dumps(err.to_dict(), ensure_ascii=False)
+    for secret_val in (api_key, proxy_pwd, hdr_secret, "COOKIE_SECRET_403"):
+        assert secret_val not in dumped
+
+
+def test_html_200_sso_login_and_wrong_path_homepage() -> None:
+    """HTTP 200 trả trang HTML đăng nhập SSO (a) và trang chủ sai đường dẫn (c)."""
+    api_key = "sk-corp-sso200-secret-3344"
+
+    sso_html = """<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Company SSO - Sign In</title>
+  <script>window.__sso = "hidden_js";</script>
+</head>
+<body>
+  <h1>Đăng nhập SSO nội bộ</h1>
+  <form action="/sso/authenticate" method="post">
+    <input type="text" name="user" />
+    <input type="password" name="pwd" />
+    <p>Please sign in with your corporate account &amp; password.</p>
+  </form>
+</body>
+</html>"""
+
+    client_sso = OpenAICompatibleClient(
+        base_url="https://ai-gateway.corp.local/v1",
+        api_key=api_key,
+        transport=httpx.MockTransport(
+            lambda _req: httpx.Response(
+                200,
+                headers={"Content-Type": "text/html; charset=utf-8"},
+                text=sso_html,
+            )
+        ),
+        backoff_base=0.0,
+        env={},
+    )
+    with pytest.raises(AIClientError) as exc_sso:
+        asyncio.run(client_sso.list_models())
+
+    err_sso = exc_sso.value
+    assert err_sso.code == "INVALID_JSON"
+    assert err_sso.status_code == 200
+    assert err_sso.html_category == "sso_login"
+    assert "sso" in err_sso.html_classification.lower()
+    assert err_sso.content_type == "text/html; charset=utf-8"
+    assert err_sso.final_url == "https://ai-gateway.corp.local/v1/models"
+    _assert_no_raw_html(err_sso)
+    assert "hidden_js" not in err_sso.diagnostic
+    assert "Company SSO - Sign In" in err_sso.diagnostic
+    assert "Đăng nhập SSO nội bộ" in err_sso.diagnostic
+    assert "text/html; charset=utf-8" in err_sso.diagnostic
+    assert "sso" in err_sso.attempts[0]["detail"].lower()
+    assert "không nhập mật khẩu sso" in err_sso.hint.lower()
+    assert api_key not in json.dumps(err_sso.to_dict(), ensure_ascii=False)
+
+    # HTTP 200 HTML trang chủ không dấu hiệu SSO/chặn -> phân loại sai đường dẫn gateway (c)
+    home_html = """<!DOCTYPE html>
+<html><head><title>Welcome - Internal AI Portal</title></head>
+<body><h1>Trang chủ cổng AI</h1><p>Chào mừng bạn tới hệ thống nội bộ.</p></body></html>"""
+
+    client_home = OpenAICompatibleClient(
+        base_url="https://ai-gateway.corp.local/v1",
+        api_key=api_key,
+        transport=httpx.MockTransport(
+            lambda _req: httpx.Response(
+                200,
+                headers={"Content-Type": "text/html; charset=utf-8"},
+                text=home_html,
+            )
+        ),
+        backoff_base=0.0,
+        env={},
+    )
+    with pytest.raises(AIClientError) as exc_home:
+        asyncio.run(client_home.list_models())
+
+    err_home = exc_home.value
+    assert err_home.code == "INVALID_JSON"
+    assert err_home.status_code == 200
+    assert err_home.html_category == "wrong_path_homepage"
+    assert "sai đường dẫn" in err_home.html_classification.lower()
+    _assert_no_raw_html(err_home)
+    assert "Welcome - Internal AI Portal" in err_home.diagnostic
+    assert "Trang chủ cổng AI" in err_home.diagnostic
+
+
+def test_redirect_302_to_login_no_follow_scrubs_location_and_no_key_leak() -> None:
+    """302 Location tới trang login: KHÔNG follow (follow_redirects=False), không rò key/token query, phân loại SSO."""
+    api_key = "sk-corp-redir-secret-5566"
+    proxy_pwd = "ProxyRedirPwd!77"
+    proxy_url = f"http://dev:{proxy_pwd}@proxy.corp.local:8080"
+    hdr_secret = "RedirHdrSecret!66"
+    query_token = "sso-ephemeral-token-9988"
+    query_ticket = "ST-ticket-secret-4433"
+
+    seen_requests: list[tuple[str, dict[str, str]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_requests.append((str(request.url), {k.lower(): v for k, v in request.headers.items()}))
+        return httpx.Response(
+            302,
+            headers={
+                "Location": (
+                    f"https://sso.corp.local/login?next=https://ai-gateway.corp.local/v1/models"
+                    f"&token={query_token}&ticket={query_ticket}&api_key={api_key}"
+                ),
+                "Content-Type": "text/html; charset=utf-8",
+                "Set-Cookie": "sso_state=SECRET_REDIR_COOKIE; Path=/",
+            },
+            text=(
+                "<!DOCTYPE html><html><head><title>302 Found</title></head>"
+                "<body><p>Redirecting to corporate login page.</p></body></html>"
+            ),
+        )
+
+    client = OpenAICompatibleClient(
+        base_url="https://ai-gateway.corp.local/v1",
+        api_key=api_key,
+        proxy_mode="manual",
+        proxy_url=proxy_url,
+        extra_headers={"X-Corp-Auth": hdr_secret},
+        transport=httpx.MockTransport(handler),
+        backoff_base=0.0,
+        env={},
+    )
+
+    # Tường minh follow_redirects=False trên AsyncClient kwargs
+    kwargs, _, _ = client.build_client_kwargs("https://ai-gateway.corp.local/v1/models")
+    assert kwargs["follow_redirects"] is False
+
+    with pytest.raises(AIClientError) as exc_info:
+        asyncio.run(client.list_models())
+
+    # Tuyệt đối chỉ gửi 1 request tới gateway gốc, KHÔNG tự follow sang sso.corp.local
+    assert len(seen_requests) == 1
+    assert seen_requests[0][0] == "https://ai-gateway.corp.local/v1/models"
+
+    err = exc_info.value
+    assert err.code == "HTTP_302"
+    assert err.status_code == 302
+    assert err.html_category == "sso_login"
+    assert "sso" in err.html_classification.lower()
+    assert err.final_url.startswith("https://sso.corp.local/login?")
+    assert "https://sso.corp.local/login" in err.diagnostic
+    assert "text/html; charset=utf-8" in err.diagnostic
+    assert "302 Found" in err.diagnostic
+    assert "Redirecting to corporate login page." in err.diagnostic
+    assert "location" in err.response_headers
+    assert "https://sso.corp.local/login" in err.response_headers["location"]
+    assert "set-cookie" not in err.response_headers
+    _assert_no_raw_html(err)
+
+    dumped = json.dumps(err.to_dict(), ensure_ascii=False)
+    for secret_val in (
+        api_key,
+        proxy_pwd,
+        hdr_secret,
+        query_token,
+        query_ticket,
+        "SECRET_REDIR_COOKIE",
+    ):
+        assert secret_val not in dumped
+
+
+def test_html_407_proxy_auth_diagnosis_and_scrub() -> None:
+    """HTTP 407 trả HTML yêu cầu xác thực proxy + header Proxy-Authenticate."""
+    api_key = "sk-corp-407-secret-7788"
+    proxy_pwd = "Proxy407Pwd!55"
+    proxy_url = f"http://user:{proxy_pwd}@proxy.corp.local:3128"
+
+    html_407 = f"""<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN"
+    "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>ERROR: Cache Access Denied</title>
+  <style>h1 {{ color: red; }}</style>
+</head>
+<body>
+  <h1>407 Proxy Authentication Required</h1>
+  <p>You must authenticate with corporate proxy {proxy_url} before accessing this URL.</p>
+</body>
+</html>"""
+
+    client = OpenAICompatibleClient(
+        base_url="https://ai-gateway.corp.local/v1",
+        api_key=api_key,
+        proxy_mode="manual",
+        proxy_url=proxy_url,
+        transport=httpx.MockTransport(
+            lambda _req: httpx.Response(
+                407,
+                headers={
+                    "Content-Type": "text/html; charset=utf-8",
+                    "Proxy-Authenticate": 'Basic realm="CorpProxy"',
+                },
+                text=html_407,
+            )
+        ),
+        backoff_base=0.0,
+        env={},
+    )
+
+    with pytest.raises(AIClientError) as exc_info:
+        asyncio.run(client.list_models())
+
+    err = exc_info.value
+    assert err.code == "PROXY_ERROR"
+    assert err.status_code == 407
+    assert err.html_category == "proxy_auth"
+    assert "proxy yêu cầu xác thực" in err.html_classification.lower()
+    assert err.content_type == "text/html; charset=utf-8"
+    assert err.final_url == "https://ai-gateway.corp.local/v1/models"
+    assert err.response_headers.get("proxy-authenticate") == 'Basic realm="CorpProxy"'
+    _assert_no_raw_html(err)
+    assert "ERROR: Cache Access Denied" in err.diagnostic
+    assert "407 Proxy Authentication Required" in err.diagnostic
+    assert "proxy yêu cầu xác thực" in err.attempts[0]["detail"].lower()
+
+    dumped = json.dumps(err.to_dict(), ensure_ascii=False)
+    for secret_val in (api_key, proxy_pwd):
+        assert secret_val not in dumped
+
+
+def test_chat_completion_and_streaming_html_and_redirect_responses() -> None:
+    """Chat non-streaming và streaming trả HTML (403/200) hoặc 302 redirect đều parse sạch & phân loại đúng."""
+    api_key = "sk-corp-chat-html-secret-9900"
+
+    # 1. Non-streaming chat trả 403 HTML trang chặn
+    chat_403_html = """<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN"
+    "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html><head><meta charset="utf-8"/><title>Gateway Access Blocked</title>
+<script>alert("secret_chat_js");</script></head>
+<body><h1>Forbidden</h1><p>Chat endpoint blocked by firewall policy.</p></body></html>"""
+
+    client_chat = OpenAICompatibleClient(
+        base_url="https://ai-gateway.corp.local/v1",
+        api_key=api_key,
+        transport=httpx.MockTransport(
+            lambda _req: httpx.Response(
+                403,
+                headers={"Content-Type": "text/html; charset=utf-8"},
+                text=chat_403_html,
+            )
+        ),
+        backoff_base=0.0,
+        env={},
+    )
+    with pytest.raises(AIClientError) as exc_chat:
+        asyncio.run(
+            client_chat.chat_completion(
+                messages=[{"role": "user", "content": "Phân tích OEE"}],
+                model="qwen3.8-flash",
+                stream=False,
+            )
+        )
+    err_chat = exc_chat.value
+    assert err_chat.code == "HTTP_403"
+    assert err_chat.status_code == 403
+    assert err_chat.html_category == "firewall_blocked"
+    assert err_chat.content_type == "text/html; charset=utf-8"
+    assert err_chat.final_url == "https://ai-gateway.corp.local/v1/chat/completions"
+    _assert_no_raw_html(err_chat)
+    assert "secret_chat_js" not in err_chat.diagnostic
+    assert "Gateway Access Blocked" in err_chat.diagnostic
+    assert "Chat endpoint blocked by firewall policy." in err_chat.diagnostic
+    assert api_key not in json.dumps(err_chat.to_dict(), ensure_ascii=False)
+
+    # 2. Streaming chat trả 200 HTML trang đăng nhập SSO (không bị nhầm sang EMPTY_CONTENT)
+    stream_sso_html = """<!DOCTYPE html>
+<html><head><title>Corp SAML SSO Login</title><style>div{display:none}</style></head>
+<body><h2>Sign in required</h2><p>Vui lòng đăng nhập tài khoản SSO công ty.</p></body></html>"""
+
+    client_stream = OpenAICompatibleClient(
+        base_url="https://ai-gateway.corp.local/v1",
+        api_key=api_key,
+        transport=httpx.MockTransport(
+            lambda _req: httpx.Response(
+                200,
+                headers={"Content-Type": "text/html; charset=utf-8"},
+                text=stream_sso_html,
+            )
+        ),
+        backoff_base=0.0,
+        env={},
+    )
+    with pytest.raises(AIClientError) as exc_stream:
+        asyncio.run(
+            client_stream.chat_completion(
+                messages=[{"role": "user", "content": "Phân tích OEE"}],
+                model="qwen3.8-flash",
+                stream=True,
+            )
+        )
+    err_stream = exc_stream.value
+    assert err_stream.code == "INVALID_JSON"
+    assert err_stream.status_code == 200
+    assert err_stream.html_category == "sso_login"
+    assert err_stream.content_type == "text/html; charset=utf-8"
+    assert err_stream.final_url == "https://ai-gateway.corp.local/v1/chat/completions"
+    _assert_no_raw_html(err_stream)
+    assert "Corp SAML SSO Login" in err_stream.diagnostic
+    assert "Vui lòng đăng nhập tài khoản SSO công ty." in err_stream.diagnostic
+    assert api_key not in json.dumps(err_stream.to_dict(), ensure_ascii=False)
+
+    # 3. Streaming chat trả 302 Location tới /oauth2/authorize kèm query token nhạy cảm
+    stream_token = "stream-oauth-secret-12345"
+    stream_calls: list[str] = []
+
+    def stream_302_handler(request: httpx.Request) -> httpx.Response:
+        stream_calls.append(str(request.url))
+        return httpx.Response(
+            302,
+            headers={"Location": f"/oauth2/login?access_token={stream_token}&next=/v1/chat/completions"},
+            text="",
+        )
+
+    client_stream_302 = OpenAICompatibleClient(
+        base_url="https://ai-gateway.corp.local/v1",
+        api_key=api_key,
+        transport=httpx.MockTransport(stream_302_handler),
+        backoff_base=0.0,
+        env={},
+    )
+    with pytest.raises(AIClientError) as exc_s302:
+        asyncio.run(
+            client_stream_302.chat_completion(
+                messages=[{"role": "user", "content": "hi"}],
+                model="qwen3.8-flash",
+                stream=True,
+            )
+        )
+    assert len(stream_calls) == 1
+    err_s302 = exc_s302.value
+    assert err_s302.code == "HTTP_302"
+    assert err_s302.html_category == "sso_login"
+    assert err_s302.final_url.startswith("https://ai-gateway.corp.local/oauth2/login?")
+    dumped_s302 = json.dumps(err_s302.to_dict(), ensure_ascii=False)
+    assert stream_token not in dumped_s302
+    assert api_key not in dumped_s302
+
+
+def test_models_html_403_fallback_chat_ping_succeeds_and_keeps_model() -> None:
+    """/models trả HTML 403 + chat ping JSON thành công -> test_connection & fetch_models ok, giữ model & resolved_base_url."""
+    seen: list[tuple[str, str, dict[str, Any] | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8")) if request.content else None
+        seen.append((request.method, str(request.url), body))
+        if request.url.path.endswith("/models"):
+            return httpx.Response(
+                403,
+                headers={"Content-Type": "text/html; charset=utf-8"},
+                text="<!DOCTYPE html><html><head><title>403 Forbidden</title></head><body>Blocked /models</body></html>",
+            )
+        if request.url.path == "/v1/chat/completions":
+            assert body is not None
+            assert body["model"] == "qwen3.8-flash"
+            assert body["max_tokens"] <= 32
+            assert body["messages"] == [{"role": "user", "content": "ping"}]
+            assert "context_window" not in body
+            return httpx.Response(
+                200,
+                json={"model": "qwen3.8-flash", "choices": [{"message": {"content": "pong"}}]},
+            )
+        return httpx.Response(404, json={"error": {"message": "Not found"}})
+
+    # 1. test_connection với model rỗng -> tự dùng mặc định qwen3.8-flash và lưu resolved_base_url (/v1)
+    client = OpenAICompatibleClient(
+        base_url="https://corp-gw.local",
+        api_key="sk-corp-ping-1234",
+        transport=httpx.MockTransport(handler),
+        backoff_base=0.0,
+        env={},
+    )
+    res = asyncio.run(client.test_connection(model=""))
+    assert res["ok"] is True
+    assert res["models_fallback"] is True
+    assert "/models không dùng được nhưng chat chạy" in res["message"]
+    assert res["models"] == ["qwen3.8-flash"]
+    assert res["selected_model"] == "qwen3.8-flash"
+    assert res["resolved_base_url"] == "https://corp-gw.local/v1"
+    assert client.resolved_base_url == "https://corp-gw.local/v1"
+
+    # 2. Luồng Tải model (fetch_models_with_fallback) với model đang chọn -> không bị chặn, giữ model đang chọn
+    client2 = OpenAICompatibleClient(
+        base_url="https://corp-gw.local/v1",
+        api_key="sk-corp-ping-1234",
+        transport=httpx.MockTransport(
+            lambda req: (
+                httpx.Response(
+                    403,
+                    headers={"Content-Type": "text/html"},
+                    text="<html><title>403 Forbidden</title><body>No list models</body></html>",
+                )
+                if req.url.path.endswith("/models")
+                else httpx.Response(
+                    200,
+                    json={"model": "corp-qwen-250k", "choices": [{"message": {"content": "ok"}}]},
+                )
+            )
+        ),
+        backoff_base=0.0,
+        env={},
+    )
+    fm_res = asyncio.run(client2.fetch_models_with_fallback(model="corp-qwen-250k"))
+    assert fm_res["ok"] is True
+    assert fm_res["models_fallback"] is True
+    assert "/models không dùng được nhưng chat chạy" in fm_res["message"]
+    assert fm_res["models"] == ["corp-qwen-250k"]
+    assert fm_res["resolved_base_url"] == "https://corp-gw.local/v1"
+
+
+def test_models_404_and_redirect_fallback_chat_ping_succeeds() -> None:
+    """/models trả 404 hoặc 302 redirect nhưng chat ping thành công -> test_connection ok."""
+    for status_code, extra_headers in (
+        (404, {"Content-Type": "application/json"}),
+        (302, {"Location": "https://sso.corp.local/login", "Content-Type": "text/html"}),
+    ):
+        def _make_handler(code: int, hdrs: dict[str, str]):
+            def handler(request: httpx.Request) -> httpx.Response:
+                if request.url.path.endswith("/models"):
+                    return httpx.Response(code, headers=hdrs, text='{"error":{"message":"Not Found"}}' if code == 404 else "<html>Redirect</html>")
+                if request.url.path.endswith("/chat/completions"):
+                    body = json.loads(request.content.decode("utf-8"))
+                    assert body["model"] == "my-internal-model"
+                    return httpx.Response(
+                        200,
+                        json={"model": "my-internal-model", "choices": [{"message": {"content": "pong"}}]},
+                    )
+                return httpx.Response(404)
+            return handler
+
+        client = OpenAICompatibleClient(
+            base_url="https://corp-gw.local/v1",
+            api_key="sk-corp-404-1234",
+            transport=httpx.MockTransport(_make_handler(status_code, extra_headers)),
+            backoff_base=0.0,
+            env={},
+        )
+        res = asyncio.run(client.test_connection(model="my-internal-model"))
+        assert res["ok"] is True
+        assert res["models_fallback"] is True
+        assert "/models không dùng được nhưng chat chạy" in res["message"]
+        assert res["models"] == ["my-internal-model"]
+        assert res["resolved_base_url"] == "https://corp-gw.local/v1"
+
+
+def test_models_and_chat_ping_both_fail_reports_combined_diagnostics() -> None:
+    """Cả /models (HTML 403) lẫn chat ping (HTTP 403/500) đều lỗi -> báo lỗi kèm chẩn đoán cả hai và scrub secret."""
+    secret = "sk-both-fail-secret-4242"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(
+                403,
+                headers={"Content-Type": "text/html; charset=utf-8", "Server": "Corp-WAF"},
+                text=f"<!DOCTYPE html><html><head><title>403 Blocked</title></head><body>Models blocked {secret}</body></html>",
+            )
+        return httpx.Response(
+            403,
+            headers={"Content-Type": "application/json", "X-Request-Id": "req-chat-fail-99"},
+            json={"error": {"code": "CHAT_DENIED", "message": f"Chat forbidden for {secret}"}},
+        )
+
+    client = OpenAICompatibleClient(
+        base_url="https://corp-gw.local/v1",
+        api_key=secret,
+        transport=httpx.MockTransport(handler),
+        backoff_base=0.0,
+        env={},
+    )
+    with pytest.raises(AIClientError) as exc_info:
+        asyncio.run(client.test_connection(model="qwen3.8-flash"))
+
+    err = exc_info.value
+    assert err.status_code == 403
+    assert "/models" in err.diagnostic
+    assert "/chat/completions" in err.diagnostic
+    assert "403 Blocked" in err.diagnostic
+    assert "CHAT_DENIED" in err.diagnostic
+    assert "req-chat-fail-99" in err.diagnostic
+    assert len(err.attempts) >= 2
+    assert any(a["url"].endswith("/models") for a in err.attempts)
+    assert any(a["url"].endswith("/chat/completions") for a in err.attempts)
+    dumped = json.dumps(err.to_dict(), ensure_ascii=False)
+    assert secret not in dumped
+
+
+def test_reasoning_effort_payload_and_400_retry_fallback_non_stream_and_stream() -> None:
+    """Gửi reasoning_effort (mặc định medium), không gửi context_window; provider 400 từ chối -> bỏ và retry đúng 1 lần."""
+    # 1. Non-stream: gửi reasoning_effort='medium' thành công ngay, không gửi context_window
+    ok_bodies: list[dict[str, Any]] = []
+
+    def handler_ok(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        ok_bodies.append(body)
+        return httpx.Response(
+            200,
+            json={"model": body["model"], "choices": [{"message": {"content": "OK reasoning"}}]},
+        )
+
+    client_ok = OpenAICompatibleClient(
+        base_url="https://mock.local/v1",
+        api_key="sk-test-re-1234",
+        context_window=250000,
+        reasoning_effort="medium",
+        transport=httpx.MockTransport(handler_ok),
+        backoff_base=0.0,
+        env={},
+    )
+    assert client_ok.context_window == 250000
+    assert client_ok.reasoning_effort == "medium"
+    res_ok = asyncio.run(
+        client_ok.chat_completion(
+            messages=[{"role": "user", "content": "hello"}],
+            model="qwen3.8-flash",
+        )
+    )
+    assert len(ok_bodies) == 1
+    assert ok_bodies[0]["reasoning_effort"] == "medium"
+    assert "context_window" not in ok_bodies[0]
+    assert res_ok.reasoning_effort_fallback is False
+
+    # 2. Non-stream: provider 400 từ chối reasoning_effort -> retry 1 lần không có reasoning_effort thành công
+    retry_bodies: list[dict[str, Any]] = []
+
+    def handler_reject_re(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        retry_bodies.append(body)
+        if "reasoning_effort" in body:
+            return httpx.Response(
+                400,
+                json={"error": {"message": "Unsupported parameter: 'reasoning_effort' is not supported by this model"}},
+            )
+        return httpx.Response(
+            200,
+            json={"model": body["model"], "choices": [{"message": {"content": "OK without reasoning_effort"}}]},
+        )
+
+    client_fb = OpenAICompatibleClient(
+        base_url="https://mock.local/v1",
+        api_key="sk-test-re-1234",
+        reasoning_effort="medium",
+        transport=httpx.MockTransport(handler_reject_re),
+        backoff_base=0.0,
+        env={},
+    )
+    res_fb = asyncio.run(
+        client_fb.chat_completion(
+            messages=[{"role": "user", "content": "hello"}],
+            model="qwen3.8-flash",
+        )
+    )
+    assert len(retry_bodies) == 2
+    assert retry_bodies[0].get("reasoning_effort") == "medium"
+    assert "reasoning_effort" not in retry_bodies[1]
+    assert res_fb.content == "OK without reasoning_effort"
+    assert res_fb.reasoning_effort_fallback is True
+    assert client_fb.last_reasoning_effort_fallback is True
+
+    # 3. Stream: gửi reasoning_effort='high', provider 422 từ chối -> retry 1 lần không có reasoning_effort thành công
+    stream_bodies: list[dict[str, Any]] = []
+
+    def handler_stream_reject_re(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        stream_bodies.append(body)
+        if "reasoning_effort" in body:
+            return httpx.Response(
+                422,
+                json={"error": {"message": "Extra inputs are not permitted: reasoning_effort"}},
+            )
+        sse_body = (
+            'data: {"model":"qwen3.8-flash","choices":[{"delta":{"content":"Stream OK"}}]}\n\n'
+            "data: [DONE]\n\n"
+        )
+        return httpx.Response(200, text=sse_body, headers={"content-type": "text/event-stream"})
+
+    client_stream = OpenAICompatibleClient(
+        base_url="https://mock.local/v1",
+        api_key="sk-test-re-1234",
+        reasoning_effort="high",
+        transport=httpx.MockTransport(handler_stream_reject_re),
+        backoff_base=0.0,
+        env={},
+    )
+    res_s = asyncio.run(
+        client_stream.chat_completion(
+            messages=[{"role": "user", "content": "stream"}],
+            model="qwen3.8-flash",
+            stream=True,
+        )
+    )
+    assert len(stream_bodies) == 2
+    assert stream_bodies[0].get("reasoning_effort") == "high"
+    assert "reasoning_effort" not in stream_bodies[1]
+    assert "context_window" not in stream_bodies[0]
+    assert res_s.content == "Stream OK"
+    assert res_s.reasoning_effort_fallback is True
+
+
+def test_cline_compatible_headers_no_default_extra_headers_and_context_warning() -> None:
+    """So khớp Cline/OpenAI SDK: UA chuẩn python-httpx (không UA riêng dễ bị WAF chặn), không gửi header phụ mặc định."""
+    assert USER_AGENT.startswith("python-httpx/")
+    assert "IndustrialReportStudio" not in USER_AGENT
+
+    seen_headers: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_headers.append({k.lower(): v for k, v in request.headers.items()})
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "qwen3.8-flash"}]})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    client = OpenAICompatibleClient(
+        base_url="https://corp-gw.local/v1",
+        api_key="sk-cline-align-1234",
+        transport=httpx.MockTransport(handler),
+        backoff_base=0.0,
+        env={},
+    )
+    asyncio.run(client.list_models())
+    asyncio.run(client.chat_completion(messages=[{"role": "user", "content": "hi"}], model="qwen3.8-flash"))
+
+    assert len(seen_headers) == 2
+    for hdrs in seen_headers:
+        assert hdrs["user-agent"] == USER_AGENT
+        assert hdrs["accept"] == "application/json"
+        assert hdrs["authorization"] == "Bearer sk-cline-align-1234"
+        # Không tự gửi X-Stainless-* hay header phụ mặc định
+        assert not any(k.startswith("x-stainless") for k in hdrs)
+        assert "http-referer" not in hdrs
+        assert "x-title" not in hdrs
+
+    # Context window làm ngưỡng cảnh báo trong estimate_run_tokens
+    from app.token_budget import estimate_run_tokens
+
+    big_text = "OEE line A đạt 84.2% tuần 46. " * 2500
+    est = estimate_run_tokens(free_text=big_text, context_window=4096)
+    assert est["context_window"] == 4096
+    assert est["exceeds_context_window"] is True
+    assert any("Context Window" in w for w in est["warnings"])
+
+
+def test_bridge_and_qml_models_403_chat_ping_fallback_and_context_reasoning_ui(tmp_path: Path, monkeypatch) -> None:
+    """Bridge + QML: /models HTML 403 + chat ok không chặn dùng app; lưu resolved_base_url, context_window, reasoning_effort."""
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    os.environ["QT_QUICK_BACKEND"] = "software"
+
+    cfg_dir = tmp_path / "irs_bridge_fallback"
+    cfg_path = cfg_dir / "config.json"
+    monkeypatch.setenv("IRS_CONFIG_DIR", str(cfg_dir))
+    monkeypatch.setenv("IRS_CONFIG_PATH", str(cfg_path))
+    monkeypatch.delenv("IRS_API_KEY", raising=False)
+
+    from PySide6.QtCore import QCoreApplication, QObject
+    from PySide6.QtGui import QGuiApplication
+
+    from app.ui.bridge import StudioBridge
+    from app.ui.desktop import create_desktop_engine
+
+    _app = QGuiApplication.instance() or QGuiApplication([])
+    bridge = StudioBridge()
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/models"):
+            return httpx.Response(
+                403,
+                headers={"Content-Type": "text/html; charset=utf-8"},
+                text="<html><head><title>403 Forbidden</title></head><body>Models endpoint disabled</body></html>",
+            )
+        if req.url.path == "/v1/chat/completions":
+            body = json.loads(req.content.decode("utf-8"))
+            assert body.get("reasoning_effort") == "high"
+            assert "context_window" not in body
+            return httpx.Response(
+                200,
+                json={"model": body["model"], "choices": [{"message": {"content": "pong"}}]},
+            )
+        return httpx.Response(404)
+
+    bridge.set_mock_transport(httpx.MockTransport(handler))
+    bridge.fetchModelsWithConfig(
+        json.dumps(
+            {
+                "base_url": "https://corp-gw.local",
+                "api_key": "sk-bridge-fallback-9999",
+                "model": "",
+                "context_window": 180000,
+                "reasoning_effort": "high",
+            }
+        )
+    )
+    deadline = time.time() + 5.0
+    while bridge.isApiBusy and time.time() < deadline:
+        QCoreApplication.processEvents()
+        time.sleep(0.01)
+    QCoreApplication.processEvents()
+
+    assert bridge.apiDiagnostic == ""
+    assert "/models không dùng được nhưng chat chạy" in bridge.statusMessage
+    assert "qwen3.8-flash" in bridge.availableModels
+    reloaded = load_config(cfg_path)
+    assert reloaded.base_url == "https://corp-gw.local/v1"
+    assert reloaded.model == "qwen3.8-flash"
+    assert reloaded.context_window == 180000
+    assert reloaded.reasoning_effort == "high"
+
+    # Kiểm tra QML SettingsDrawer hiện đúng 2 control mới
+    engine, _ = create_desktop_engine(bridge=bridge)
+    root = engine.rootObjects()[0]
+    drawer = root.findChild(QObject, "settingsDrawer")
+    assert drawer is not None
+    drawer.open()
+    drawer.setProperty("activeSection", 2)
+    QCoreApplication.processEvents()
+
+    cw_field = drawer.findChild(QObject, "apiContextWindowField")
+    re_seg = drawer.findChild(QObject, "apiReasoningEffortSegmented")
+    assert cw_field is not None
+    assert re_seg is not None
+    assert cw_field.property("text") == "180000"
+    assert drawer.property("reasoningEffortSelected") == "high"
+
+    engine.deleteLater()
+    QCoreApplication.processEvents()

@@ -260,6 +260,7 @@ def estimate_run_tokens(
     slide_count: int = 8,
     optimization_mode: str = "balanced",
     budget: Optional[BudgetConfig] = None,
+    context_window: int = 0,
 ) -> dict[str, Any]:
     """
     Ước tính token trước khi chạy tách theo từng nguồn tham chiếu + prompt hệ thống/skill + tổng.
@@ -331,6 +332,17 @@ def estimate_run_tokens(
     warnings: list[str] = []
     exceeds_input = bool(cfg.max_input_tokens > 0 and total_estimated_input > cfg.max_input_tokens)
     exceeds_total = bool(cfg.total_budget_tokens > 0 and total_estimated > cfg.total_budget_tokens)
+    eff_context_window = max(0, int(context_window or 0))
+    exceeds_context_window = bool(eff_context_window > 0 and single_call_input > eff_context_window)
+
+    if exceeds_context_window:
+        warnings.append(
+            f"Ước tính token 1 lượt gọi (~{single_call_input:,}) vượt Context Window ({eff_context_window:,})."
+        )
+    elif eff_context_window > 0 and single_call_input >= int(eff_context_window * cfg.warn_ratio):
+        warnings.append(
+            f"Ước tính token 1 lượt gọi (~{single_call_input:,}) sắp chạm Context Window ({eff_context_window:,})."
+        )
 
     if exceeds_input:
         warnings.append(
@@ -375,6 +387,8 @@ def estimate_run_tokens(
         "max_input_tokens": cfg.max_input_tokens,
         "max_output_tokens": cfg.max_output_tokens,
         "total_budget_tokens": cfg.total_budget_tokens,
+        "context_window": eff_context_window,
+        "exceeds_context_window": exceeds_context_window,
         "exceeds_input_cap": exceeds_input,
         "exceeds_total_budget": exceeds_total,
         "exceeds_budget": exceeds_input or exceeds_total,

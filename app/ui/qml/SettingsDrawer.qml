@@ -25,13 +25,29 @@ Dialog {
     property bool showExtractionDetails: true
     property string lastSyncedBaseUrl: ""
     property string lastSyncedModel: ""
+    property string lastSyncedContextWindow: "250000"
+    property string lastSyncedReasoningEffort: "medium"
     property string lastSyncedProxyMode: "system"
     property string lastSyncedProxyUrl: ""
     property string lastSyncedNoProxy: ""
     property string lastSyncedCaBundle: ""
     property bool lastSyncedVerifySsl: true
     property string proxyModeSelected: "system"
+    property string reasoningEffortSelected: "medium"
     property bool verifySslEnabled: true
+
+    function reasoningEffortToIndex(effort) {
+        var e = String(effort || "medium").toLowerCase()
+        if (e === "low") return 0
+        if (e === "high") return 2
+        return 1
+    }
+
+    function indexToReasoningEffort(idx) {
+        if (idx === 0) return "low"
+        if (idx === 2) return "high"
+        return "medium"
+    }
 
     function proxyModeToIndex(mode) {
         var m = String(mode || "system").toLowerCase()
@@ -54,6 +70,8 @@ Dialog {
             cheap_model: cheapModelIn.text,
             temperature: studio.appConfig.temperature || 0.25,
             max_tokens: studio.appConfig.max_tokens || 4096,
+            context_window: parseInt(contextWindowIn.text) || studio.appConfig.context_window || 250000,
+            reasoning_effort: dlg.reasoningEffortSelected,
             proxy_mode: dlg.proxyModeSelected,
             proxy_url: proxyUrlIn.text,
             no_proxy: noProxyIn.text,
@@ -67,6 +85,8 @@ Dialog {
         var cfg = studio.appConfig || ({})
         var cfgBase = cfg.base_url || ""
         var cfgModel = cfg.model || ""
+        var cfgContextWindow = String(cfg.context_window || 250000)
+        var cfgReasoningEffort = String(cfg.reasoning_effort || "medium").toLowerCase()
         var cfgProxyMode = cfg.proxy_mode || "system"
         var cfgProxyUrl = cfg.proxy_url || ""
         var cfgNoProxy = cfg.no_proxy || ""
@@ -80,6 +100,14 @@ Dialog {
         if (force || cfgModel !== dlg.lastSyncedModel) {
             modelIn.text = cfgModel || "qwen3.8-flash"
             dlg.lastSyncedModel = cfgModel
+        }
+        if (force || cfgContextWindow !== dlg.lastSyncedContextWindow) {
+            contextWindowIn.text = cfgContextWindow
+            dlg.lastSyncedContextWindow = cfgContextWindow
+        }
+        if (force || cfgReasoningEffort !== dlg.lastSyncedReasoningEffort) {
+            dlg.reasoningEffortSelected = cfgReasoningEffort
+            dlg.lastSyncedReasoningEffort = cfgReasoningEffort
         }
         if (force || cfgProxyMode !== dlg.lastSyncedProxyMode) {
             dlg.proxyModeSelected = cfgProxyMode
@@ -1512,6 +1540,39 @@ Dialog {
                                 monospace: true; fontSize: 11
                                 text: studio.appConfig.cheap_model || ""
                                 placeholderText: "VD: qwen-turbo (trống = dùng model chính)"
+                            }
+
+                            Text {
+                                text: "Context Window (token · mặc định 250000 — ngưỡng cảnh báo cục bộ)"
+                                color: studio.palette.textSecondary
+                                font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium
+                            }
+                            Text {
+                                text: "Reasoning Effort (mặc định medium — tự bỏ nếu provider không hỗ trợ)"
+                                color: studio.palette.textSecondary
+                                font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium
+                            }
+
+                            StudioTextField {
+                                id: contextWindowIn
+                                objectName: "apiContextWindowField"
+                                Layout.fillWidth: true
+                                implicitHeight: 30
+                                monospace: true; fontSize: 11
+                                text: String(studio.appConfig.context_window || 250000)
+                                placeholderText: "250000"
+                            }
+
+                            StudioSegmented {
+                                id: reasoningEffortSegmented
+                                objectName: "apiReasoningEffortSegmented"
+                                Layout.fillWidth: true
+                                compact: true
+                                items: ["low", "medium", "high"]
+                                currentIndex: dlg.reasoningEffortToIndex(dlg.reasoningEffortSelected)
+                                onActivated: function(idx) {
+                                    dlg.reasoningEffortSelected = dlg.indexToReasoningEffort(idx)
+                                }
                             }
                         }
                     }

@@ -222,18 +222,10 @@ class ApiActionWorker(QThread):
                 res = loop.run_until_complete(self._client.test_connection(model=self._model))
                 self.finishedOk.emit(self._action, json.dumps(res, ensure_ascii=False))
             elif self._action == "list_models":
-                models, latency_ms = loop.run_until_complete(self._client.list_models())
+                res = loop.run_until_complete(self._client.fetch_models_with_fallback(model=self._model))
                 self.finishedOk.emit(
                     self._action,
-                    json.dumps(
-                        {
-                            "models": models,
-                            "latency_ms": latency_ms,
-                            "base_url": self._client.resolved_base_url,
-                            "resolved_base_url": self._client.resolved_base_url,
-                        },
-                        ensure_ascii=False,
-                    ),
+                    json.dumps(res, ensure_ascii=False),
                 )
         except AIClientError as err:
             self.failed.emit(self._action, json.dumps(err.to_dict(), ensure_ascii=False))

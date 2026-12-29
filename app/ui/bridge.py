@@ -20,8 +20,14 @@ from app.ai_client import (
 )
 from app.config import (
     API_PROVIDER_PRESETS,
+    DEFAULT_CONTEXT_WINDOW,
+    DEFAULT_MODEL,
+    DEFAULT_REASONING_EFFORT,
+    MAX_CONTEXT_WINDOW,
+    MIN_CONTEXT_WINDOW,
     PRIVACY_NOTICE,
     SUGGESTED_MODELS,
+    VALID_REASONING_EFFORTS,
     load_config,
     mask_proxy_url,
     save_config,
@@ -480,6 +486,8 @@ class StudioBridge(QObject):
             ca_bundle_path=self._config.ca_bundle_path,
             verify_ssl=self._config.verify_ssl,
             extra_headers=self._config.extra_headers,
+            context_window=self._config.context_window,
+            reasoning_effort=self._config.reasoning_effort,
         )
 
     def _push_undo(self) -> None:
@@ -526,7 +534,13 @@ class StudioBridge(QObject):
         extra_text = " ".join(
             str(meta.get(k) or "") for k in ("title", "objective", "audience", "edit_instructions")
         )
-        chunk_rep = build_reference_chunks(refs, free_text=free_text, prefer_compact_kpi=True)
+        ctx_warn = max(4096, int(self._config.context_window * 0.8))
+        chunk_rep = build_reference_chunks(
+            refs,
+            free_text=free_text,
+            context_warn_tokens=ctx_warn,
+            prefer_compact_kpi=True,
+        )
         est = estimate_run_tokens(
             references=refs,
             free_text=free_text,
@@ -534,6 +548,7 @@ class StudioBridge(QObject):
             slide_count=slide_count,
             optimization_mode=opt_mode,
             budget=self._budget_cfg,
+            context_window=self._config.context_window,
         )
         est["chunk_count"] = chunk_rep.chunk_count
         est["total_chars"] = chunk_rep.total_chars
@@ -981,6 +996,8 @@ class StudioBridge(QObject):
         ca_bundle_path: Optional[str] = None,
         verify_ssl: Optional[bool] = None,
         extra_headers_json: Optional[str] = None,
+        context_window: Optional[Any] = None,
+        reasoning_effort: Optional[str] = None,
     ) -> tuple[OpenAICompatibleClient, dict[str, Any]]:
         """Tạo client từ giá trị người dùng đang gõ trên UI (fallback về cấu hình đã lưu khi trống/mask)."""
         raw_base = (base_url or "").strip() or self._config.base_url
@@ -1043,6 +1060,24 @@ class StudioBridge(QObject):
                     ) from exc
                 save_extra_headers = dict(eff_extra_headers)
 
+        if context_window is None or str(context_window).strip() == "":
+            eff_context_window = self._config.context_window
+            save_context_window: Optional[int] = None
+        else:
+            try:
+                eff_context_window = max(MIN_CONTEXT_WINDOW, min(MAX_CONTEXT_WINDOW, int(context_window)))
+            except (TypeError, ValueError):
+                eff_context_window = self._config.context_window
+            save_context_window = eff_context_window
+
+        if reasoning_effort is None or not str(reasoning_effort).strip():
+            eff_reasoning_effort = self._config.reasoning_effort
+            save_reasoning_effort: Optional[str] = None
+        else:
+            re_clean = str(reasoning_effort).strip().lower()
+            eff_reasoning_effort = re_clean if re_clean in VALID_REASONING_EFFORTS else self._config.reasoning_effort
+            save_reasoning_effort = eff_reasoning_effort
+
         client = OpenAICompatibleClient(
             base_url=raw_base,
             api_key=effective_key,
@@ -1055,12 +1090,16 @@ class StudioBridge(QObject):
             ca_bundle_path=eff_ca_bundle,
             verify_ssl=eff_verify_ssl,
             extra_headers=eff_extra_headers,
+            context_window=eff_context_window,
+            reasoning_effort=eff_reasoning_effort,
         )
         pending: dict[str, Any] = {
             "base_url": client.base_url,
             "api_key": save_key,
             "model": raw_model,
             "cheap_model": cheap_model if cheap_model is not None else None,
+            "context_window": save_context_window,
+            "reasoning_effort": save_reasoning_effort,
             "proxy_mode": eff_proxy_mode,
             "proxy_url": save_proxy_url,
             "effective_proxy_url": eff_proxy_url,
@@ -1136,6 +1175,8 @@ class StudioBridge(QObject):
                 cheap_model=raw.get("cheap_model"),
                 temperature=raw.get("temperature"),
                 max_tokens=raw.get("max_tokens"),
+                context_window=raw.get("context_window"),
+                reasoning_effort=raw.get("reasoning_effort"),
                 proxy_mode=proxy_mode,
                 proxy_url=proxy_url_raw if proxy_url_raw is not None else None,
                 no_proxy=raw.get("no_proxy"),
@@ -1156,7 +1197,8 @@ class StudioBridge(QObject):
         if self._config.model and self._config.model not in self._available_models:
             self._available_models.insert(0, self._config.model)
         self.configChanged.emit()
-        self._set_status("Đã lưu cấu hình API, Proxy, CA/SSL và Header phụ ngoài repo (chmod 600).")
+        self._recompute_token_estimate()
+        self._set_status("Đã lưu cấu hình API, Context Window, Reasoning Effort, Proxy, CA/SSL và Header phụ ngoài repo (chmod 600).")
         self.toastEmitted.emit("ok", "Đã lưu cấu hình API & mạng cục bộ.")
 
     @Slot()
@@ -1194,6 +1236,8 @@ class StudioBridge(QObject):
                 ca_bundle_path=raw.get("ca_bundle_path"),
                 verify_ssl=raw.get("verify_ssl"),
                 extra_headers_json=raw.get("extra_headers_json"),
+                context_window=raw.get("context_window"),
+                reasoning_effort=raw.get("reasoning_effort"),
             )
         except AIClientError as err:
             self._on_api_action_failed(action, json.dumps(err.to_dict(), ensure_ascii=False))
@@ -1207,14 +1251,13 @@ class StudioBridge(QObject):
         self._last_api_diagnostic = ""
         self._pending_api_save = pending
         self._api_busy = True
+        target_model = pending.get("model") or self._config.model or DEFAULT_MODEL
         if action == "test_connection":
             self._connection_status = "Đang kiểm tra..."
             self.statusChanged.emit()
-            target_model = pending.get("model") or self._config.model
         else:
             self._connection_status = "Đang tải danh sách model..."
-            self._set_status("Đang tải danh sách model từ /models...")
-            target_model = pending.get("model") or ""
+            self._set_status("Đang tải danh sách model từ /models (tự fallback chat ping nếu /models bị chặn)...")
         self._api_worker = ApiActionWorker(action, client, target_model, self)
         self._api_worker.finishedOk.connect(self._on_api_action_ok)
         self._api_worker.failed.connect(self._on_api_action_failed)
@@ -1315,7 +1358,12 @@ class StudioBridge(QObject):
         self._api_busy = True
         self._connection_status = "Đang tải danh sách model..."
         self._set_status("Đang tải danh sách model từ /models...")
-        self._api_worker = ApiActionWorker("list_models", client, pending.get("model") or "", self)
+        self._api_worker = ApiActionWorker(
+            "list_models",
+            client,
+            pending.get("model") or self._config.model or DEFAULT_MODEL,
+            self,
+        )
         self._api_worker.finishedOk.connect(self._on_api_action_ok)
         self._api_worker.failed.connect(self._on_api_action_failed)
         self._api_worker.start()
@@ -1351,22 +1399,27 @@ class StudioBridge(QObject):
             or self._config.base_url
         )
         models = [str(m) for m in (data.get("models") or data.get("models_preview") or []) if str(m).strip()]
+        models_fallback = bool(data.get("models_fallback", False))
 
-        # Tự lưu cấu hình với endpoint chuẩn hóa + proxy/CA/SSL/headers đã thành công
+        # Tự lưu cấu hình với endpoint chuẩn hóa + proxy/CA/SSL/headers/context/reasoning đã thành công
         chosen_model = str(pending.get("model") or "").strip()
         if not chosen_model:
-            if self._config.model and (not models or self._config.model in models):
+            if models_fallback and data.get("selected_model"):
+                chosen_model = str(data["selected_model"]).strip()
+            elif self._config.model and (not models or self._config.model in models):
                 chosen_model = self._config.model
             elif models:
                 chosen_model = models[0]
             else:
-                chosen_model = self._config.model
+                chosen_model = self._config.model or DEFAULT_MODEL
 
         self._config = save_config(
             base_url=resolved_base,
             api_key=pending.get("api_key"),
             model=chosen_model or None,
             cheap_model=pending.get("cheap_model"),
+            context_window=pending.get("context_window"),
+            reasoning_effort=pending.get("reasoning_effort"),
             proxy_mode=pending.get("proxy_mode"),
             proxy_url=pending.get("proxy_url"),
             no_proxy=pending.get("no_proxy"),
@@ -1377,23 +1430,38 @@ class StudioBridge(QObject):
         self._last_api_error = {}
         self._last_api_diagnostic = ""
 
-        if models:
+        if models_fallback:
+            keep_list = [m for m in ([self._config.model] + models + list(self._available_models)) if m]
+            self._available_models = list(dict.fromkeys(keep_list))
+        elif models:
             merged = list(dict.fromkeys(([self._config.model] if self._config.model in models else []) + models))
             if self._config.model and self._config.model not in merged:
                 merged.insert(0, self._config.model)
             self._available_models = [m for m in merged if m]
 
+        self._recompute_token_estimate()
+
         if action == "test_connection":
-            self._connection_status = f"Đã kết nối ({data.get('latency_ms', 0)} ms · {len(models)} model)"
+            if models_fallback:
+                self._connection_status = f"Đã kết nối (chat ping · {data.get('latency_ms', 0)} ms)"
+            else:
+                self._connection_status = f"Đã kết nối ({data.get('latency_ms', 0)} ms · {len(models)} model)"
             self.configChanged.emit()
             msg = str(data.get("message") or "Kết nối thành công.")
             self._set_status(f"{msg} Endpoint: {resolved_base}")
             self.toastEmitted.emit("ok", msg)
         elif action == "list_models":
-            self._connection_status = f"Đã tải {len(models)} model ({data.get('latency_ms', 0)} ms)"
-            self.configChanged.emit()
-            self._set_status(f"Đã tải {len(models)} model từ {resolved_base} (đã tự lưu cấu hình).")
-            self.toastEmitted.emit("ok", f"Tải thành công {len(models)} model và đã tự lưu cấu hình.")
+            if models_fallback:
+                self._connection_status = f"Đã kết nối (chat ping · {data.get('latency_ms', 0)} ms)"
+                self.configChanged.emit()
+                msg = str(data.get("message") or "Endpoint /models không dùng được nhưng chat chạy.")
+                self._set_status(f"{msg} Endpoint: {resolved_base}")
+                self.toastEmitted.emit("ok", msg)
+            else:
+                self._connection_status = f"Đã tải {len(models)} model ({data.get('latency_ms', 0)} ms)"
+                self.configChanged.emit()
+                self._set_status(f"Đã tải {len(models)} model từ {resolved_base} (đã tự lưu cấu hình).")
+                self.toastEmitted.emit("ok", f"Tải thành công {len(models)} model và đã tự lưu cấu hình.")
 
     def _on_api_action_failed(self, action: str, error_json: str) -> None:
         self._api_busy = False

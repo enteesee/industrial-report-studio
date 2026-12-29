@@ -16,6 +16,11 @@ DEFAULT_BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 DEFAULT_MODEL = "qwen3.8-flash"
 DEFAULT_TEMPERATURE = 0.25
 DEFAULT_MAX_TOKENS = 4096
+DEFAULT_CONTEXT_WINDOW = 250000
+MIN_CONTEXT_WINDOW = 4096
+MAX_CONTEXT_WINDOW = 2_000_000
+DEFAULT_REASONING_EFFORT = "medium"  # low | medium | high
+VALID_REASONING_EFFORTS = ("low", "medium", "high")
 DEFAULT_TIMEOUT_SECONDS = 90.0
 DEFAULT_OPTIMIZATION_MODE = "balanced"  # economy | balanced | quality
 DEFAULT_CREATIVITY_LEVEL = "balanced"   # strict | balanced | creative
@@ -348,6 +353,8 @@ class AppConfig:
     cheap_model: str = ""  # Model phụ giá rẻ tùy chọn cho model routing (SPEC 14)
     temperature: float = DEFAULT_TEMPERATURE
     max_tokens: int = DEFAULT_MAX_TOKENS
+    context_window: int = DEFAULT_CONTEXT_WINDOW
+    reasoning_effort: str = DEFAULT_REASONING_EFFORT
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
     api_key_source: str = "none"  # "config" | "env" | "none"
     proxy_mode: str = DEFAULT_PROXY_MODE  # "system" | "manual" | "off"
@@ -374,6 +381,8 @@ class AppConfig:
             "cheap_model": self.cheap_model,
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
+            "context_window": self.context_window,
+            "reasoning_effort": self.reasoning_effort,
             "timeout_seconds": self.timeout_seconds,
             "has_api_key": has_key,
             "api_key_masked": mask_api_key(self.api_key) if has_key else "",
@@ -454,6 +463,22 @@ def load_config(config_path: Optional[Path] = None) -> AppConfig:
         max_tokens = DEFAULT_MAX_TOKENS
     max_tokens = max(256, min(32768, max_tokens))
 
+    raw_context = data.get("context_window")
+    if raw_context is None:
+        raw_context = os.environ.get("IRS_CONTEXT_WINDOW")
+    try:
+        context_window = int(raw_context) if raw_context not in (None, "") else DEFAULT_CONTEXT_WINDOW
+    except (TypeError, ValueError):
+        context_window = DEFAULT_CONTEXT_WINDOW
+    context_window = max(MIN_CONTEXT_WINDOW, min(MAX_CONTEXT_WINDOW, context_window))
+
+    raw_reasoning = data.get("reasoning_effort")
+    if raw_reasoning is None:
+        raw_reasoning = os.environ.get("IRS_REASONING_EFFORT")
+    reasoning_effort = str(raw_reasoning or DEFAULT_REASONING_EFFORT).strip().lower()
+    if reasoning_effort not in VALID_REASONING_EFFORTS:
+        reasoning_effort = DEFAULT_REASONING_EFFORT
+
     try:
         timeout_seconds = float(data.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS))
     except (TypeError, ValueError):
@@ -505,6 +530,8 @@ def load_config(config_path: Optional[Path] = None) -> AppConfig:
         cheap_model=cheap_model,
         temperature=temperature,
         max_tokens=max_tokens,
+        context_window=context_window,
+        reasoning_effort=reasoning_effort,
         timeout_seconds=timeout_seconds,
         api_key_source=key_source,
         proxy_mode=proxy_mode,
@@ -531,6 +558,8 @@ def save_config(
     cheap_model: Optional[str] = None,
     temperature: Optional[float] = None,
     max_tokens: Optional[int] = None,
+    context_window: Optional[int] = None,
+    reasoning_effort: Optional[str] = None,
     timeout_seconds: Optional[float] = None,
     proxy_mode: Optional[str] = None,
     proxy_url: Optional[str] = None,
@@ -613,6 +642,18 @@ def save_config(
 
     new_temp = current.temperature if temperature is None else max(0.0, min(2.0, float(temperature)))
     new_max_tokens = current.max_tokens if max_tokens is None else max(256, min(32768, int(max_tokens)))
+    if context_window is None:
+        new_context_window = current.context_window
+    else:
+        try:
+            new_context_window = max(MIN_CONTEXT_WINDOW, min(MAX_CONTEXT_WINDOW, int(context_window)))
+        except (TypeError, ValueError):
+            new_context_window = current.context_window
+    new_reasoning_effort = (
+        reasoning_effort.strip().lower()
+        if isinstance(reasoning_effort, str) and reasoning_effort.strip().lower() in VALID_REASONING_EFFORTS
+        else current.reasoning_effort
+    )
     new_timeout = (
         current.timeout_seconds
         if timeout_seconds is None
@@ -649,6 +690,8 @@ def save_config(
         "cheap_model": new_cheap_model,
         "temperature": new_temp,
         "max_tokens": new_max_tokens,
+        "context_window": new_context_window,
+        "reasoning_effort": new_reasoning_effort,
         "timeout_seconds": new_timeout,
         "proxy_mode": new_proxy_mode,
         "proxy_url": stored_proxy,

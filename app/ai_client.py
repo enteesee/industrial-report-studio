@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import fnmatch
+import html as html_lib
 import ipaddress
 import json
 import os
@@ -14,15 +15,22 @@ import sys
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Callable, Optional
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 
 from app.config import (
+    DEFAULT_CONTEXT_WINDOW,
+    DEFAULT_MODEL,
     DEFAULT_PROXY_MODE,
+    DEFAULT_REASONING_EFFORT,
+    MAX_CONTEXT_WINDOW,
+    MIN_CONTEXT_WINDOW,
     VALID_PROXY_MODES,
+    VALID_REASONING_EFFORTS,
     sanitize_proxy_url,
     scrub_secret,
     scrub_url,
@@ -30,7 +38,12 @@ from app.config import (
 )
 from app.token_budget import extract_usage_from_response
 
-USER_AGENT = "IndustrialReportStudio/1.0 (+local desktop)"
+# Tương thích gần với Cline / OpenAI SDK qua WAF/gateway công ty:
+# - OpenAI Python SDK gửi `User-Agent: OpenAI/Python <ver>` (kèm X-Stainless-*), Cline (OpenAI JS SDK) gửi `OpenAI/JS <ver>`.
+# - UA tùy chế cũ (`IndustrialReportStudio/1.0 (+local desktop)`) dễ bị WAF/proxy công ty chặn do chuỗi lạ/dấu ngoặc.
+# - Chọn UA trung thực theo thư viện HTTP thực sự đang gọi (`python-httpx/<ver>`): tương thích WAF tốt hơn,
+#   không giả mạo SDK hay trình duyệt, và KHÔNG gửi bất kỳ header phụ mặc định nào (không X-Stainless-*).
+USER_AGENT = f"python-httpx/{httpx.__version__}"
 
 _ENDPOINT_SUFFIXES = (
     "/chat/completions",
@@ -43,6 +56,7 @@ _VERSION_SUFFIX_RE = re.compile(r"/v\d+(?:beta\d*)?$", re.IGNORECASE)
 _USEFUL_RESPONSE_HEADERS = (
     "server",
     "content-type",
+    "location",
     "x-request-id",
     "request-id",
     "x-correlation-id",
@@ -54,6 +68,56 @@ _USEFUL_RESPONSE_HEADERS = (
     "x-cache",
     "x-kong-upstream-status",
     "x-envoy-upstream-service-time",
+)
+
+_REDIRECT_STATUS_CODES = frozenset({301, 302, 303, 307, 308})
+_REDIRECT_SENSITIVE_QUERY_RE = re.compile(
+    r"([?&](?:api_key|apikey|key|token|access_token|id_token|refresh_token|secret|client_secret|"
+    r"auth|authorization|bearer|jwt|password|passwd|pwd|credential|session|session_id|sid|"
+    r"ticket|code|samlrequest|samlresponse|sig|signature)=)(?!\[REDACTED)([^&#\s\"']+)",
+    re.IGNORECASE,
+)
+
+_HTML_SKIP_TAGS = frozenset({"script", "style", "noscript", "template", "svg"})
+_HTML_BLOCK_TAGS = frozenset({
+    "address", "article", "aside", "blockquote", "br", "dd", "div", "dl", "dt",
+    "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4",
+    "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "p", "pre", "section",
+    "table", "tbody", "td", "tfoot", "th", "thead", "tr", "ul", "label", "button",
+    "option",
+})
+_RAW_HTML_BOILERPLATE_RE = re.compile(
+    r"<!DOCTYPE[^>]*>|<\s*/?\s*(?:html|head|body|meta|script|style|noscript|link|title)\b[^>]*>",
+    re.IGNORECASE,
+)
+
+_PROXY_AUTH_TEXT_RE = re.compile(
+    r"\b(?:proxy\s+authentication\s+required|proxy\s+auth(?:entication|orization)?|cache\s+access\s+denied)\b",
+    re.IGNORECASE,
+)
+_SSO_TEXT_RE = re.compile(
+    r"(?:\b(?:log\s*in|sign\s*in|sign-in|logon|sso|single\s+sign[- ]on|saml|oauth2?|openid|oidc|"
+    r"password|passcode|username|adfs|okta|keycloak|microsoftonline|captive\s+portal)\b|"
+    r"đăng\s+nhập|dang\s+nhap|mật\s+khẩu|mat\s+khau|xác\s+thực\s+người\s+dùng)",
+    re.IGNORECASE,
+)
+_SSO_URL_RE = re.compile(
+    r"(?:^|[/:._\-?&])(login|logon|signin|sign-in|sso|saml|oauth2?|auth|authenticate|"
+    r"adfs|okta|keycloak|cas|dang-nhap)(?:$|[/:._\-?&])",
+    re.IGNORECASE,
+)
+_FIREWALL_TEXT_RE = re.compile(
+    r"(?:\b(?:blocked|access\s+denied|forbidden|firewall|policy|waf|web\s+filter|url\s+filter(?:ing)?|"
+    r"fortiguard|zscaler|palo\s*alto|websense|forcepoint|bluecoat|symantec|sophos|cloudflare|"
+    r"imperva|incapsula|barracuda|request\s+rejected|security\s+violation|denied\s+by|restricted)\b|"
+    r"bị\s+chặn|bi\s+chan|tường\s+lửa|tuong\s+lua|từ\s+chối\s+truy\s+cập|tu\s+choi\s+truy\s+cap|"
+    r"không\s+có\s+quyền|khong\s+co\s+quyen)",
+    re.IGNORECASE,
+)
+_HOMEPAGE_TEXT_RE = re.compile(
+    r"(?:\b(?:welcome|home|homepage|dashboard|portal|documentation|swagger|openapi|index\s+of|getting\s+started)\b|"
+    r"trang\s+chủ|trang\s+chu)",
+    re.IGNORECASE,
 )
 
 _PUBLIC_HOST_KEYWORDS = (
@@ -559,6 +623,457 @@ def resolve_ssl_verify(*, ca_bundle_path: str = "", verify_ssl: bool = True) -> 
     )
 
 
+def _scrub_text_strict(
+    text: str,
+    *,
+    api_key: str = "",
+    proxy_url: str = "",
+    extra_headers: Optional[dict[str, str]] = None,
+) -> str:
+    """Scrub toàn diện: API key, mật khẩu proxy, giá trị header phụ, Bearer token và query nhạy cảm."""
+    if not text:
+        return ""
+    cleaned = scrub_secret(text, api_key, proxy_url=proxy_url, extra_headers=extra_headers)
+    cleaned = _REDIRECT_SENSITIVE_QUERY_RE.sub(r"\1[REDACTED_SECRET]", cleaned)
+    return scrub_secret(cleaned, api_key, proxy_url=proxy_url, extra_headers=extra_headers)
+
+
+def _scrub_redirect_url(
+    url: str,
+    *,
+    api_key: str = "",
+    proxy_url: str = "",
+    extra_headers: Optional[dict[str, str]] = None,
+) -> str:
+    """Scrub URL / đích Location redirect: che userinfo, bí mật và mọi tham số query nhạy cảm."""
+    if not url:
+        return ""
+    safe = scrub_url(url, api_key, proxy_url=proxy_url, extra_headers=extra_headers)
+    safe = _REDIRECT_SENSITIVE_QUERY_RE.sub(r"\1[REDACTED_SECRET]", safe)
+    return scrub_secret(safe, api_key, proxy_url=proxy_url, extra_headers=extra_headers)
+
+
+def _safe_response_text(response: httpx.Response) -> str:
+    try:
+        return response.text or ""
+    except Exception:
+        return ""
+
+
+def _get_response_url(response: httpx.Response, fallback_url: str = "") -> str:
+    try:
+        if response.request is not None and response.url is not None:
+            return str(response.url)
+    except RuntimeError:
+        pass
+    return fallback_url
+
+
+def _is_redirect_status(status_code: int) -> bool:
+    return status_code in _REDIRECT_STATUS_CODES or (300 <= status_code < 400)
+
+
+class _HTMLTextExtractor(HTMLParser):
+    """Trích <title> và nội dung văn bản chính của trang HTML bằng stdlib html.parser (bỏ script/style/noscript)."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._skip_stack: list[str] = []
+        self._in_title: bool = False
+        self.title_parts: list[str] = []
+        self.body_parts: list[str] = []
+        self.has_password_input: bool = False
+        self.form_actions: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, Optional[str]]]) -> None:
+        t = (tag or "").lower()
+        if t in _HTML_SKIP_TAGS:
+            self._skip_stack.append(t)
+            return
+        if self._skip_stack:
+            return
+        if t == "title":
+            self._in_title = True
+            return
+        if t == "input":
+            attr_map = {(k or "").lower(): (v or "").lower() for k, v in attrs}
+            if attr_map.get("type") == "password":
+                self.has_password_input = True
+        elif t == "form":
+            for k, v in attrs:
+                if (k or "").lower() == "action" and v:
+                    self.form_actions.append(v.strip())
+        if t in _HTML_BLOCK_TAGS:
+            self.body_parts.append(" ")
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, Optional[str]]]) -> None:
+        t = (tag or "").lower()
+        if self._skip_stack:
+            return
+        if t == "input":
+            attr_map = {(k or "").lower(): (v or "").lower() for k, v in attrs}
+            if attr_map.get("type") == "password":
+                self.has_password_input = True
+        if t in _HTML_BLOCK_TAGS:
+            self.body_parts.append(" ")
+
+    def handle_endtag(self, tag: str) -> None:
+        t = (tag or "").lower()
+        if t in _HTML_SKIP_TAGS and self._skip_stack:
+            for idx in range(len(self._skip_stack) - 1, -1, -1):
+                if self._skip_stack[idx] == t:
+                    del self._skip_stack[idx:]
+                    break
+            return
+        if t == "title":
+            self._in_title = False
+            return
+        if not self._skip_stack and t in _HTML_BLOCK_TAGS:
+            self.body_parts.append(" ")
+
+    def handle_data(self, data: str) -> None:
+        if self._skip_stack or not data:
+            return
+        if self._in_title:
+            self.title_parts.append(data)
+        else:
+            self.body_parts.append(data)
+
+
+def is_html_response(response: httpx.Response, raw_text: Optional[str] = None) -> bool:
+    """Nhận diện phản hồi là trang HTML/XHTML dựa trên Content-Type hoặc cấu trúc mở đầu nội dung."""
+    content_type = (response.headers.get("content-type") or "").lower()
+    if "text/html" in content_type or "application/xhtml" in content_type:
+        return True
+    text = raw_text if raw_text is not None else _safe_response_text(response)
+    stripped = text.lstrip()
+    if not stripped:
+        return False
+    head = stripped[:512].lower()
+    if head.startswith(("<!doctype html", "<!doctype xhtml", "<html", "<head", "<body", "<title")):
+        return True
+    if head.startswith("<?xml") and ("<html" in head or "xhtml" in head or "<!doctype" in head):
+        return True
+    if not head.startswith(("{", "[", "data:")) and re.search(
+        r"<\s*(?:!doctype\b|html\b|head\b|body\b|title\b|meta\b|script\b|style\b)",
+        head,
+    ):
+        return True
+    return False
+
+
+def parse_html_page(raw_html: str, *, max_length: int = 300) -> dict[str, Any]:
+    """
+    Parse tiêu đề (<title>) và nội dung văn bản chính của trang HTML bằng stdlib html.parser:
+    - Bỏ script/style/noscript/template/svg
+    - Giải mã HTML entity, gộp khoảng trắng, cắt gọn ~max_length (~300 ký tự)
+    - Loại bỏ hoàn toàn DOCTYPE/thẻ HTML thô
+    """
+    parser = _HTMLTextExtractor()
+    sample = (raw_html or "")[:262144]
+    try:
+        parser.feed(sample)
+        parser.close()
+    except Exception:
+        pass
+
+    raw_title = html_lib.unescape("".join(parser.title_parts))
+    raw_body = html_lib.unescape("".join(parser.body_parts))
+
+    title = re.sub(r"\s+", " ", _RAW_HTML_BOILERPLATE_RE.sub(" ", raw_title)).strip()
+    body_full = re.sub(r"\s+", " ", _RAW_HTML_BOILERPLATE_RE.sub(" ", raw_body)).strip()
+
+    limit = max(80, int(max_length))
+    title_limit = min(100, limit // 2)
+    title_cut = title[:title_limit].rstrip() + ("…" if len(title) > title_limit else "")
+    body_cut = body_full[:limit].rstrip() + ("…" if len(body_full) > limit else "")
+
+    if title_cut and body_full:
+        if body_full.lower() == title.lower():
+            excerpt = f"Tiêu đề: {title_cut}"
+        else:
+            prefix = f"Tiêu đề: {title_cut} | Nội dung: "
+            rem = max(60, limit - len(prefix))
+            b_part = body_full[:rem].rstrip() + ("…" if len(body_full) > rem else "")
+            excerpt = f"{prefix}{b_part}"
+    elif title_cut:
+        excerpt = f"Tiêu đề: {title_cut}"
+    elif body_cut:
+        excerpt = body_cut
+    else:
+        excerpt = "(trang HTML không có nội dung văn bản hiển thị)"
+
+    return {
+        "title": title_cut,
+        "body_text": body_cut,
+        "body_full": body_full[:2000],
+        "excerpt": excerpt,
+        "has_password_input": parser.has_password_input,
+        "form_actions": parser.form_actions[:5],
+    }
+
+
+@dataclass
+class NonJSONResponseDiagnosis:
+    category: str  # "proxy_auth" | "sso_login" | "firewall_blocked" | "wrong_path_homepage" | "redirect" | "html_error"
+    category_label: str
+    status_code: int
+    content_type: str
+    request_url: str
+    final_url: str
+    redirect_location: str
+    is_html: bool
+    is_redirect: bool
+    title: str
+    body_text: str
+    excerpt: str
+    error_code: str
+    message: str
+    hint: str
+    server_detail: str
+    attempt_detail: str
+    response_headers: dict[str, str]
+
+
+def _should_diagnose_non_json(response: httpx.Response) -> bool:
+    if _is_redirect_status(response.status_code):
+        return True
+    if response.status_code == 407 or bool((response.headers.get("proxy-authenticate") or "").strip()):
+        return True
+    return is_html_response(response)
+
+
+def diagnose_html_or_redirect_response(
+    response: httpx.Response,
+    *,
+    endpoint: str,
+    request_url: str,
+    api_key: str = "",
+    proxy_url: str = "",
+    extra_headers: Optional[dict[str, str]] = None,
+) -> NonJSONResponseDiagnosis:
+    """
+    Phân tích và phân loại phản hồi HTML / Redirect (3xx) / Proxy Auth (407):
+    (d) Proxy yêu cầu xác thực 407 (status 407 hoặc header Proxy-Authenticate)
+    (a) Trang đăng nhập SSO / proxy auth (login/sign in/đăng nhập/sso/saml/oauth/password hoặc Location login/sso/auth)
+    (b) Trang chặn tường lửa / WAF / proxy (blocked/access denied/forbidden/firewall/policy hoặc 403 HTML)
+    (c) Sai đường dẫn gateway trả trang chủ (welcome/home/trang chủ hoặc HTML 200/404 không dấu hiệu trên)
+    """
+    scrub_kw = {
+        "api_key": api_key,
+        "proxy_url": proxy_url,
+        "extra_headers": extra_headers,
+    }
+    status_code = response.status_code
+    content_type_raw = (response.headers.get("content-type") or "").strip()
+    content_type = _scrub_text_strict(content_type_raw, **scrub_kw) if content_type_raw else ""
+    ct_disp = content_type or "(không khai báo)"
+    proxy_auth_hdr = (response.headers.get("proxy-authenticate") or "").strip()
+
+    resp_url_raw = _get_response_url(response, fallback_url=request_url)
+    safe_req_url = _scrub_redirect_url(request_url, **scrub_kw)
+    safe_resp_url = _scrub_redirect_url(resp_url_raw, **scrub_kw)
+
+    location_raw = (response.headers.get("location") or "").strip()
+    redirect_location = ""
+    if location_raw:
+        resolved_loc = urljoin(resp_url_raw or request_url, location_raw)
+        redirect_location = _scrub_redirect_url(resolved_loc, **scrub_kw)
+
+    is_redirect = _is_redirect_status(status_code)
+    raw_text = _safe_response_text(response)
+    is_html = is_html_response(response, raw_text)
+
+    if is_html:
+        parsed = parse_html_page(raw_text, max_length=300)
+        title = _scrub_text_strict(parsed["title"], **scrub_kw)
+        body_text = _scrub_text_strict(parsed["body_text"], **scrub_kw)
+        excerpt = _scrub_text_strict(parsed["excerpt"], **scrub_kw)
+        classify_text = f"{parsed['title']} {parsed['body_full']}".strip()
+        has_password_input = bool(parsed["has_password_input"])
+        form_actions = list(parsed["form_actions"])
+    else:
+        title = ""
+        compact_plain = re.sub(r"\s+", " ", raw_text).strip()
+        body_text = _scrub_text_strict(
+            compact_plain[:300].rstrip() + ("…" if len(compact_plain) > 300 else ""),
+            **scrub_kw,
+        )
+        excerpt = body_text
+        classify_text = compact_plain[:2000]
+        has_password_input = False
+        form_actions = []
+
+    final_url = redirect_location or safe_resp_url or safe_req_url
+    url_signals = " ".join(x for x in (location_raw, redirect_location, safe_resp_url, *form_actions) if x)
+
+    # Thứ tự phân loại ưu tiên: (d) 407 Proxy Auth -> (a) SSO Login -> (b) Firewall Block -> (c) Wrong Path Homepage -> Fallback
+    if status_code == 407 or proxy_auth_hdr or _PROXY_AUTH_TEXT_RE.search(classify_text):
+        category = "proxy_auth"
+        category_label = "Proxy yêu cầu xác thực (407 Proxy Authentication Required)"
+        error_code = "PROXY_ERROR"
+        hint = (
+            "Proxy công ty yêu cầu xác thực trước khi ra gateway/internet. "
+            "(1) Kiểm tra cấu hình proxy hệ thống (chế độ 'Hệ thống'), hoặc chuyển sang 'Thủ công' nếu IT cấp tài khoản proxy "
+            "(http://user:pass@proxy:port), hoặc thêm tên miền gateway nội bộ vào NO_PROXY / chọn 'Tắt (đi thẳng)' nếu nằm trong LAN; "
+            "(2) Kiểm tra máy đã đăng nhập mạng nội bộ / VPN công ty chưa; "
+            "(3) Xin bộ phận IT cung cấp đúng Base URL API (phân biệt URL trang web với URL API thường kết thúc bằng /v1); "
+            "(4) Không nhập mật khẩu SSO vào ứng dụng."
+        )
+    elif (
+        has_password_input
+        or _SSO_TEXT_RE.search(classify_text)
+        or _SSO_URL_RE.search(url_signals)
+    ):
+        category = "sso_login"
+        category_label = "Trang đăng nhập SSO / xác thực proxy (SSO / Proxy Auth)"
+        error_code = "INVALID_JSON" if 200 <= status_code < 300 else f"HTTP_{status_code}"
+        hint = (
+            "Gateway hoặc proxy đang yêu cầu đăng nhập SSO/web (ứng dụng chủ động không tự theo chuyển hướng đăng nhập "
+            "và không gửi cookie trình duyệt hay API key sang trang login). "
+            "(1) Kiểm tra máy đã kết nối và đăng nhập mạng nội bộ / VPN công ty chưa; "
+            "(2) Kiểm tra cấu hình proxy hệ thống (Hệ thống / Thủ công / NO_PROXY); "
+            "(3) Xin bộ phận IT cung cấp đúng Base URL API nội bộ hỗ trợ API key (phân biệt URL trang web/portal với URL API /v1); "
+            "(4) Tuyệt đối không nhập mật khẩu SSO vào ứng dụng."
+        )
+    elif _FIREWALL_TEXT_RE.search(classify_text) or (status_code == 403 and is_html):
+        category = "firewall_blocked"
+        category_label = "Trang chặn tường lửa / WAF / Proxy công ty"
+        error_code = "INVALID_JSON" if 200 <= status_code < 300 else f"HTTP_{status_code}"
+        hint = (
+            "Kết nối bị tường lửa / WAF / chính sách proxy công ty chặn và trả về trang HTML. "
+            "(1) Kiểm tra cấu hình proxy hệ thống (thử chế độ 'Hệ thống', cấu hình 'Thủ công', hoặc thêm host nội bộ vào NO_PROXY / 'Tắt'); "
+            "(2) Kiểm tra máy đã đăng nhập mạng nội bộ / VPN công ty chưa; "
+            "(3) Xin bộ phận IT xác nhận đúng Base URL API (phân biệt URL trang web với URL API /v1) và mở quyền truy cập cho API key; "
+            "(4) Không nhập mật khẩu SSO vào ứng dụng."
+        )
+    elif (
+        _HOMEPAGE_TEXT_RE.search(classify_text)
+        or (200 <= status_code < 300 and is_html)
+        or (status_code == 404 and is_html)
+    ):
+        category = "wrong_path_homepage"
+        category_label = "Sai đường dẫn API — gateway/máy chủ trả trang chủ / trang web HTML"
+        error_code = "INVALID_JSON" if 200 <= status_code < 300 else f"HTTP_{status_code}"
+        hint = (
+            "Có thể bạn đang dán URL trang web/trang chủ thay vì endpoint OpenAI-compatible API. "
+            "(1) Xin bộ phận IT cung cấp đúng Base URL API (phân biệt URL trang web/portal với URL API thường có hậu tố /v1 hoặc /api/v1); "
+            "(2) Kiểm tra cấu hình proxy hệ thống và NO_PROXY; "
+            "(3) Kiểm tra đã đăng nhập mạng nội bộ / VPN công ty chưa; "
+            "(4) Không nhập mật khẩu SSO vào ứng dụng."
+        )
+    elif is_redirect:
+        category = "redirect"
+        category_label = "Chuyển hướng HTTP (Redirect) — không tự theo để tránh rò API key"
+        error_code = f"HTTP_{status_code}"
+        hint = (
+            "Máy chủ trả mã chuyển hướng (3xx); ứng dụng chủ động không tự follow redirect để tránh gửi nhầm Authorization / API key sang host khác. "
+            "(1) Kiểm tra cấu hình proxy hệ thống (Hệ thống / Thủ công / NO_PROXY); "
+            "(2) Kiểm tra máy đã đăng nhập mạng nội bộ / VPN công ty chưa; "
+            "(3) Xin bộ phận IT cung cấp đúng Base URL API đích (phân biệt URL trang web với URL API /v1); "
+            "(4) Không nhập mật khẩu SSO vào ứng dụng."
+        )
+    else:
+        category = "html_error"
+        category_label = "Máy chủ / Gateway trả trang HTML lỗi thay vì JSON API"
+        error_code = "INVALID_JSON" if 200 <= status_code < 300 else f"HTTP_{status_code}"
+        hint = (
+            "Máy chủ trả về trang HTML lỗi thay vì JSON chuẩn OpenAI API. "
+            "(1) Kiểm tra cấu hình proxy hệ thống (Hệ thống / Thủ công / NO_PROXY); "
+            "(2) Kiểm tra máy đã đăng nhập mạng nội bộ / VPN công ty chưa; "
+            "(3) Xin bộ phận IT cung cấp đúng Base URL API (phân biệt URL trang web với URL API /v1); "
+            "(4) Không nhập mật khẩu SSO vào ứng dụng."
+        )
+
+    safe_headers = extract_safe_response_headers(response, **scrub_kw)
+    if redirect_location and "location" not in safe_headers:
+        safe_headers["location"] = redirect_location
+
+    excerpt_suffix = f" Nội dung trang: {excerpt}" if excerpt else ""
+    if is_redirect and redirect_location:
+        message = (
+            f"Endpoint {endpoint} trả về chuyển hướng HTTP {status_code} "
+            f"(Phân loại: {category_label}; Content-Type: {ct_disp}; "
+            f"Đích chuyển hướng / URL cuối: {redirect_location}). "
+            f"Ứng dụng không tự theo chuyển hướng để tránh rò API key.{excerpt_suffix}"
+        )
+    else:
+        message = (
+            f"Endpoint {endpoint} trả về trang HTML thay vì JSON "
+            f"(HTTP {status_code} — Phân loại: {category_label}; "
+            f"Content-Type: {ct_disp}; URL cuối: {final_url}).{excerpt_suffix}"
+        )
+
+    server_detail_parts: list[str] = [f"Phân loại: {category_label}"]
+    if content_type:
+        server_detail_parts.append(f"Content-Type: {content_type}")
+    if is_redirect and redirect_location:
+        server_detail_parts.append(f"Đích chuyển hướng: {redirect_location}")
+    if excerpt:
+        server_detail_parts.append(excerpt)
+    server_detail = " | ".join(server_detail_parts)
+
+    short_preview = excerpt[:160].rstrip() + ("…" if len(excerpt) > 160 else "") if excerpt else ""
+    if is_redirect and redirect_location:
+        attempt_detail = f"[{category_label}] Location -> {redirect_location}"
+        if short_preview:
+            attempt_detail = f"{attempt_detail} ({short_preview})"
+    elif short_preview:
+        attempt_detail = f"[{category_label}] {short_preview}"
+    else:
+        attempt_detail = f"[{category_label}] Content-Type: {ct_disp}"
+
+    return NonJSONResponseDiagnosis(
+        category=category,
+        category_label=category_label,
+        status_code=status_code,
+        content_type=content_type,
+        request_url=safe_req_url,
+        final_url=final_url,
+        redirect_location=redirect_location,
+        is_html=is_html,
+        is_redirect=is_redirect,
+        title=title,
+        body_text=body_text,
+        excerpt=excerpt,
+        error_code=error_code,
+        message=_scrub_text_strict(message, **scrub_kw),
+        hint=_scrub_text_strict(hint, **scrub_kw),
+        server_detail=_scrub_text_strict(server_detail, **scrub_kw),
+        attempt_detail=_scrub_text_strict(attempt_detail, **scrub_kw),
+        response_headers=safe_headers,
+    )
+
+
+def _build_error_from_diagnosis(
+    diag: NonJSONResponseDiagnosis,
+    *,
+    attempts: Optional[list[dict[str, Any]]] = None,
+    network_info: Optional[dict[str, Any]] = None,
+    api_key: str = "",
+    proxy_url: str = "",
+    extra_headers: Optional[dict[str, str]] = None,
+) -> AIClientError:
+    return AIClientError(
+        code=diag.error_code,
+        status_code=diag.status_code,
+        url=diag.request_url,
+        final_url=diag.final_url,
+        content_type=diag.content_type or "(không khai báo)",
+        html_category=diag.category,
+        html_classification=diag.category_label,
+        attempts=attempts,
+        server_detail=diag.server_detail,
+        response_headers=diag.response_headers,
+        network_info=network_info,
+        message=diag.message,
+        hint=diag.hint,
+        api_key=api_key,
+        proxy_url=proxy_url,
+        extra_headers=extra_headers,
+    )
+
+
 def extract_safe_response_headers(
     response: httpx.Response,
     *,
@@ -571,12 +1086,21 @@ def extract_safe_response_headers(
     for key in _USEFUL_RESPONSE_HEADERS:
         val = response.headers.get(key)
         if val:
-            safe[key] = scrub_secret(
-                str(val).strip()[:200],
-                api_key,
-                proxy_url=proxy_url,
-                extra_headers=extra_headers,
-            )
+            raw_val = str(val).strip()
+            if key == "location":
+                safe[key] = _scrub_redirect_url(
+                    raw_val[:400],
+                    api_key=api_key,
+                    proxy_url=proxy_url,
+                    extra_headers=extra_headers,
+                )
+            else:
+                safe[key] = _scrub_text_strict(
+                    raw_val[:200],
+                    api_key=api_key,
+                    proxy_url=proxy_url,
+                    extra_headers=extra_headers,
+                )
     return safe
 
 
@@ -587,6 +1111,9 @@ def build_diagnostic_text(
     hint: str = "",
     status_code: Optional[int] = None,
     url: str = "",
+    final_url: str = "",
+    content_type: str = "",
+    html_classification: str = "",
     attempts: Optional[list[dict[str, Any]]] = None,
     server_detail: str = "",
     response_headers: Optional[dict[str, str]] = None,
@@ -595,17 +1122,24 @@ def build_diagnostic_text(
     proxy_url: str = "",
     extra_headers: Optional[dict[str, str]] = None,
 ) -> str:
-    """Tạo chuỗi chẩn đoán lỗi sẵn sao chép, luôn scrub sạch API key, mật khẩu proxy và giá trị header phụ."""
+    """Tạo chuỗi chẩn đoán lỗi sẵn sao chép, luôn scrub sạch API key, mật khẩu proxy, query token và giá trị header phụ."""
     def _scrub(s: str) -> str:
-        return scrub_secret(s, api_key, proxy_url=proxy_url, extra_headers=extra_headers)
+        return _scrub_text_strict(s, api_key=api_key, proxy_url=proxy_url, extra_headers=extra_headers)
+
+    def _scrub_u(u: str) -> str:
+        return _scrub_redirect_url(u, api_key=api_key, proxy_url=proxy_url, extra_headers=extra_headers)
 
     lines = ["[Industrial Report Studio — Chẩn đoán API]"]
     status_part = f" (HTTP {status_code})" if status_code is not None else ""
     lines.append(f"Mã lỗi: {code}{status_part}")
+    if html_classification:
+        lines.append(f"Phân loại: {_scrub(html_classification)}")
     if url:
-        lines.append(
-            f"URL gọi: {scrub_url(url, api_key, proxy_url=proxy_url, extra_headers=extra_headers)}"
-        )
+        lines.append(f"URL gọi: {_scrub_u(url)}")
+    if final_url:
+        lines.append(f"URL cuối / đích redirect: {_scrub_u(final_url)}")
+    if content_type:
+        lines.append(f"Content-Type: {_scrub(content_type)}")
 
     if isinstance(network_info, dict) and network_info:
         route_summary = str(network_info.get("route_summary") or "").strip()
@@ -626,12 +1160,7 @@ def build_diagnostic_text(
     if attempts:
         lines.append("Các URL đã thử:")
         for idx, item in enumerate(attempts, start=1):
-            a_url = scrub_url(
-                str(item.get("url") or ""),
-                api_key,
-                proxy_url=proxy_url,
-                extra_headers=extra_headers,
-            )
+            a_url = _scrub_u(str(item.get("url") or ""))
             a_status = item.get("status_code")
             a_detail = _scrub(str(item.get("detail") or ""))
             status_lbl = f"HTTP {a_status}" if a_status is not None else str(item.get("code") or "ERROR")
@@ -642,11 +1171,11 @@ def build_diagnostic_text(
         lines.append(f"Phản hồi server: {_scrub(server_detail)}")
 
     if isinstance(response_headers, dict) and response_headers:
-        hdr_parts = [
-            f"{k}={_scrub(str(v))}"
-            for k, v in response_headers.items()
-            if k.lower() in _USEFUL_RESPONSE_HEADERS and v
-        ]
+        hdr_parts = []
+        for k, v in response_headers.items():
+            if k.lower() in _USEFUL_RESPONSE_HEADERS and v:
+                val_fmt = _scrub_u(str(v)) if k.lower() == "location" else _scrub(str(v))
+                hdr_parts.append(f"{k}={val_fmt}")
         if hdr_parts:
             lines.append(f"Header phản hồi: {'; '.join(hdr_parts)}")
 
@@ -672,25 +1201,35 @@ class AIClientError(Exception):
         response_headers: Optional[dict[str, str]] = None,
         network_info: Optional[dict[str, Any]] = None,
         diagnostic: str = "",
+        final_url: str = "",
+        content_type: str = "",
+        html_category: str = "",
+        html_classification: str = "",
         *,
         api_key: str = "",
         proxy_url: str = "",
         extra_headers: Optional[dict[str, str]] = None,
     ) -> None:
         def _scrub(s: str) -> str:
-            return scrub_secret(s, api_key, proxy_url=proxy_url, extra_headers=extra_headers)
+            return _scrub_text_strict(s, api_key=api_key, proxy_url=proxy_url, extra_headers=extra_headers)
+
+        def _scrub_u(u: str) -> str:
+            return _scrub_redirect_url(u, api_key=api_key, proxy_url=proxy_url, extra_headers=extra_headers)
 
         safe_message = _scrub(message)
         safe_hint = _scrub(hint)
-        safe_url = (
-            scrub_url(url, api_key, proxy_url=proxy_url, extra_headers=extra_headers) if url else ""
-        )
+        safe_url = _scrub_u(url) if url else ""
+        safe_final_url = _scrub_u(final_url) if final_url else ""
+        safe_content_type = _scrub(content_type) if content_type else ""
+        safe_html_category = str(html_category or "").strip()
+        safe_html_classification = _scrub(html_classification) if html_classification else ""
         safe_server_detail = _scrub(server_detail) if server_detail else ""
         safe_headers: dict[str, str] = {}
         if isinstance(response_headers, dict):
             for hk, hv in response_headers.items():
-                if hk.lower() in _USEFUL_RESPONSE_HEADERS and hv:
-                    safe_headers[hk.lower()] = _scrub(str(hv))
+                lk = hk.lower()
+                if lk in _USEFUL_RESPONSE_HEADERS and hv:
+                    safe_headers[lk] = _scrub_u(str(hv)) if lk == "location" else _scrub(str(hv))
 
         safe_network: dict[str, Any] = {}
         if isinstance(network_info, dict):
@@ -707,12 +1246,7 @@ class AIClientError(Exception):
             if not isinstance(item, dict):
                 continue
             entry: dict[str, Any] = {
-                "url": scrub_url(
-                    str(item.get("url") or ""),
-                    api_key,
-                    proxy_url=proxy_url,
-                    extra_headers=extra_headers,
-                ),
+                "url": _scrub_u(str(item.get("url") or "")),
                 "status_code": item.get("status_code"),
             }
             if item.get("code"):
@@ -727,6 +1261,10 @@ class AIClientError(Exception):
         self.hint = safe_hint
         self.status_code = status_code
         self.url = safe_url
+        self.final_url = safe_final_url
+        self.content_type = safe_content_type
+        self.html_category = safe_html_category
+        self.html_classification = safe_html_classification
         self.attempts = safe_attempts
         self.server_detail = safe_server_detail
         self.response_headers = safe_headers
@@ -740,6 +1278,9 @@ class AIClientError(Exception):
                 hint=safe_hint,
                 status_code=status_code,
                 url=safe_url,
+                final_url=safe_final_url,
+                content_type=safe_content_type,
+                html_classification=safe_html_classification,
                 attempts=safe_attempts,
                 server_detail=safe_server_detail,
                 response_headers=safe_headers,
@@ -757,6 +1298,10 @@ class AIClientError(Exception):
             "message": self.message,
             "hint": self.hint,
             "url": self.url,
+            "final_url": self.final_url,
+            "content_type": self.content_type,
+            "html_category": self.html_category,
+            "html_classification": self.html_classification,
             "attempts": list(self.attempts),
             "server_detail": self.server_detail,
             "response_headers": dict(self.response_headers),
@@ -774,6 +1319,7 @@ class ChatResult:
     used_max_completion_tokens: bool = False
     used_streaming: bool = False
     stream_options_fallback: bool = False
+    reasoning_effort_fallback: bool = False
 
 
 def normalize_base_url(base_url: str) -> str:
@@ -877,9 +1423,9 @@ def _extract_error_info(
     proxy_url: str = "",
     extra_headers: Optional[dict[str, str]] = None,
 ) -> tuple[str, str, dict[str, str]]:
-    """Trích chi tiết phản hồi lỗi từ server (JSON error message/code/type + text rút gọn) và header hữu ích, đã scrub."""
+    """Trích chi tiết phản hồi lỗi từ server (JSON error message/code/type hoặc text sạch từ HTML) và header hữu ích, đã scrub."""
     def _scrub(s: str) -> str:
-        return scrub_secret(s, api_key, proxy_url=proxy_url, extra_headers=extra_headers)
+        return _scrub_text_strict(s, api_key=api_key, proxy_url=proxy_url, extra_headers=extra_headers)
 
     safe_headers = extract_safe_response_headers(
         response,
@@ -888,16 +1434,18 @@ def _extract_error_info(
         extra_headers=extra_headers,
     )
 
+    raw_text = _safe_response_text(response).strip()
+    if is_html_response(response, raw_text):
+        parsed = parse_html_page(raw_text, max_length=300)
+        excerpt = _scrub(parsed["excerpt"])
+        return excerpt[:240], excerpt, safe_headers
+
     summary = ""
     parts: list[str] = []
     raw_snippet = ""
-    try:
-        raw_text = (response.text or "").strip()
-        if raw_text:
-            compact_text = re.sub(r"\s+", " ", raw_text)
-            raw_snippet = compact_text[:320] + ("…" if len(compact_text) > 320 else "")
-    except Exception:
-        raw_snippet = ""
+    if raw_text:
+        compact_text = re.sub(r"\s+", " ", raw_text)
+        raw_snippet = compact_text[:320] + ("…" if len(compact_text) > 320 else "")
 
     try:
         body = response.json()
@@ -977,6 +1525,58 @@ def _rejects_stream_options(status_code: int, detail: str) -> bool:
         return False
     lowered = detail.lower()
     return "stream_options" in lowered or "include_usage" in lowered
+
+
+def _rejects_reasoning_effort(status_code: int, detail: str) -> bool:
+    if status_code not in (400, 422):
+        return False
+    lowered = (detail or "").lower()
+    if "reasoning_effort" in lowered or "reasoning effort" in lowered:
+        return True
+    if any(
+        other in lowered
+        for other in ("max_tokens", "max_completion_tokens", "stream_options", "include_usage", "response_format")
+    ):
+        return False
+    if any(
+        kw in lowered
+        for kw in (
+            "unsupported",
+            "not supported",
+            "unrecognized",
+            "unknown field",
+            "extra inputs are not permitted",
+            "extra_forbidden",
+            "unexpected keyword",
+        )
+    ):
+        return True
+    return False
+
+
+def _should_fallback_models_to_chat_ping(err: AIClientError) -> bool:
+    """Cho phép fallback sang chat ping khi /models bị chặn/lỗi HTML/403/404/405/redirect hoặc trả non-JSON."""
+    if err.code in (
+        "MISSING_API_KEY",
+        "CA_BUNDLE_NOT_FOUND",
+        "SSL_ERROR",
+        "PROXY_ERROR",
+        "TIMEOUT",
+        "CONNECTION_ERROR",
+        "HTTP_401",
+    ):
+        return False
+    if err.html_category == "proxy_auth":
+        return False
+    if err.status_code in (403, 404, 405):
+        return True
+    if err.status_code is not None and _is_redirect_status(err.status_code):
+        return True
+    if err.code in ("INVALID_JSON", "INVALID_MODELS_RESPONSE"):
+        return True
+    if bool(err.html_category):
+        return True
+    return False
 
 
 def _is_ssl_exception(exc: Exception) -> bool:
@@ -1189,6 +1789,8 @@ class OpenAICompatibleClient:
         ca_bundle_path: str = "",
         verify_ssl: bool = True,
         extra_headers: Optional[dict[str, str]] = None,
+        context_window: int = DEFAULT_CONTEXT_WINDOW,
+        reasoning_effort: Optional[str] = DEFAULT_REASONING_EFFORT,
         env: Optional[Mapping[str, str]] = None,
         platform_name: Optional[str] = None,
     ) -> None:
@@ -1200,6 +1802,24 @@ class OpenAICompatibleClient:
         self.backoff_base = max(0.0, float(backoff_base))
         self.calibration_factor = float(calibration_factor or 1.0)
         self._transport = transport
+
+        try:
+            cw_int = int(context_window) if context_window is not None else DEFAULT_CONTEXT_WINDOW
+        except (TypeError, ValueError):
+            cw_int = DEFAULT_CONTEXT_WINDOW
+        self.context_window: int = max(MIN_CONTEXT_WINDOW, min(MAX_CONTEXT_WINDOW, cw_int))
+
+        if reasoning_effort is None:
+            self.reasoning_effort: Optional[str] = None
+        else:
+            re_clean = str(reasoning_effort).strip().lower()
+            if not re_clean:
+                self.reasoning_effort = None
+            elif re_clean in VALID_REASONING_EFFORTS:
+                self.reasoning_effort = re_clean
+            else:
+                self.reasoning_effort = DEFAULT_REASONING_EFFORT
+        self.last_reasoning_effort_fallback: bool = False
 
         mode_clean = (proxy_mode or DEFAULT_PROXY_MODE).strip().lower()
         self.proxy_mode = mode_clean if mode_clean in VALID_PROXY_MODES else DEFAULT_PROXY_MODE
@@ -1232,12 +1852,12 @@ class OpenAICompatibleClient:
 
     def _headers(self, *, has_json_body: bool = False, accept_sse: bool = False) -> dict[str, str]:
         headers: dict[str, str] = {
-            "Accept": "text/event-stream" if accept_sse else "application/json",
+            "Accept": "text/event-stream, application/json" if accept_sse else "application/json",
             "User-Agent": USER_AGENT,
         }
         if has_json_body:
             headers["Content-Type"] = "application/json"
-        # Áp header phụ (đã validate không chứa Authorization/Host/Content-Length)
+        # Áp header phụ (mặc định rỗng; chỉ gửi khi user chủ động cấu hình, cấm Authorization/Host/Content-Length)
         for hk, hv in self.extra_headers.items():
             headers[hk] = hv
         if self.api_key:
@@ -1290,6 +1910,7 @@ class OpenAICompatibleClient:
             "headers": self._headers(has_json_body=has_json_body, accept_sse=accept_sse),
             "verify": ssl_res.verify,
             "trust_env": False,
+            "follow_redirects": False,
         }
         if proxy_res.proxy_url:
             kwargs["proxy"] = proxy_res.proxy_url
@@ -1493,6 +2114,7 @@ class OpenAICompatibleClient:
         candidates = self._ordered_candidates()
         attempts: list[dict[str, Any]] = []
         errors: list[AIClientError] = []
+        last_scrub_kw: dict[str, Any] = self._scrub_ctx()
         t0 = time.perf_counter()
 
         for idx, cand_base in enumerate(candidates):
@@ -1503,9 +2125,43 @@ class OpenAICompatibleClient:
                 "GET", url, attempts_log=attempts
             )
             scrub_kw = self._scrub_ctx(proxy_res)
+            last_scrub_kw = scrub_kw
             net_info = self._network_info(proxy_res, ssl_res)
             safe_url = self._scrub_req_url(url, proxy_res)
             latency_ms = int((time.perf_counter() - t0) * 1000)
+
+            if _should_diagnose_non_json(response):
+                diag = diagnose_html_or_redirect_response(
+                    response,
+                    endpoint="/models",
+                    request_url=url,
+                    **scrub_kw,
+                )
+                attempts.append(
+                    {
+                        "url": safe_url,
+                        "status_code": response.status_code,
+                        "code": diag.error_code,
+                        "detail": diag.attempt_detail,
+                    }
+                )
+                err = _build_error_from_diagnosis(
+                    diag,
+                    attempts=attempts,
+                    network_info=net_info,
+                    **scrub_kw,
+                )
+                errors.append(err)
+                if (
+                    has_more
+                    and diag.category != "proxy_auth"
+                    and (
+                        response.status_code in (200, 403, 404)
+                        or _is_redirect_status(response.status_code)
+                    )
+                ):
+                    continue
+                break
 
             if response.status_code >= 400:
                 summary, server_detail, resp_headers = _extract_error_info(response, **scrub_kw)
@@ -1611,17 +2267,146 @@ class OpenAICompatibleClient:
             code=chosen.code,
             status_code=chosen.status_code,
             url=chosen.url,
+            final_url=chosen.final_url,
+            content_type=chosen.content_type,
+            html_category=chosen.html_category,
+            html_classification=chosen.html_classification,
             attempts=attempts,
             server_detail=chosen.server_detail,
             response_headers=chosen.response_headers,
             network_info=chosen.network_info,
             message=chosen.message,
             hint=chosen.hint,
-            **self._scrub_ctx(),
+            **last_scrub_kw,
         )
 
+    def _combine_models_and_chat_errors(
+        self,
+        models_err: AIClientError,
+        chat_err: AIClientError,
+        ping_model: str,
+    ) -> AIClientError:
+        """Gộp chẩn đoán khi cả GET /models lẫn fallback chat ping POST /chat/completions đều thất bại."""
+        scrub_kw = self._scrub_ctx()
+        combined_attempts = list(models_err.attempts) + list(chat_err.attempts)
+        merged_headers = dict(models_err.response_headers)
+        merged_headers.update(chat_err.response_headers)
+        net_info = chat_err.network_info or models_err.network_info
+
+        # Ưu tiên mã lỗi cụ thể từ chat ping nếu /models chỉ báo 404 (chưa bật /models)
+        if models_err.status_code == 404 and chat_err.status_code not in (None, 404):
+            chosen = chat_err
+        else:
+            chosen = models_err
+
+        combined_message = (
+            f"Cả GET /models lẫn fallback chat ping POST /chat/completions (model '{ping_model}') đều thất bại. "
+            f"[1. /models]: {models_err.message} | [2. /chat/completions]: {chat_err.message}"
+        )
+        hint_parts = [h for h in (models_err.hint, chat_err.hint) if h]
+        combined_hint = " | ".join(dict.fromkeys(hint_parts))
+        combined_diag = "\n\n".join(
+            [
+                f"=== [1] Kiểm tra GET /models ({models_err.code}) ===\n{models_err.diagnostic}",
+                f"=== [2] Fallback chat ping POST /chat/completions (model: {ping_model}, {chat_err.code}) ===\n{chat_err.diagnostic}",
+            ]
+        )
+        return AIClientError(
+            code=chosen.code,
+            status_code=chosen.status_code,
+            url=models_err.url or chat_err.url,
+            final_url=chat_err.final_url or models_err.final_url,
+            content_type=chat_err.content_type or models_err.content_type,
+            html_category=chat_err.html_category or models_err.html_category,
+            html_classification=chat_err.html_classification or models_err.html_classification,
+            attempts=combined_attempts,
+            server_detail=f"/models: {models_err.server_detail} | /chat/completions: {chat_err.server_detail}".strip(" |"),
+            response_headers=merged_headers,
+            network_info=net_info,
+            message=combined_message,
+            hint=combined_hint,
+            diagnostic=combined_diag,
+            **scrub_kw,
+        )
+
+    async def _fallback_chat_ping(
+        self,
+        *,
+        models_err: AIClientError,
+        model: str = "",
+    ) -> dict[str, Any]:
+        """Fallback bằng chat ping tối thiểu POST /chat/completions khi /models lỗi HTML/403/404/redirect."""
+        ping_model = (model or "").strip() or DEFAULT_MODEL
+        try:
+            res = await self.chat_completion(
+                messages=[{"role": "user", "content": "ping"}],
+                model=ping_model,
+                temperature=0.0,
+                max_tokens=16,
+            )
+        except AIClientError as chat_err:
+            raise self._combine_models_and_chat_errors(models_err, chat_err, ping_model) from chat_err
+
+        models_err_label = f"HTTP {models_err.status_code}" if models_err.status_code else models_err.code
+        fallback_note = " (tự bỏ reasoning_effort do provider không hỗ trợ)" if res.reasoning_effort_fallback else ""
+        return {
+            "ok": True,
+            "method": "POST /chat/completions (fallback)",
+            "models_fallback": True,
+            "models_error_code": models_err.code,
+            "models_error_status": models_err.status_code,
+            "models_error_summary": models_err.message,
+            "base_url": self.resolved_base_url,
+            "resolved_base_url": self.resolved_base_url,
+            "latency_ms": res.latency_ms,
+            "models_count": 1,
+            "models": [ping_model],
+            "models_preview": [ping_model],
+            "selected_model": ping_model,
+            "selected_model_found": True,
+            "reasoning_effort_fallback": res.reasoning_effort_fallback,
+            "message": (
+                f"Endpoint /models không dùng được nhưng chat chạy với model '{ping_model}' "
+                f"({res.latency_ms} ms; lỗi /models: {models_err_label}){fallback_note}. "
+                "Đã giữ model này trong danh sách để dùng ngay."
+            ),
+        }
+
+    async def fetch_models_with_fallback(self, model: str = "") -> dict[str, Any]:
+        """
+        Luồng Tải danh sách model: gọi GET /models trước; nếu /models lỗi HTML/403/404/redirect,
+        tự fallback sang chat ping tối thiểu để không chặn người dùng dùng app.
+        """
+        if not self.api_key:
+            raise AIClientError(
+                code="MISSING_API_KEY",
+                url=f"{self._active_base_url()}/models",
+                network_info=self._network_info(),
+                message="Chưa nhập API key.",
+                hint="Nhập API key vào ô cấu hình (hoặc thiết lập biến môi trường IRS_API_KEY) rồi thử lại.",
+                **self._scrub_ctx(),
+            )
+        try:
+            models, latency_ms = await self.list_models()
+            return {
+                "ok": True,
+                "method": "GET /models",
+                "models_fallback": False,
+                "base_url": self.resolved_base_url,
+                "resolved_base_url": self.resolved_base_url,
+                "latency_ms": latency_ms,
+                "models_count": len(models),
+                "models": models,
+                "models_preview": models[:20],
+                "message": f"Đã tải {len(models)} model ({latency_ms} ms).",
+            }
+        except AIClientError as err:
+            if _should_fallback_models_to_chat_ping(err):
+                return await self._fallback_chat_ping(models_err=err, model=model)
+            raise
+
     async def test_connection(self, model: str = "") -> dict[str, Any]:
-        """Kiểm tra kết nối nhanh qua GET /models (tự thử ứng viên cùng host; fallback chat ping nếu 404)."""
+        """Kiểm tra kết nối nhanh qua GET /models; tự fallback chat ping tối thiểu nếu /models lỗi HTML/403/404/redirect."""
         if not self.api_key:
             raise AIClientError(
                 code="MISSING_API_KEY",
@@ -1637,6 +2422,7 @@ class OpenAICompatibleClient:
             return {
                 "ok": True,
                 "method": "GET /models",
+                "models_fallback": False,
                 "base_url": self.resolved_base_url,
                 "resolved_base_url": self.resolved_base_url,
                 "latency_ms": latency_ms,
@@ -1647,27 +2433,8 @@ class OpenAICompatibleClient:
                 "message": f"Kết nối thành công ({latency_ms} ms, tìm thấy {len(models)} model).",
             }
         except AIClientError as err:
-            if err.code == "HTTP_404" and model:
-                res = await self.chat_completion(
-                    messages=[{"role": "user", "content": "ping"}],
-                    model=model,
-                    temperature=0.0,
-                    max_tokens=16,
-                )
-                return {
-                    "ok": True,
-                    "method": "POST /chat/completions",
-                    "base_url": self.resolved_base_url,
-                    "resolved_base_url": self.resolved_base_url,
-                    "latency_ms": res.latency_ms,
-                    "models_count": 0,
-                    "models": [],
-                    "models_preview": [],
-                    "selected_model_found": True,
-                    "message": (
-                        f"Endpoint /models không bật, nhưng chat với '{model}' thành công ({res.latency_ms} ms)."
-                    ),
-                }
+            if _should_fallback_models_to_chat_ping(err):
+                return await self._fallback_chat_ping(models_err=err, model=model)
             raise
 
     async def chat_completion(
@@ -1678,15 +2445,18 @@ class OpenAICompatibleClient:
         temperature: float = 0.25,
         max_tokens: int = 4096,
         response_format: Optional[dict[str, Any]] = None,
+        reasoning_effort: Optional[str] = None,
         stream: bool = False,
         on_chunk: Optional[Callable[[str], None]] = None,
     ) -> ChatResult:
         """
         Gọi POST {resolved_base}/chat/completions:
+        - Gửi `reasoning_effort` (low/medium/high) khi được cấu hình; tự bỏ và thử lại 1 lần nếu provider từ chối (400/422).
         - Tự fallback `max_tokens` -> `max_completion_tokens` khi provider yêu cầu.
         - Khi `stream=True`: gửi `stream_options: {"include_usage": True}`, đọc usage ở chunk cuối,
           và tự fallback không gửi `stream_options` nếu provider từ chối.
         - Nếu API không trả `usage`: ước tính token và đánh dấu `is_estimated=True` rõ ràng.
+        - Không gửi `context_window` hay trường không chuẩn lên API.
         """
         if not self.api_key:
             raise AIClientError(
@@ -1708,6 +2478,12 @@ class OpenAICompatibleClient:
                 **self._scrub_ctx(),
             )
 
+        if reasoning_effort is not None:
+            re_clean = str(reasoning_effort).strip().lower()
+            eff_reasoning: Optional[str] = re_clean if re_clean in VALID_REASONING_EFFORTS else None
+        else:
+            eff_reasoning = self.reasoning_effort
+
         if stream:
             return await self._chat_completion_stream(
                 messages=messages,
@@ -1715,6 +2491,7 @@ class OpenAICompatibleClient:
                 temperature=temperature,
                 max_tokens=max_tokens,
                 response_format=response_format,
+                reasoning_effort=eff_reasoning,
                 on_chunk=on_chunk,
             )
 
@@ -1731,42 +2508,93 @@ class OpenAICompatibleClient:
                 "temperature": temperature,
                 "max_tokens": int(max_tokens),
             }
+            if eff_reasoning:
+                payload["reasoning_effort"] = eff_reasoning
             if response_format:
                 payload["response_format"] = response_format
 
+            active_payload = dict(payload)
             used_fallback = False
+            reasoning_fallback = False
+            rf_dropped = False
             t0 = time.perf_counter()
             response, proxy_res, ssl_res = await self._request_with_retry(
-                "POST", url, json_body=payload, attempts_log=attempts
+                "POST", url, json_body=active_payload, attempts_log=attempts
             )
             scrub_kw = self._scrub_ctx(proxy_res)
             net_info = self._network_info(proxy_res, ssl_res)
             safe_url = self._scrub_req_url(url, proxy_res)
 
-            if response.status_code >= 400:
+            for _ in range(3):
+                if response.status_code not in (400, 422) or _should_diagnose_non_json(response):
+                    break
                 detail = _extract_error_detail(response, **scrub_kw)
-                if _needs_max_completion_tokens(response.status_code, detail):
+                changed = False
+                if (
+                    not used_fallback
+                    and "max_tokens" in active_payload
+                    and _needs_max_completion_tokens(response.status_code, detail)
+                ):
                     used_fallback = True
-                    retry_payload = dict(payload)
-                    retry_payload.pop("max_tokens", None)
-                    retry_payload["max_completion_tokens"] = int(max_tokens)
-                    response, proxy_res, ssl_res = await self._request_with_retry(
-                        "POST", url, json_body=retry_payload, attempts_log=attempts
-                    )
-
-            if response.status_code in (400, 422) and "response_format" in payload:
-                detail_rf = _extract_error_detail(response, **scrub_kw)
-                if "response_format" in detail_rf.lower():
-                    retry_payload = dict(payload)
-                    retry_payload.pop("response_format", None)
-                    if used_fallback:
-                        retry_payload.pop("max_tokens", None)
-                        retry_payload["max_completion_tokens"] = int(max_tokens)
-                    response, proxy_res, ssl_res = await self._request_with_retry(
-                        "POST", url, json_body=retry_payload, attempts_log=attempts
-                    )
+                    active_payload.pop("max_tokens", None)
+                    active_payload["max_completion_tokens"] = int(max_tokens)
+                    changed = True
+                if (
+                    not reasoning_fallback
+                    and "reasoning_effort" in active_payload
+                    and _rejects_reasoning_effort(response.status_code, detail)
+                ):
+                    reasoning_fallback = True
+                    self.last_reasoning_effort_fallback = True
+                    active_payload.pop("reasoning_effort", None)
+                    changed = True
+                if (
+                    not rf_dropped
+                    and "response_format" in active_payload
+                    and "response_format" in detail.lower()
+                ):
+                    rf_dropped = True
+                    active_payload.pop("response_format", None)
+                    changed = True
+                if not changed:
+                    break
+                response, proxy_res, ssl_res = await self._request_with_retry(
+                    "POST", url, json_body=active_payload, attempts_log=attempts
+                )
 
             latency_ms = int((time.perf_counter() - t0) * 1000)
+
+            if _should_diagnose_non_json(response):
+                diag = diagnose_html_or_redirect_response(
+                    response,
+                    endpoint="/chat/completions",
+                    request_url=url,
+                    **scrub_kw,
+                )
+                attempts.append(
+                    {
+                        "url": safe_url,
+                        "status_code": response.status_code,
+                        "code": diag.error_code,
+                        "detail": diag.attempt_detail,
+                    }
+                )
+                last_err = _build_error_from_diagnosis(
+                    diag,
+                    attempts=attempts,
+                    network_info=net_info,
+                    **scrub_kw,
+                )
+                if (
+                    has_more
+                    and diag.category != "proxy_auth"
+                    and (
+                        response.status_code in (200, 403, 404)
+                        or _is_redirect_status(response.status_code)
+                    )
+                ):
+                    continue
+                raise last_err
 
             if response.status_code >= 400:
                 summary, server_detail, resp_headers = _extract_error_info(response, **scrub_kw)
@@ -1783,7 +2611,7 @@ class OpenAICompatibleClient:
                     network_info=net_info,
                     **scrub_kw,
                 )
-                if response.status_code == 404 and has_more:
+                if response.status_code in (403, 404) and has_more:
                     continue
                 raise last_err
 
@@ -1869,6 +2697,7 @@ class OpenAICompatibleClient:
                 latency_ms=latency_ms,
                 used_max_completion_tokens=used_fallback,
                 used_streaming=False,
+                reasoning_effort_fallback=reasoning_fallback,
             )
 
         assert last_err is not None
@@ -1882,6 +2711,7 @@ class OpenAICompatibleClient:
         temperature: float,
         max_tokens: int,
         response_format: Optional[dict[str, Any]],
+        reasoning_effort: Optional[str] = None,
         on_chunk: Optional[Callable[[str], None]] = None,
     ) -> ChatResult:
         """Gọi streaming SSE với `stream_options.include_usage=True`, fallback khi provider không hỗ trợ."""
@@ -1894,39 +2724,93 @@ class OpenAICompatibleClient:
             "stream": True,
             "stream_options": {"include_usage": True},
         }
+        if reasoning_effort:
+            payload["reasoning_effort"] = reasoning_effort
         if response_format:
             payload["response_format"] = response_format
 
+        active_payload = dict(payload)
         used_fallback = False
         stream_opts_fallback = False
+        reasoning_fallback = False
+        rf_dropped = False
         t0 = time.perf_counter()
         response, proxy_res, ssl_res = await self._request_with_retry(
-            "POST", url, json_body=payload, accept_sse=True
+            "POST", url, json_body=active_payload, accept_sse=True
         )
         scrub_kw = self._scrub_ctx(proxy_res)
         net_info = self._network_info(proxy_res, ssl_res)
         safe_url = self._scrub_req_url(url, proxy_res)
 
-        # Fallback stream_options nếu provider không hỗ trợ
-        if response.status_code >= 400:
+        # Fallback stream_options / max_completion_tokens / reasoning_effort / response_format nếu provider từ chối
+        for _ in range(3):
+            if response.status_code not in (400, 422) or _should_diagnose_non_json(response):
+                break
             detail = _extract_error_detail(response, **scrub_kw)
-            retry_payload = dict(payload)
             changed = False
-            if _rejects_stream_options(response.status_code, detail):
-                retry_payload.pop("stream_options", None)
+            if (
+                not stream_opts_fallback
+                and "stream_options" in active_payload
+                and _rejects_stream_options(response.status_code, detail)
+            ):
+                active_payload.pop("stream_options", None)
                 stream_opts_fallback = True
                 changed = True
-            if _needs_max_completion_tokens(response.status_code, detail):
-                retry_payload.pop("max_tokens", None)
-                retry_payload["max_completion_tokens"] = int(max_tokens)
+            if (
+                not used_fallback
+                and "max_tokens" in active_payload
+                and _needs_max_completion_tokens(response.status_code, detail)
+            ):
+                active_payload.pop("max_tokens", None)
+                active_payload["max_completion_tokens"] = int(max_tokens)
                 used_fallback = True
                 changed = True
-            if changed:
-                response, proxy_res, ssl_res = await self._request_with_retry(
-                    "POST", url, json_body=retry_payload, accept_sse=True
-                )
+            if (
+                not reasoning_fallback
+                and "reasoning_effort" in active_payload
+                and _rejects_reasoning_effort(response.status_code, detail)
+            ):
+                active_payload.pop("reasoning_effort", None)
+                reasoning_fallback = True
+                self.last_reasoning_effort_fallback = True
+                changed = True
+            if (
+                not rf_dropped
+                and "response_format" in active_payload
+                and "response_format" in detail.lower()
+            ):
+                active_payload.pop("response_format", None)
+                rf_dropped = True
+                changed = True
+            if not changed:
+                break
+            response, proxy_res, ssl_res = await self._request_with_retry(
+                "POST", url, json_body=active_payload, accept_sse=True
+            )
 
         latency_ms = int((time.perf_counter() - t0) * 1000)
+
+        if _should_diagnose_non_json(response):
+            diag = diagnose_html_or_redirect_response(
+                response,
+                endpoint="/chat/completions",
+                request_url=url,
+                **scrub_kw,
+            )
+            attempts = [
+                {
+                    "url": safe_url,
+                    "status_code": response.status_code,
+                    "code": diag.error_code,
+                    "detail": diag.attempt_detail,
+                }
+            ]
+            raise _build_error_from_diagnosis(
+                diag,
+                attempts=attempts,
+                network_info=net_info,
+                **scrub_kw,
+            )
 
         if response.status_code >= 400:
             summary, server_detail, resp_headers = _extract_error_info(response, **scrub_kw)
@@ -2004,4 +2888,5 @@ class OpenAICompatibleClient:
             used_max_completion_tokens=used_fallback,
             used_streaming=True,
             stream_options_fallback=stream_opts_fallback,
+            reasoning_effort_fallback=reasoning_fallback,
         )
