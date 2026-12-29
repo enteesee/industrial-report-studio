@@ -10,7 +10,8 @@ from typing import Any, Optional
 
 from PySide6.QtCore import QThread, Signal
 
-from app.ai_client import AIClientError, OpenAICompatibleClient
+from app.ai_client import AIClientError, OpenAICompatibleClient, build_diagnostic_text
+from app.config import scrub_secret
 from app.ingest import (
     IngestError,
     extract_single_pptx_from_bytes,
@@ -224,14 +225,45 @@ class ApiActionWorker(QThread):
                 models, latency_ms = loop.run_until_complete(self._client.list_models())
                 self.finishedOk.emit(
                     self._action,
-                    json.dumps({"models": models, "latency_ms": latency_ms}, ensure_ascii=False),
+                    json.dumps(
+                        {
+                            "models": models,
+                            "latency_ms": latency_ms,
+                            "base_url": self._client.resolved_base_url,
+                            "resolved_base_url": self._client.resolved_base_url,
+                        },
+                        ensure_ascii=False,
+                    ),
                 )
         except AIClientError as err:
             self.failed.emit(self._action, json.dumps(err.to_dict(), ensure_ascii=False))
         except Exception as exc:
+            safe_msg = scrub_secret(
+                str(exc),
+                self._client.api_key,
+                proxy_url=self._client.proxy_url,
+                extra_headers=self._client.extra_headers,
+            )
+            diag = build_diagnostic_text(
+                code="API_ERROR",
+                message=safe_msg,
+                url=self._client.resolved_base_url,
+                api_key=self._client.api_key,
+                proxy_url=self._client.proxy_url,
+                extra_headers=self._client.extra_headers,
+            )
             self.failed.emit(
                 self._action,
-                json.dumps({"code": "API_ERROR", "message": str(exc)}, ensure_ascii=False),
+                json.dumps(
+                    {
+                        "code": "API_ERROR",
+                        "message": safe_msg,
+                        "url": self._client.resolved_base_url,
+                        "attempts": [],
+                        "diagnostic": diag,
+                    },
+                    ensure_ascii=False,
+                ),
             )
         finally:
             try:
