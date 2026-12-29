@@ -386,6 +386,8 @@ def _luminance_is_light(hex_color: str) -> bool:
 
 def _ensure_extended_theme_defaults(theme: dict[str, Any]) -> dict[str, Any]:
     theme.setdefault("corner_radius", 4)
+    theme.setdefault("slide_font_scale", 1.0)
+    theme.setdefault("font_size_factor", 1.0)
     theme.setdefault("title_font_size", 22)
     theme.setdefault("title_font_family", theme.get("font_family", "Be Vietnam Pro"))
     theme.setdefault("footer_position", "")
@@ -548,20 +550,30 @@ def apply_settings_to_theme(theme: dict[str, Any], settings: Optional[dict[str, 
         resolved_req = resolve_theme(req_theme_id)
         if resolved_req.get("id") == req_theme_id or req_theme_id in THEME_PRESETS or req_theme_id in _THEME_ALIASES:
             merged = resolved_req
-    for key in ("accent_color", "bg_color", "font_family"):
+    for key in ("accent_color", "bg_color", "font_family", "title_font_family", "mono_font"):
         val = str(settings.get(key) or "").strip()
         if val:
             merged[key] = val
     if settings.get("bg_color"):
         merged["is_light"] = _luminance_is_light(merged["bg_color"])
-    if settings.get("base_font_size"):
-        try:
-            s_size = max(10, min(18, int(settings["base_font_size"])))
-            # Chỉ ghi đè nếu user đã đổi cỡ chữ hoặc theme chưa đặt cỡ riêng khác mặc định
-            if s_size != 13 or merged.get("base_font_size") in (None, 13):
-                merged["base_font_size"] = s_size
-        except (TypeError, ValueError):
-            pass
+    # Cỡ cơ sở: 0/trống = giữ theme; user chốt 10–18 thì ghi đè tuyệt đối.
+    try:
+        s_size = int(settings.get("base_font_size") or 0)
+        if s_size > 0:
+            merged["base_font_size"] = max(10, min(18, s_size))
+    except (TypeError, ValueError):
+        pass
+    try:
+        merged["slide_font_scale"] = round(
+            max(0.8, min(1.4, float(settings.get("slide_font_scale", 1.0)))), 2)
+    except (TypeError, ValueError):
+        merged["slide_font_scale"] = 1.0
+    # Hệ số chữ hiệu dụng cho scene dùng chung live view + PPTX:
+    # (cỡ cơ sở user chốt / cỡ cơ sở gốc của theme) × hệ số phóng slide.
+    theme_base = float(resolve_theme(theme).get("base_font_size") or 13)
+    merged["font_size_factor"] = round(max(0.7, min(1.6,
+        (float(merged.get("base_font_size") or theme_base) / theme_base)
+        * merged["slide_font_scale"])), 4)
     return _ensure_extended_theme_defaults(merged)
 
 

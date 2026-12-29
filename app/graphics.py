@@ -222,7 +222,7 @@ def normalize_primitive(raw: Any, theme: dict[str, Any], idx: int) -> Optional[d
                         "values": [_num(v) for v in (sr.get("values") or [])][:8]}
                        for i, sr in enumerate(chart.get("series") or []) if isinstance(sr, dict)][:4],
             "palette": [str(c) for c in (chart.get("palette") or theme.get("chart_palette") or [])][:6],
-            "font": _font(theme.get("font_family"))[0],
+            "font": _font(theme.get("font_family"))[0], "font_size": 11.0,
             "text_color": _color("$text", theme), "muted_color": _color("$muted", theme),
         }
     if ptype == "table":
@@ -233,8 +233,16 @@ def normalize_primitive(raw: Any, theme: dict[str, Any], idx: int) -> Optional[d
         p["surface"] = _color("$surface", theme); p["surface_alt"] = _color("$surface_alt", theme)
         p["text_color"] = _color("$text", theme); p["border_color"] = _color("$border", theme)
         p["font"] = _font(theme.get("font_family"))[0]
+        p["font_size"] = 13.0
     if ptype == "text" or str(raw.get("text") or "").strip():
-        font, substituted = _font(raw.get("font") or theme.get("font_family"))
+        raw_font = str(raw.get("font") or "").strip()
+        if raw_font in ("JetBrains Mono", "$mono"):
+            raw_font = str(theme.get("mono_font") or "JetBrains Mono")
+        elif raw_font == "$title":
+            raw_font = str(theme.get("title_font_family") or theme.get("font_family") or "")
+        elif raw_font == "$body":
+            raw_font = str(theme.get("font_family") or "")
+        font, substituted = _font(raw_font or theme.get("font_family"))
         p["text"] = str(raw.get("text") or "")
         p["font"] = font
         p["font_substituted"] = substituted
@@ -1527,6 +1535,132 @@ def _scale_prims(prims: list[dict[str, Any]], canvas_w: float, canvas_h: float) 
             p["radius"] *= min(kx, ky)
 
 
+
+# ------------------------------------------- Thẩm mỹ tất định (bù model yếu)
+_TYPE_SCALE = (10.5, 11.5, 12.5, 13.5, 15.5, 17.0, 19.0, 22.0, 27.0, 34.0, 44.0, 54.0)
+
+
+def score_scene_aesthetics(prims: list[dict[str, Any]], theme: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Chấm thẩm mỹ 0–100 tất định: căn lề/lưới, chồng chữ, phân cấp,
+    mật độ, số màu. Không cần AI — cùng scene luôn cùng điểm."""
+    texts = [p for p in prims if p.get("text")]
+    shapes = [p for p in prims if p["type"] not in ("text", "icon")
+              and not (p["w"] >= CANVAS_W - 4 and p["h"] >= CANVAS_H - 4)]
+    score = 100.0
+    reasons: list[str] = []
+    if not texts:
+        return {"score": 0, "reasons": ["không có chữ"]}
+    # Căn lưới 8px + mép thẳng hàng
+    off_grid = sum(1 for p in prims if p["type"] != "line"
+                   and (abs(p["x"] % 4) > 1 and abs(p["x"] % 4) < 3))
+    if off_grid:
+        pen = min(6.0, off_grid * 0.6); score -= pen
+        reasons.append(f"{off_grid} khối lệch lưới")
+    lefts = [round(p["x"]) for p in texts if p["w"] > 300]
+    if lefts:
+        from collections import Counter
+        common = Counter(lefts).most_common(1)[0][1]
+        if len(lefts) <= 12 and common / len(lefts) < 0.35:
+            score -= 10; reasons.append("mép trái chữ không thẳng hàng")
+    # Chồng chữ
+    overlaps = 0
+    for i, a in enumerate(texts):
+        for b in texts[i + 1:]:
+            if _overlap(a, b) > 0.18 * min(a["w"] * a["h"], b["w"] * b["h"]):
+                overlaps += 1
+    if overlaps:
+        score -= min(30.0, overlaps * 10); reasons.append(f"{overlaps} cặp chữ chồng nhau")
+    # Tràn chữ (đo font thật)
+    overflow = 0
+    for p in texts:
+        lines = wrap_text_lines(p["text"], p["font"], p["bold"], p["font_size"], p["w"] - 8)
+        if len(lines) * p["font_size"] * PT_TO_PX * p["line_spacing"] + 6 > p["h"] + 14:
+            overflow += 1
+    if overflow:
+        score -= min(24.0, overflow * 8); reasons.append(f"{overflow} khối tràn chữ")
+    # Phân cấp: phải có chữ lớn làm điểm nhấn, không quá nhiều cỡ chữ lạ
+    sizes = [p["font_size"] for p in texts]
+    if max(sizes) < 20:
+        score -= 12; reasons.append("không có điểm nhấn chữ lớn")
+    odd_sizes = sum(1 for v in sizes if min(abs(v - t) for t in _TYPE_SCALE) > 1.1)
+    if odd_sizes:
+        score -= min(8.0, odd_sizes * 1.5); reasons.append(f"{odd_sizes} cỡ chữ ngoài thang chuẩn")
+    # Mật độ + số màu
+    if len(prims) > 140:
+        score -= 10; reasons.append("quá nhiều khối, rối mắt")
+    colors = {p.get("fill") for p in shapes if p.get("fill")}
+    if theme:
+        theme_colors = {str(theme.get(k) or "").upper() for k in
+                        ("bg_color", "surface_color", "surface_alt_color", "accent_color",
+                         "accent_secondary", "border_color", "text_color", "muted_color")}
+        theme_colors |= {str(c).upper() for c in (theme.get("chart_palette") or [])}
+        foreign = {c for c in colors if c and c.upper() not in theme_colors}
+        if len(foreign) > 2:
+            score -= min(16.0, (len(foreign) - 2) * 5)
+            reasons.append(f"{len(foreign)} màu ngoài hệ theme")
+    if len(colors) > 7:
+        score -= min(12.0, (len(colors) - 7) * 2); reasons.append(f"{len(colors)} màu nền, quá nhiều")
+    # Lề an toàn cho chữ
+    edge = sum(1 for p in texts if p["x"] < 24 or p["x"] + p["w"] > CANVAS_W - 24)
+    if edge:
+        score -= min(12.0, edge * 4); reasons.append(f"{edge} khối chữ sát mép")
+    return {"score": max(0, round(score)), "reasons": reasons}
+
+
+def beautify_primitives(prims: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Căn lưới 8px, thẳng mép gần nhau, chuẩn cỡ chữ về thang — sửa hình học
+    tất định cho primitive model yếu tự đặt tọa độ."""
+    for p in prims:
+        if p["type"] not in ("line", "connector", "polyline", "polygon") \
+                and not (p["w"] >= CANVAS_W - 4 and p["h"] >= CANVAS_H - 4):
+            p["x"] = round(p["x"] / 8.0) * 8.0
+            p["y"] = round(p["y"] / 8.0) * 8.0
+    lefts = sorted({round(p["x"]) for p in prims if p.get("text") and p["w"] > 60})
+    for p in prims:
+        if p["type"] in ("line", "connector", "polyline", "polygon"):
+            continue
+        if p["w"] >= CANVAS_W - 4 and p["h"] >= CANVAS_H - 4:
+            continue
+        for key in ("x", "y"):
+            p[key] = round(p[key] / 8.0) * 8.0
+        if p.get("text") and p["w"] > 60:
+            near = [v for v in lefts if abs(v - p["x"]) <= 16]
+            if near:
+                p["x"] = float(min(near, key=lambda v: abs(v - p["x"])))
+            p["font_size"] = min(_TYPE_SCALE, key=lambda t: abs(t - p["font_size"]))
+    return prims
+
+
+def _rebuild_freeform_deterministic(slide: dict, theme: dict,
+                                    prims: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Scene tự do quá xấu: giữ nội dung model đã quyết, app dựng lại bằng
+    mẫu bố cục khóa sẵn (quy trình hoặc sơ đồ khối) — hình học đẹp tất định."""
+    skip = {str(slide.get("title") or "").strip(), str(slide.get("conclusion") or "").strip()}
+    labels: list[str] = []
+    for p in sorted(prims, key=lambda q: (q["y"], q["x"])):
+        t = str(p.get("text") or "").strip()
+        if t and t not in skip and t not in labels and len(t) <= 90:
+            labels.append(t)
+    labels = labels[:6] or [str(slide.get("title") or "Nội dung")]
+    has_links = any(p["type"] in ("connector", "line") for p in prims)
+    if has_links and len(labels) >= 3:
+        nodes = [{"id": f"n{i+1}", "layer": "main", "code": f"BLK-{i+1:02d}",
+                  "label": t[:42], "sub": "", "icon": "box"} for i, t in enumerate(labels)]
+        edges = [{"from": f"n{i+1}", "to": f"n{i+2}", "label": "", "flow": "data"}
+                 for i in range(len(nodes) - 1)]
+        spec = {"kind": "architecture_diagram",
+                "layers": [{"id": "main", "label": "Hệ thống"}],
+                "nodes": nodes, "edges": edges}
+        raw = _GENERATORS["architecture_diagram"](slide, theme, spec)
+    else:
+        steps = [{"title": t[:42], "detail": "", "duration": "", "owner": ""}
+                 for t in labels[:5]]
+        raw = _GENERATORS["process_flow"](slide, theme, {"kind": "process_flow", "steps": steps})
+    _footer(raw, slide, 1, 1)
+    rebuilt, _ = validate_graphics(raw, theme)
+    return rebuilt
+
+
 def compile_scene(slide: dict[str, Any], theme: dict[str, Any], *, number: int = 1, total: int = 1,
                   slide_w_in: float = 13.333, slide_h_in: float = 7.5, logo_path: str = "") -> dict[str, Any]:
     """Biên dịch MỌI slide thành một scene duy nhất cho live view + PPTX.
@@ -1540,11 +1674,24 @@ def compile_scene(slide: dict[str, Any], theme: dict[str, Any], *, number: int =
     raw_graphics = slide.get("graphics")
     layout = str(slide.get("layout") or "agenda").lower()
     issues: list[str] = []
+    aesthetic: dict[str, Any] = {}
     if raw_graphics:
         kind = "freeform"
         prims, issues = validate_graphics(raw_graphics, theme)
         if not any(p["type"] == "rect" and p["w"] >= CANVAS_W - 4 and p["h"] >= CANVAS_H - 4 for p in prims):
             prims.insert(0, normalize_primitive(_p("rect", 0, 0, CANVAS_W, CANVAS_H, fill="$bg", z=-1), theme, -1))
+        # Bù model yếu: căn lưới/chuẩn cỡ chữ tất định, chấm thẩm mỹ,
+        # xấu (<70) thì dựng lại bằng mẫu khóa sẵn, giữ nội dung model quyết.
+        prims = beautify_primitives(prims)
+        aesthetic = score_scene_aesthetics(prims, theme)
+        if aesthetic["score"] < 70:
+            rebuilt = _rebuild_freeform_deterministic(slide, theme, prims)
+            new_score = score_scene_aesthetics(rebuilt, theme)
+            if new_score["score"] > aesthetic["score"]:
+                prims = rebuilt
+                aesthetic = {**new_score, "rebuilt": True,
+                             "before_score": aesthetic["score"],
+                             "before_reasons": aesthetic["reasons"]}
     elif spec is not None or layout == "graphic":
         kind = str((spec or {}).get("kind") or "system_diagram").lower()
         if kind not in GRAPHIC_KINDS:
@@ -1584,6 +1731,18 @@ def compile_scene(slide: dict[str, Any], theme: dict[str, Any], *, number: int =
             np_ = normalize_primitive(raw, theme, 900 + len(prims))
             np_["id"] = str(raw.get("id") or np_["id"])
             prims.append(np_)
+    # Hệ số phóng chữ từ Cài đặt font: áp một lần lên scene dùng chung
+    # nên live view và PPTX luôn cùng cỡ chữ.
+    try:
+        factor = max(0.7, min(1.6, float(theme.get("font_size_factor", 1.0))))
+    except (TypeError, ValueError):
+        factor = 1.0
+    if abs(factor - 1.0) > 1e-9:
+        for p in prims:
+            if p.get("font_size"):
+                p["font_size"] = round(max(6.0, min(120.0, float(p["font_size"]) * factor)), 2)
+            if p.get("type") == "chart" and isinstance(p.get("chart"), dict):
+                p["chart"]["font_size"] = round(11.0 * factor, 2)
     prims.sort(key=lambda q: q.get("z", 0))
     canvas_w = round(max(4.0, float(slide_w_in)) * PX_PER_INCH, 2)
     canvas_h = round(max(4.0, float(slide_h_in)) * PX_PER_INCH, 2)
@@ -1606,7 +1765,7 @@ def compile_scene(slide: dict[str, Any], theme: dict[str, Any], *, number: int =
         "pt_to_px": PX_PER_INCH / 72.0,
         "background": str(theme.get("bg_color") or "#FFFFFF"),
         "primitives": prims, "animation": animation,
-        "validate_issues": issues,
+        "validate_issues": issues, "aesthetic": aesthetic,
         "font_substituted": any(p.get("font_substituted") for p in prims), "logo_path": str(logo_path or ""),
     }
     qc_scene(scene, autofix=True)
@@ -1754,7 +1913,7 @@ def render_scene_pptx(slide: Any, scene: dict[str, Any], slide_w_in: float, slid
                     ch.legend.position = XL_LEGEND_POSITION.BOTTOM
                     ch.legend.include_in_layout = False
                     ch.legend.font.name = chart.get("font") or DEFAULT_FONT
-                    ch.legend.font.size = Pt(11)
+                    ch.legend.font.size = Pt(float(chart.get("font_size") or 11))
                     ch.legend.font.color.rgb = _rgb(chart.get("text_color") or "#111111")
                 try:
                     ch.plots[0].has_data_labels = True
@@ -1775,7 +1934,7 @@ def render_scene_pptx(slide: Any, scene: dict[str, Any], slide_w_in: float, slid
                         dl.show_value = True
                         dl.position = XL_LABEL_POSITION.OUTSIDE_END
                         dl.font.name = chart.get("font") or DEFAULT_FONT
-                        dl.font.size = Pt(11)
+                        dl.font.size = Pt(float(chart.get("font_size") or 11))
                         dl.font.bold = True
                         dl.font.color.rgb = _rgb(palette[si % len(palette)])
                     except Exception:
@@ -1783,7 +1942,7 @@ def render_scene_pptx(slide: Any, scene: dict[str, Any], slide_w_in: float, slid
                 try:
                     for axis in (ch.category_axis, ch.value_axis):
                         axis.tick_labels.font.name = chart.get("font") or DEFAULT_FONT
-                        axis.tick_labels.font.size = Pt(11)
+                        axis.tick_labels.font.size = Pt(float(chart.get("font_size") or 11))
                         axis.tick_labels.font.color.rgb = _rgb(chart.get("muted_color") or "#555555")
                     ch.value_axis.has_major_gridlines = True
                 except Exception:
@@ -1808,7 +1967,7 @@ def render_scene_pptx(slide: Any, scene: dict[str, Any], slide_w_in: float, slid
                         para.alignment = _ALIGN.CENTER if ci else _ALIGN.LEFT
                         for run in para.runs:
                             run.font.name = p.get("font") or DEFAULT_FONT
-                            run.font.size = Pt(13); run.font.bold = True
+                            run.font.size = Pt(float(p.get("font_size") or 13)); run.font.bold = True
                             run.font.color.rgb = _rgb("#FFFFFF")
                 for ri, row in enumerate(rows):
                     for ci in range(len(headers)):
@@ -1824,7 +1983,7 @@ def render_scene_pptx(slide: Any, scene: dict[str, Any], slide_w_in: float, slid
                             para.alignment = _ALIGN.CENTER if ci else _ALIGN.LEFT
                             for run in para.runs:
                                 run.font.name = p.get("font") or DEFAULT_FONT
-                                run.font.size = Pt(13); run.font.bold = ci == 0
+                                run.font.size = Pt(float(p.get("font_size") or 13)); run.font.bold = ci == 0
                                 run.font.color.rgb = _rgb(p.get("text_color") or "#111111")
                 shape = gf
         elif ptype == "icon":
@@ -2058,8 +2217,8 @@ def render_scene_png_bytes(scene: dict[str, Any], width: int = 1600) -> bytes:
             vmax = max(vals + [1.0]) * 1.12
             px, py = p["x"] + 70, p["y"] + 26
             pw, ph = p["w"] - 110, p["h"] - 110
-            f = _pil_font(chart.get("font") or DEFAULT_FONT, False, 11 * PT_TO_PX * scale)
-            fb = _pil_font(chart.get("font") or DEFAULT_FONT, True, 11 * PT_TO_PX * scale)
+            f = _pil_font(chart.get("font") or DEFAULT_FONT, False, float(chart.get("font_size") or 11) * PT_TO_PX * scale)
+            fb = _pil_font(chart.get("font") or DEFAULT_FONT, True, float(chart.get("font_size") or 11) * PT_TO_PX * scale)
             for g in range(5):
                 gy = py + ph - g * ph / 4
                 d.line([(X(px), X(gy)), (X(px + pw), X(gy))], fill=_rgba("#CCCCCC"), width=1)
@@ -2110,9 +2269,9 @@ def render_scene_png_bytes(scene: dict[str, Any], width: int = 1600) -> bytes:
             headers = p.get("headers") or []; rows = p.get("rows") or []
             if headers:
                 cols = len(headers); cw = p["w"] / cols; rh = p["h"] / (len(rows) + 1)
-                fh = _pil_font(p.get("font") or DEFAULT_FONT, True, 13 * PT_TO_PX * scale)
-                fc = _pil_font(p.get("font") or DEFAULT_FONT, False, 13 * PT_TO_PX * scale)
-                fcb = _pil_font(p.get("font") or DEFAULT_FONT, True, 13 * PT_TO_PX * scale)
+                fh = _pil_font(p.get("font") or DEFAULT_FONT, True, float(p.get("font_size") or 13) * PT_TO_PX * scale)
+                fc = _pil_font(p.get("font") or DEFAULT_FONT, False, float(p.get("font_size") or 13) * PT_TO_PX * scale)
+                fcb = _pil_font(p.get("font") or DEFAULT_FONT, True, float(p.get("font_size") or 13) * PT_TO_PX * scale)
                 for ci, head in enumerate(headers):
                     d.rectangle([X(p["x"] + ci * cw), X(p["y"]), X(p["x"] + (ci + 1) * cw), X(p["y"] + rh)],
                                 fill=_rgba(p.get("header_fill") or "#1E4D5C"))

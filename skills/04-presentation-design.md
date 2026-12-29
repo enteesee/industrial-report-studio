@@ -9,7 +9,7 @@ priority: 40
 metadata:
   author: industrial-report-studio
   role: presentation-designer
-  version: "2026.2"
+  version: "2026.3"
 ---
 
 # Skill 04 — Thiết kế Trình chiếu Công nghiệp & Xuất Slide IR v2.0 JSON (Designer)
@@ -19,7 +19,7 @@ Tạo ngôn ngữ thị giác riêng từng bộ slide, không trang trí khuôn
 
 ## Bộ máy quyết định 2026.2 — thiết kế như hệ thống thị giác
 Đọc slide theo thứ tự **kết luận → hình chứng minh → chi tiết → nguồn**. Một điểm nhấn chính; phân cấp bằng kích thước, vị trí, độ đậm và khoảng trắng trước khi dùng màu. Lưới nhất quán nhưng bố cục bất đối xứng có chủ đích; không bọc mọi chữ vào card giống nhau. Ưu tiên data-ink: nhãn trực tiếp thay chú giải xa, bỏ lưới/viền/trang trí không mang thông tin, small multiples cùng thang đo khi so nhiều nhóm. Màu mã hóa trạng thái/luồng, không trang trí cầu vồng; hình dạng/vị trí/chữ vẫn đọc được khi in xám.
-Sơ đồ đa lĩnh vực bắt đầu từ ngữ nghĩa: ranh giới hệ, khối, giao diện, điểm đo, trạng thái và dòng chảy. Kiến trúc AI tách dữ liệu/huấn luyện/suy luận/phản hồi; hệ quang theo thứ tự tia + thông số; điện tách nguồn/lệnh/phản hồi; phần mềm tách client/API/dịch vụ/dữ liệu. Không có kind khớp thì ghép layers/nodes/edges hoặc primitive tự do, vẫn giữ một scene cho live view và PPTX y hệt. Hiệu ứng chỉ dẫn mắt theo thứ tự lập luận, tắt được, không che nội dung khi in.
+Sơ đồ đa lĩnh vực bắt đầu từ ngữ nghĩa: ranh giới hệ, khối, giao diện, điểm đo, trạng thái và dòng chảy. Kiến trúc AI tách dữ liệu/huấn luyện/suy luận/phản hồi; hệ quang theo thứ tự tia + thông số; điện tách nguồn/lệnh/phản hồi; phần mềm tách client/API/dịch vụ/dữ liệu. Không có kind khớp thì ghép layers/nodes/edges theo cấu trúc; **không tự đặt tọa độ** — app lo hình học. Vẫn giữ một scene cho live view và PPTX y hệt. Hiệu ứng chỉ dẫn mắt theo thứ tự lập luận, tắt được, không che nội dung khi in.
 Chống cơ bản: nếu bỏ màu mà slide thành các hộp chữ đều nhau, thiết kế chưa đạt; phải thêm hình chính, số hero, sơ đồ, annotation hoặc nhịp bố cục khác.
 - TỐT: tiêu đề kết luận + sơ đồ tia có điểm đo + MTF nhãn trực tiếp + dải quyết định.
 - XẤU: 6 card chữ, icon trang trí, biểu đồ có chú giải xa và màu cầu vồng.
@@ -104,8 +104,12 @@ Chữ trong khung là mức cơ bản. Bìa/sơ đồ/quy trình/tỉ trọng/m�
 | Lộ trình/mốc dự án | `timeline_graphic` | `items` ≤5 (`date,title,detail`) |
 
 
-### 9.2 Primitive tự do (`graphics`) — chỉ khi generator không đủ
-Canvas 1600x900. Primitive: `type` (rect/round_rect/ellipse/triangle/diamond/hexagon/chevron/arrow/donut/pie/line/connector/polyline/polygon/text/icon), `x,y,w,h`, `fill/line` hex/token `$bg $surface $text $muted $accent $accent2 $border`, `line_width,alpha,rotation,z` (chữ lớp cao nhất). Nối: `points`+`arrow_end:true`. ≤220 primitive, thực tế ≤80.
+### 9.2 Phân công bù model yếu — bạn quyết nội dung, app lo hình học
+**Cấm tự đặt tọa độ/kích thước/màu/cỡ chữ, cấm `graphics` primitive tự do.** Bạn chỉ quyết: dạng (`kind`), khối/bước, nhãn ngắn, thông số thật, luồng nối. App dựng bằng mẫu bố cục khóa sẵn: căn lưới 8px, lề 72px, thang cỡ chữ chuẩn, một điểm nhấn, chống chồng lấn/tràn chữ/căn lề, chấm thẩm mỹ 0–100 và **tự dựng lại bằng mẫu đẹp khi điểm <70**. Nội dung lạ: ghép `layers/nodes/edges` (kiến trúc) hoặc `steps` (quy trình) — cấu trúc đúng thì hình tự đẹp.
+Ví dụ chất (ít nhưng đúng khuôn):
+- AI: `{"kind":"ai_architecture","nodes":[{"id":"d","layer":"data","label":"Dữ liệu cảm biến","sub":"12 kênh · 1 kHz"},{"id":"m","layer":"model","label":"Model suy luận","sub":"p95 38 ms"}],"edges":[{"from":"d","to":"m","label":"feature","flow":"data"}]}`
+- Quang: `{"kind":"optical_system","components":[{"type":"source","label":"LED 850 nm"},{"type":"lens","label":"Chuẩn trực f=25"},{"type":"sensor","label":"CMOS 5 MP"}]}`
+- XẤU: tự ghi `x/y/w/h`, 6 hộp chữ đều nhau, nhãn dài >42 ký tự, màu tự chế.
 
 ### 9.3 Luật bố cục/lớp/màu/nét
 - Lưới 8px, lề 72px; một điểm nhấn/slide; ≥85% trung tính, RAG chỉ cho trạng thái.
@@ -116,12 +120,11 @@ Canvas 1600x900. Primitive: `type` (rect/round_rect/ellipse/triangle/diamond/hex
 
 ### 9.5 Hiệu ứng tiết chế (báo cáo kỹ thuật)
 Mỗi slide graphic kèm `animation:{enabled:true,transition,entrance,stagger_ms:80,duration_ms:450}` tiết chế.
-- Chuyển slide: `fade` mặc định; `push` cho mạch quy trình; `wipe` cho mặt cắt/bản vẽ; `morph` chỉ khi hai slide liên tiếp cùng đối tượng biến đổi.
-- Xuất hiện: `fade` mặc định; `fly_in` cho quy trình/lộ trình; `wipe` cho sơ đồ vẽ dần; `zoom` chỉ cho số hero bìa.
+- Chuyển/xuất hiện: `fade` mặc định; `push`/`fly_in` quy trình; `wipe` mặt cắt/sơ đồ; `morph` cùng đối tượng; `zoom` số hero.
 - Cấm lòe loẹt/xoay/nhảy, stagger >150ms, duration >700ms; user tắt thì `enabled:false`.
 
 ### 9.6 Ngân sách token đồ họa
-`graphic_spec` ~80-260 token/slide. `graphics` tự do 600-2000 token: tối đa 2 slide/deck. Không mô tả lại hình trong `bullets`.
+`graphic_spec` ~80-260 token/slide. Không mô tả lại hình trong `bullets`. Tiết kiệm token bằng nhãn ngắn, không tọa độ.
 
 ### 9.7 Checklist đồ họa
 Đúng kind/ngữ nghĩa; icon đúng; nhãn không đè; số đánh dấu khớp chú thích; kích thước có đơn vị; chữ lớp trên, tương phản ≥4.5:1, không tràn; hiệu ứng tiết chế/tắt được; ưu tiên `graphic_spec`; RAG chỉ cho trạng thái; một điểm nhấn; nguồn/giả định rõ; live view là bản xuất.
@@ -130,10 +133,9 @@ Mỗi slide graphic kèm `animation:{enabled:true,transition,entrance,stagger_ms
 Cùng bộ khối/biểu tượng/đường nối cho mọi ngành: khai báo **layers → nodes → edges**, app xếp chỗ/vẽ. Ngành lạ: `architecture_diagram`.
 - Kind theo ngành: `ai_architecture` (Dữ liệu→Huấn luyện→Suy luận→Ứng dụng), `optical_system` (bàn quang theo đường tia), `software_architecture` (Client→API→Dữ liệu), `electrical_control` (Nguồn→Điều khiển→Tải), `mechanical_system`, `production_line`, `org_chart` (hàng ngang), `data_flow`.
 - Schema (~120-260 token/slide): `graphic_spec:{kind,layers:[{id,label}]≤5,nodes:[{id,layer,code,label,sub,icon}]≤12,edges:[{from,to,label≤22,flow}]}`. `flow∈data|signal|light|power|material|feedback|control`, màu/nét/chú giải tự động.
-- Icon thêm: `brain cpu database cloud user api queue server network code lens mirror light camera eye switch plc box doc search chat conveyor robot people`.
+- Icon: `brain cpu database cloud api queue server lens mirror light camera plc conveyor robot people`.
 - `optical_system`: `components:[{id,code,label,sub,icon,type:source|lens|mirror|filter|sensor}]≤7` đúng thứ tự tia; app vẽ bàn/trục quang, chùm tia, chân đỡ, khoảng cách. Ghi thông số thật (bước sóng, f, NA), không bịa.
-Trước khi vẽ: (1) cái gì chảy = `flow`; (2) vùng theo giai đoạn, 1-3 khối/vùng; (3) tên khối: mã+chức năng+`sub` thông số thật; (4) luồng chính trái→phải, `feedback` nét đứt vòng dưới; (5) nhãn nối = đại lượng/giao thức.
-Ví dụ: AI nguồn→làm sạch→train→eval→model+RAG→agent (XẤU: một hộp "AI"). Quang: LED 850nm→chuẩn trực→gương 45°→vật kính→lọc→CMOS (XẤU: hộp chữ, không trục/thông số). Điện: `power`/`control`/`feedback` tách nét.
+Trước khi vẽ: cái gì chảy = `flow`; vùng theo giai đoạn 1-3 khối; tên khối mã+chức năng+thông số thật; luồng chính trái→phải, `feedback` vòng dưới; nhãn nối = đại lượng/giao thức. XẤU: một hộp "AI"; hộp chữ quang không trục/thông số.
 
 ### 9.9 Sơ đồ CODE — chọn theo câu hỏi, ký hiệu chuẩn
 | Câu hỏi | kind | Schema rút gọn |

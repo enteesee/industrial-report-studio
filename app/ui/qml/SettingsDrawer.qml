@@ -38,6 +38,19 @@ Dialog {
     property string reasoningEffortSelected: "medium"
     property bool verifySslEnabled: true
 
+
+    function fontIndex(fontId) {
+        var list = studio.fontFamilies || []
+        for (var i = 0; i < list.length; i++)
+            if (String(list[i].id || "") === String(fontId || "")) return i
+        return 0
+    }
+    function patchFontSetting(key, idx) {
+        var list = studio.fontFamilies || []
+        if (idx < 0 || idx >= list.length) return
+        var patch = {}; patch[key] = String(list[idx].id || "")
+        studio.updateReportSettings(JSON.stringify(patch))
+    }
     function reasoningEffortToIndex(effort) {
         var e = String(effort || "medium").toLowerCase()
         if (e === "low") return 0
@@ -622,6 +635,157 @@ Dialog {
             ColumnLayout {
                 id: stCol
                 width: parent.width - 28; x: 14; y: 14; spacing: 14
+
+
+                // -------- KHỐI 0: FONT & CỠ CHỮ SLIDE --------
+                Rectangle {
+                    objectName: "fontSettingsBlock"
+                    Layout.fillWidth: true
+                    implicitHeight: fontCol.implicitHeight + 22
+                    radius: DesignTokens.rLg
+                    color: studio.palette.surfaceRaised
+                    border.width: 1
+                    border.color: studio.palette.border
+
+                    ColumnLayout {
+                        id: fontCol
+                        anchors.fill: parent
+                        anchors.margins: 11
+                        spacing: 8
+
+                        RowLayout {
+                            Layout.fillWidth: true; spacing: 7
+                            IconGlyph { name: "file-text"; width: 15; height: 15; strokeColor: studio.palette.accentFg }
+                            Text {
+                                text: "Font & cỡ chữ"
+                                color: studio.palette.text
+                                font.family: studio.sansFont; font.pixelSize: 13; font.weight: Font.DemiBold
+                            }
+                            StudioHelpTip {
+                                title: "Font & cỡ chữ slide"
+                                text: "Áp dụng đồng nhất live view và file PPTX xuất ra. Font đóng gói được nhúng vào file; font hệ thống ghi đúng tên, máy đích cần có font đó. Để 'Theo theme' nếu không muốn ghi đè."
+                            }
+                            Item { Layout.fillWidth: true }
+                            StudioButton {
+                                text: "Mặc định"; variant: "ghost"
+                                implicitHeight: 26; fontSize: 11; horizontalPadding: 8
+                                tooltipText: "Khôi phục font/cỡ chữ về theme"
+                                onClicked: studio.resetFontSettings()
+                            }
+                        }
+
+                        GridLayout {
+                            Layout.fillWidth: true; columns: 3; columnSpacing: 8; rowSpacing: 3
+                            Repeater {
+                                model: [
+                                    { key: "font_family", label: "Font chính" },
+                                    { key: "title_font_family", label: "Font phụ / tiêu đề" },
+                                    { key: "mono_font", label: "Font mono / số liệu" }
+                                ]
+                                ColumnLayout {
+                                    Layout.fillWidth: true; spacing: 3
+                                    Text {
+                                        text: modelData.label
+                                        color: studio.palette.textMuted
+                                        font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium
+                                    }
+                                    StudioDropdown {
+                                        objectName: "fontDropdown_" + modelData.key
+                                        Layout.fillWidth: true; compact: true; popupMinWidth: 260
+                                        model: studio.fontFamilies
+                                        textRole: "label"
+                                        currentIndex: dlg.fontIndex(studio.reportSettings[modelData.key] || "")
+                                        onActivated: function(idx) { dlg.patchFontSetting(modelData.key, idx) }
+                                    }
+                                }
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true; spacing: 8
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 3
+                                Text {
+                                    text: "Cỡ chữ cơ sở"
+                                    color: studio.palette.textMuted
+                                    font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium
+                                }
+                                StudioDropdown {
+                                    objectName: "fontBaseSizeDropdown"
+                                    Layout.fillWidth: true; compact: true
+                                    model: [{v:0,label:"Theo theme"},{v:10,label:"10 pt"},{v:11,label:"11 pt"},{v:12,label:"12 pt"},{v:13,label:"13 pt"},{v:14,label:"14 pt"},{v:15,label:"15 pt"},{v:16,label:"16 pt"},{v:17,label:"17 pt"},{v:18,label:"18 pt"}]
+                                    textRole: "label"
+                                    currentIndex: {
+                                        var v = Number(studio.reportSettings.base_font_size || 0)
+                                        return v <= 0 ? 0 : Math.max(1, Math.min(9, v - 9))
+                                    }
+                                    onActivated: function(idx) {
+                                        var vals = [0,10,11,12,13,14,15,16,17,18]
+                                        studio.updateReportSettings(JSON.stringify({base_font_size: vals[idx] || 0}))
+                                    }
+                                }
+                            }
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 3
+                                Text {
+                                    text: "Phóng chữ slide"
+                                    color: studio.palette.textMuted
+                                    font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium
+                                }
+                                StudioDropdown {
+                                    objectName: "fontScaleDropdown"
+                                    Layout.fillWidth: true; compact: true
+                                    model: [{v:0.8,label:"80%"},{v:0.9,label:"90%"},{v:1.0,label:"100%"},{v:1.1,label:"110%"},{v:1.2,label:"120%"},{v:1.3,label:"130%"},{v:1.4,label:"140%"}]
+                                    textRole: "label"
+                                    currentIndex: {
+                                        var v = Number(studio.reportSettings.slide_font_scale || 1.0)
+                                        var vals = [0.8,0.9,1.0,1.1,1.2,1.3,1.4]
+                                        var best = 2, bd = 9
+                                        for (var i = 0; i < vals.length; i++) {
+                                            var d = Math.abs(vals[i] - v)
+                                            if (d < bd) { bd = d; best = i }
+                                        }
+                                        return best
+                                    }
+                                    onActivated: function(idx) {
+                                        var vals = [0.8,0.9,1.0,1.1,1.2,1.3,1.4]
+                                        studio.updateReportSettings(JSON.stringify({slide_font_scale: vals[idx] || 1.0}))
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                Layout.fillWidth: true; Layout.preferredWidth: 340
+                                implicitHeight: 70; radius: DesignTokens.rMd
+                                color: studio.activeSlideTheme.bg_color || studio.palette.surface
+                                border.width: 1; border.color: studio.palette.border
+                                ColumnLayout {
+                                    anchors.fill: parent; anchors.margins: 8; spacing: 1
+                                    Text {
+                                        text: "Báo cáo kỹ thuật — Tiêu đề"
+                                        color: studio.activeSlideTheme.text_color || studio.palette.text
+                                        font.family: studio.resolvePreviewFont(studio.activeSlideTheme.title_font_family || "")
+                                        font.pixelSize: Math.round(15 * Number(studio.activeSlideTheme.font_size_factor || 1))
+                                        font.weight: Font.Bold; elide: Text.ElideRight; Layout.fillWidth: true
+                                    }
+                                    Text {
+                                        text: "Nội dung chính: OEE đạt 87,4% trong kỳ đo."
+                                        color: studio.activeSlideTheme.text_color || studio.palette.text
+                                        font.family: studio.resolvePreviewFont(studio.activeSlideTheme.font_family || "")
+                                        font.pixelSize: Math.round(11 * Number(studio.activeSlideTheme.font_size_factor || 1))
+                                        elide: Text.ElideRight; Layout.fillWidth: true
+                                    }
+                                    Text {
+                                        text: "PLC-05 · 250T · ±0,02 mm"
+                                        color: studio.activeSlideTheme.muted_color || studio.palette.textMuted
+                                        font.family: studio.resolvePreviewFont(studio.activeSlideTheme.mono_font || "")
+                                        font.pixelSize: Math.round(10 * Number(studio.activeSlideTheme.font_size_factor || 1))
+                                        elide: Text.ElideRight; Layout.fillWidth: true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
 
                 // -------- KHỐI 1: TẠO THEME TỪ PPTX --------
                 Rectangle {

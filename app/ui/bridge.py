@@ -653,6 +653,28 @@ class StudioBridge(QObject):
     def monoFont(self) -> str:
         return self._ui_mono_font
 
+    @Property("QVariantList", constant=True)
+    def fontFamilies(self) -> list[dict[str, Any]]:
+        """Font chọn được: đóng gói (nhúng vào PPTX) trước, rồi font hệ thống."""
+        bundled = ["Be Vietnam Pro", "Inter", "JetBrains Mono"]
+        out = [{"id": "", "label": "Theo theme", "source": "theme"}]
+        out += [{"id": f, "label": f + " · đóng gói", "source": "bundled"} for f in bundled]
+        try:
+            system = sorted({f.strip() for f in QFontDatabase.families() if f and f.strip()},
+                            key=str.casefold)
+        except Exception:
+            system = []
+        out += [{"id": f, "label": f, "source": "system"}
+                for f in system if f not in bundled and not f.startswith(".")]
+        return out[:600]
+
+    @Slot()
+    def resetFontSettings(self) -> None:
+        """Khôi phục font/cỡ chữ về mặc định theme (giữ nguyên cài đặt khác)."""
+        self.updateReportSettings(json.dumps({
+            "font_family": "", "title_font_family": "", "mono_font": "",
+            "base_font_size": 0, "slide_font_scale": 1.0}))
+
     @Slot(str, result=str)
     def resolvePreviewFont(self, font_name: str) -> str:
         """Trả tên font nếu đã cài trên hệ thống, nếu chưa có thì fallback về Be Vietnam Pro để preview sạch lỗi Canvas."""
@@ -2028,9 +2050,8 @@ class StudioBridge(QObject):
         settings["theme_id"] = resolved["id"]
         settings["accent_color"] = ""
         settings["bg_color"] = ""
-        settings["font_family"] = ""
-        settings["base_font_size"] = int(resolved.get("base_font_size", 13))
-        self._project["report_settings"] = settings
+        # Giữ nguyên lựa chọn font/cỡ chữ user đã chốt trong Cài đặt.
+        self._project["report_settings"] = ReportSettings.from_dict(settings).to_dict()
         self._autosave()
         self.settingsChanged.emit()
         self.slidesChanged.emit()
@@ -3178,9 +3199,7 @@ class StudioBridge(QObject):
         settings["theme_id"] = repaired.get("id", "custom-theme")
         settings["bg_color"] = ""
         settings["accent_color"] = ""
-        settings["font_family"] = ""
-        settings["base_font_size"] = int(repaired.get("base_font_size", 13))
-        self._project["report_settings"] = settings
+        self._project["report_settings"] = ReportSettings.from_dict(settings).to_dict()
         self._autosave()
         self.settingsChanged.emit()
         self.slidesChanged.emit()

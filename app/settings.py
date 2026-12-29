@@ -44,8 +44,11 @@ class ReportSettings:
     theme_id: str = "editorial-executive"
     accent_color: str = ""
     bg_color: str = ""
-    font_family: str = ""
-    base_font_size: int = 13
+    font_family: str = ""            # font chính; "" = theo theme
+    title_font_family: str = ""      # font phụ/tiêu đề; "" = theo theme
+    mono_font: str = ""              # font mono/code/số liệu; "" = theo theme
+    base_font_size: int = 0          # 0 = theo theme; 10–18 pt khi user chốt
+    slide_font_scale: float = 1.0    # hệ số phóng chữ slide 0.80–1.40
     language: str = "vi"             # "vi" | "en"
     target_slide_count: int = 8
     density: str = "balanced"        # "compact" | "balanced" | "detailed"
@@ -116,7 +119,10 @@ class ReportSettings:
             "accent_color": self.accent_color,
             "bg_color": self.bg_color,
             "font_family": self.font_family,
+            "title_font_family": self.title_font_family,
+            "mono_font": self.mono_font,
             "base_font_size": self.base_font_size,
+            "slide_font_scale": self.slide_font_scale,
             "language": self.language,
             "target_slide_count": self.target_slide_count,
             "density": self.density,
@@ -163,11 +169,20 @@ class ReportSettings:
         d.theme_id = str(data.get("theme_id") or d.theme_id).strip()
         d.accent_color = str(data.get("accent_color") or "").strip()
         d.bg_color = str(data.get("bg_color") or "").strip()
-        d.font_family = str(data.get("font_family") or "").strip()
+        def _font_name(v: Any) -> str:
+            return re.sub(r"[\x00-\x1f\x7f]", "", str(v or "")).strip()[:80]
+        d.font_family = _font_name(data.get("font_family"))
+        d.title_font_family = _font_name(data.get("title_font_family"))
+        d.mono_font = _font_name(data.get("mono_font"))
         try:
-            d.base_font_size = max(10, min(18, int(data.get("base_font_size", d.base_font_size))))
+            bf = int(data.get("base_font_size", 0) or 0)
+            d.base_font_size = 0 if bf <= 0 else max(10, min(18, bf))
         except (TypeError, ValueError):
-            pass
+            d.base_font_size = 0
+        try:
+            d.slide_font_scale = round(max(0.8, min(1.4, float(data.get("slide_font_scale", 1.0)))), 2)
+        except (TypeError, ValueError):
+            d.slide_font_scale = 1.0
         lang = str(data.get("language") or d.language).strip().lower()
         d.language = lang if lang in ("vi", "en") else "vi"
         try:
