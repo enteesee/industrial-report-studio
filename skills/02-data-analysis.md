@@ -98,6 +98,7 @@ Nếu nguồn chứa mã nguồn (`.py`, `.js`, `.ts`, `.c`, `.cpp`, `.sql`, `.y
 2. Liệt kê đầy đủ **tham số & ngưỡng điều khiển** (`limit=3.5`, `window=3`, `sample_ms=500`).
 3. Mô tả **điều kiện nhánh quyết định** (điều kiện nào phát `red`, điều kiện nào phát `amber` sớm, điều kiện nào `green`).
 4. Chỉ rõ **liên kết giữa code và sự cố thực tế** trên dây chuyền (vd hàm khóa phôi ngăn phế phẩm hàng loạt khi mòn dao).
+5. Chọn sơ đồ code theo câu hỏi và bàn giao dữ liệu vẽ: thuật toán/rẽ nhánh/vòng lặp→`code_flowchart`; ai gọi ai theo thời gian→`sequence_diagram`; lớp/kế thừa→`class_diagram`; vòng đời→`state_diagram`; bảng/khóa→`erd_diagram`; phụ thuộc module→`call_graph`; cấu trúc thư mục→`folder_tree`; ngoại lệ/thử lại→`error_flow`. Ghi đúng tên hàm/lớp/bảng, điều kiện nhánh, điều kiện dừng vòng lặp, sự kiện chuyển trạng thái; không suy diễn quan hệ không có trong code.
 
 ---
 

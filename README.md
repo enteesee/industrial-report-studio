@@ -311,7 +311,7 @@ industrial-report-studio/
 ---
 
 ### Đồ họa nâng cao + WYSIWYG + hiệu ứng
-Slide `layout:"graphic"` + `graphic_spec` (cover_art / system_diagram / process_flow / donut_infographic / bar_infographic / cross_section / timeline_graphic) hoặc `graphics` primitive tự do được biên dịch thành một scene duy nhất (canvas 1600x900). Live view QML, renderer kiểm chứng và PPTX native cùng đọc scene đó: tọa độ/màu/font/cỡ chữ/lớp y hệt, hình khối sửa được trong PowerPoint. Hiệu ứng tiết chế: chuyển slide fade/push/wipe/morph, xuất hiện fade/fly_in/wipe/zoom, bật/tắt bằng `animation.enabled`, live view ghi rõ hiệu ứng sẽ chạy. Ảnh đối chiếu live view ↔ file PPTX render lại: `docs/images/graphic-live-*.png` và `docs/images/graphic-pptx-*.png`.
+Slide `layout:"graphic"` + `graphic_spec` (cover_art / system_diagram / process_flow / donut_infographic / bar_infographic / cross_section / timeline_graphic / kiến trúc đa lĩnh vực ai_architecture, optical_system, software_architecture, electrical_control, mechanical_system, production_line, org_chart, data_flow / sơ đồ code code_flowchart, sequence_diagram, class_diagram, state_diagram, erd_diagram, call_graph, folder_tree, error_flow) hoặc `graphics` primitive tự do được biên dịch thành một scene duy nhất (canvas 1600x900). Live view QML, renderer kiểm chứng và PPTX native cùng đọc scene đó: tọa độ/màu/font/cỡ chữ/lớp y hệt, hình khối sửa được trong PowerPoint. Hiệu ứng tiết chế: chuyển slide fade/push/wipe/morph, xuất hiện fade/fly_in/wipe/zoom, bật/tắt bằng `animation.enabled`, live view ghi rõ hiệu ứng sẽ chạy. Ảnh đối chiếu live view ↔ file PPTX render lại: `docs/images/graphic-live-*.png` và `docs/images/graphic-pptx-*.png`.
 
 ## 8. Nguồn tham khảo & Giấy phép mã nguồn mở
 

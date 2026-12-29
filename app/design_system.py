@@ -162,7 +162,7 @@ ARCHETYPE_MAP: dict[str, dict[str, Any]] = {
         "layout": "graphic",
         "label": "Đồ họa nâng cao vẽ cấu trúc",
         "category": "technical",
-        "variants": ("cover_art", "system_diagram", "process_flow", "donut_infographic", "bar_infographic", "cross_section", "timeline_graphic", "architecture_diagram", "ai_architecture", "optical_system", "software_architecture", "electrical_control", "mechanical_system", "production_line", "org_chart", "data_flow"),
+        "variants": ("cover_art", "system_diagram", "process_flow", "donut_infographic", "bar_infographic", "cross_section", "timeline_graphic", "architecture_diagram", "ai_architecture", "optical_system", "software_architecture", "electrical_control", "mechanical_system", "production_line", "org_chart", "data_flow", "code_flowchart", "sequence_diagram", "class_diagram", "state_diagram", "erd_diagram", "call_graph", "folder_tree", "error_flow"),
         "default_variant": "system_diagram",
         "limits": {"title_chars": 75, "conclusion_chars": 145, "max_primitives": 220},
     },

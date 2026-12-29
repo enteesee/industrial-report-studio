@@ -54,6 +54,9 @@ GRAPHIC_KINDS = (
     "architecture_diagram", "ai_architecture", "optical_system",
     "software_architecture", "electrical_control", "mechanical_system",
     "production_line", "org_chart", "data_flow",
+    # Sơ đồ code: thuật toán/tuần tự/lớp/trạng thái/dữ liệu/gọi hàm/cây thư mục/lỗi.
+    "code_flowchart", "sequence_diagram", "class_diagram", "state_diagram",
+    "erd_diagram", "call_graph", "folder_tree", "error_flow",
 )
 
 # Lĩnh vực -> (kicker mặc định, hướng xếp vùng)
@@ -66,6 +69,7 @@ ARCHITECTURE_DOMAINS = {
     "production_line": ("Dây chuyền sản xuất", "columns"),
     "org_chart": ("Sơ đồ tổ chức", "rows"),
     "data_flow": ("Luồng dữ liệu", "columns"),
+    "call_graph": ("Đồ thị gọi hàm / phụ thuộc module", "columns"),
 }
 
 # Kiểu luồng -> (màu, nét, nhãn chú giải). Một bộ dùng chung mọi lĩnh vực:
@@ -405,9 +409,12 @@ def _header(prims: list, slide: dict, theme: dict, kicker: str = "") -> None:
     prims.append(_p("rect", 0, 0, CANVAS_W, 14, fill="$accent"))
     if kicker:
         prims.append(_p("text", 72, 44, 900, 34, text=kicker.upper(), font_size=13, bold=True, color="$accent"))
-    prims.append(_p("text", 72, 76, 1240, 92, text=str(slide.get("title") or ""), font_size=34, bold=True, color="$text", line_spacing=1.05))
+    _title = str(slide.get("title") or "")
+    _tsize = 34 if len(_title) <= 52 else (30 if len(_title) <= 72 else 27)
+    _cy = 150 if len(_title) <= 52 else 172
+    prims.append(_p("text", 72, 72, 1240, _cy - 76, text=_title, font_size=_tsize, bold=True, color="$text", line_spacing=1.05))
     if slide.get("conclusion"):
-        prims.append(_p("text", 72, 164, 1240, 56, text=str(slide["conclusion"]), font_size=16, color="$muted"))
+        prims.append(_p("text", 72, _cy, 1240, 48, text=str(slide["conclusion"]), font_size=15.5, color="$muted"))
     prims.append(_p("line", 72, 232, 1456, 2, points=[[72, 232], [1528, 232]], line="$border", line_width=1.2))
 
 
@@ -763,6 +770,22 @@ _DOMAIN_PRESETS: dict[str, dict[str, Any]] = {
             {"from": "EDGE", "to": "PIPE", "label": "bản ghi", "flow": "data"},
             {"from": "PIPE", "to": "LAKE", "label": "bảng sạch", "flow": "data"},
             {"from": "LAKE", "to": "DASH", "label": "chỉ số", "flow": "data"}]},
+    "call_graph": {
+        "layers": [{"id": "entry", "label": "Điểm vào"}, {"id": "logic", "label": "Logic / dịch vụ"},
+                   {"id": "infra", "label": "Hạ tầng"}],
+        "nodes": [
+            {"id": "MAIN", "layer": "entry", "code": "main()", "label": "Điểm vào", "sub": "Khởi tạo · cấu hình", "icon": "code"},
+            {"id": "API", "layer": "entry", "code": "api.py", "label": "Tầng API", "sub": "Nhận yêu cầu · xác thực", "icon": "api"},
+            {"id": "SVC", "layer": "logic", "code": "service.py", "label": "Dịch vụ nghiệp vụ", "sub": "Quy tắc · điều phối", "icon": "gear"},
+            {"id": "REPO", "layer": "logic", "code": "repo.py", "label": "Kho dữ liệu", "sub": "Truy vấn · giao dịch", "icon": "database"},
+            {"id": "DB", "layer": "infra", "code": "DB", "label": "Cơ sở dữ liệu", "sub": "Bảng · chỉ mục", "icon": "database"},
+            {"id": "EXT", "layer": "infra", "code": "EXT", "label": "Dịch vụ ngoài", "sub": "HTTP · hàng đợi", "icon": "cloud"}],
+        "edges": [
+            {"from": "MAIN", "to": "API", "label": "gọi", "flow": "control"},
+            {"from": "API", "to": "SVC", "label": "gọi hàm", "flow": "control"},
+            {"from": "SVC", "to": "REPO", "label": "gọi hàm", "flow": "control"},
+            {"from": "REPO", "to": "DB", "label": "SQL", "flow": "data"},
+            {"from": "SVC", "to": "EXT", "label": "import/gọi", "flow": "signal"}]},
 }
 
 
@@ -770,7 +793,7 @@ def _flow_style(flow: Any) -> tuple[str, str, str]:
     return FLOW_STYLES.get(str(flow or "data").lower(), FLOW_STYLES["data"])
 
 
-def _edge_prims(prims: list, pos: dict, sizes: dict, edges: list, *, channel_y: float = 818.0) -> set:
+def _edge_prims(prims: list, pos: dict, sizes: dict, edges: list, *, channel_y: float = 818.0, avoid: list | None = None) -> set:
     """Vẽ đường nối trực giao dùng chung; trả tập kiểu luồng đã dùng (cho chú giải)."""
     used: set = set()
     label_boxes: list[tuple[float, float, float]] = []
@@ -784,10 +807,16 @@ def _edge_prims(prims: list, pos: dict, sizes: dict, edges: list, *, channel_y: 
         w1, h1 = sizes[a]; w2, h2 = sizes[b]
         color, dash, _ = _flow_style(e.get("flow"))
         used.add(str(e.get("flow") or "data").lower())
-        if abs(y2 - y1) < 12 and abs(x2 - x1) > (w1 + w2) / 2:
+        if str(e.get("flow") or "").lower() == "feedback" and abs(y2 - y1) < 12:
+            drop = max(y1 + h1 / 2, y2 + h2 / 2) + 34
+            pts = [[x1, y1 + h1 / 2], [x1, drop], [x2, drop], [x2, y2 + h2 / 2]]
+        elif abs(y2 - y1) < 12 and abs(x2 - x1) > (w1 + w2) / 2:
             sx = x1 + (w1 / 2 if x2 > x1 else -w1 / 2)
             ex = x2 - (w2 / 2 if x2 > x1 else -w2 / 2)
             pts = [[sx, y1], [ex, y2]]
+        elif str(e.get("flow") or "").lower() == "feedback" and y2 < y1 - 40 and abs(x2 - x1) > 200:
+            _drop = y1 + h1 / 2 + 36
+            pts = [[x1, y1 + h1 / 2], [x1, _drop], [44, _drop], [44, y2], [x2 - w2 / 2, y2]]
         elif x2 < x1 - 40:
             # Luồng ngược/phản hồi: đi vòng kênh dưới, không cắt qua khối.
             pts = [[x1, y1 + h1 / 2], [x1, channel_y], [x2, channel_y], [x2, y2 + h2 / 2]]
@@ -814,13 +843,18 @@ def _edge_prims(prims: list, pos: dict, sizes: dict, edges: list, *, channel_y: 
             node_rects = [(pos[k][0] - sizes[k][0] / 2, pos[k][1] - sizes[k][1] / 2,
                            sizes[k][0], sizes[k][1]) for k in pos]
             for dx, dy in ((0, 0), (lw / 2 + 16, 0), (-lw / 2 - 16, 0), (0, -38), (0, 38),
-                           (lw / 2 + 16, -38), (-lw / 2 - 16, 38), (0, -76), (0, 76), (lw + 40, 0), (-lw - 40, 0)):
+                           (lw / 2 + 16, -38), (-lw / 2 - 16, 38), (0, -76), (0, 76), (lw + 40, 0), (-lw - 40, 0),
+                           (lw / 2 + 16, 38), (-lw / 2 - 16, -38), (lw + 40, -38), (-lw - 40, 38),
+                           (lw + 40, 38), (-lw - 40, -38), (0, -114), (0, 114)):
                 cx, cy = mx + dx, my + dy
                 if any(abs(cx - bx) < (lw + bw) / 2 and abs(cy - by) < 34
                        for bx, by, bw in label_boxes):
                     continue
                 if any(nx - 4 < cx < nx + nw + 4 and ny - 4 < cy < ny + nh + 4
                        for nx, ny, nw, nh in node_rects):
+                    continue
+                if any(ax - lw / 2 < cx < ax + aw + lw / 2 and ay - 18 < cy < ay + ah + 18
+                       for ax, ay, aw, ah in (avoid or [])):
                     continue
                 mx, my = cx, cy
                 break
@@ -1034,11 +1068,389 @@ def _gen_optical(slide: dict, theme: dict, spec: dict) -> list[dict]:
     return prims
 
 
+
+# ------------------------------------------------------- Sơ đồ code (flow)
+# Lưu đồ thuật toán / tuần tự / lớp / trạng thái / ERD / cây thư mục / lỗi:
+# cùng scene WYSIWYG, hình khối chuẩn ký hiệu, nhãn điều kiện/luồng rõ ràng.
+def _palette(theme: dict) -> list:
+    return theme.get("chart_palette") or ["#B5381A", "#1E4D5C", "#8A6216", "#2E6B4E", "#6B645C"]
+
+
+def _pill(prims: list, cx: float, cy: float, text: str, color: str = "$muted") -> None:
+    label = str(text)[:30]
+    lw = min(250.0, 36 + len(label) * 7.4)
+    prims.append(_p("round_rect", cx - lw / 2, cy - 15, lw, 30, fill="$bg",
+                    line="$border", line_width=1.0, radius=15))
+    prims.append(_p("text", cx - lw / 2 + 4, cy - 10, lw - 8, 22, text=label,
+                    font_size=11, bold=True, color=color, align="center"))
+
+
+def _arrow(prims: list, pts: list, color: str = "$accent", dash: str = "solid", width: float = 2.5) -> None:
+    prims.append(_p("connector", 0, 0, 0, 0, points=pts, line=color,
+                    line_width=width, dash=dash, arrow_end=True))
+
+
+_FLOW_DEFAULT = [
+    {"id": "START", "type": "start", "label": "Bắt đầu", "sub": "Nhận đầu vào"},
+    {"id": "VALID", "type": "decision", "label": "Dữ liệu hợp lệ?", "sub": "Kiểm tra điều kiện biên"},
+    {"id": "PROC", "type": "process", "label": "Xử lý chính", "sub": "Tính toán · biến đổi"},
+    {"id": "LOOP", "type": "decision", "label": "Còn phần tử?", "sub": "Vòng lặp từng mục"},
+    {"id": "OUT", "type": "io", "label": "Xuất kết quả", "sub": "Ghi / trả về"},
+    {"id": "END", "type": "end", "label": "Kết thúc", "sub": ""}]
+_ERROR_DEFAULT = [
+    {"id": "TRY", "type": "process", "label": "Thử thực thi (try)", "sub": "Gọi API / đọc file / truy vấn"},
+    {"id": "OK", "type": "decision", "label": "Thành công?", "sub": "Không ngoại lệ · mã 2xx"},
+    {"id": "CATCH", "type": "process", "label": "Bắt lỗi (catch)", "sub": "Phân loại: tạm thời / vĩnh viễn"},
+    {"id": "RETRY", "type": "decision", "label": "Thử lại được?", "sub": "Còn lượt · lỗi tạm thời"},
+    {"id": "BACKOFF", "type": "process", "label": "Chờ giãn cách", "sub": "Backoff · giảm tải"},
+    {"id": "FALLBACK", "type": "io", "label": "Dự phòng / báo lỗi", "sub": "Giá trị mặc định · thông báo rõ"},
+    {"id": "LOG", "type": "end", "label": "Ghi nhật ký", "sub": "Nguyên nhân · số lần thử"}]
+
+
+def _gen_flowchart(slide: dict, theme: dict, spec: dict, kind: str = "code_flowchart") -> list[dict]:
+    prims: list[dict] = []
+    kicker = "Dòng xử lý lỗi" if kind == "error_flow" else "Lưu đồ thuật toán"
+    _header(prims, slide, theme, str(spec.get("kicker") or kicker))
+    steps = [s for s in (spec.get("steps") or spec.get("nodes") or []) if isinstance(s, dict)][:8]
+    if not steps:
+        steps = _ERROR_DEFAULT if kind == "error_flow" else _FLOW_DEFAULT
+    palette = _palette(theme)
+    cols = 1 if len(steps) <= 5 else 3
+    rows = math.ceil(len(steps) / cols)
+    area_x, area_y, area_w, area_h = 72.0, 258.0, 1456.0, 528.0
+    cell_w, cell_h = area_w / cols, area_h / rows
+    pos: dict[str, tuple[float, float]] = {}
+    sizes: dict[str, tuple[float, float]] = {}
+    badges: list[tuple[float, float, float, float]] = []
+    shape_of = {"start": "ellipse", "end": "ellipse", "decision": "diamond",
+                "io": "hexagon", "input": "hexagon", "output": "hexagon",
+                "loop": "hexagon", "process": "round_rect", "subprocess": "rect"}
+    for i, s in enumerate(steps):
+        r, c = divmod(i, cols)
+        if cols > 1 and r % 2 == 1:
+            c = cols - 1 - c  # rắn bò: luồng liên tục không nhảy cột
+        stype = str(s.get("type") or "process").lower()
+        shape = shape_of.get(stype, "round_rect")
+        bw = min(560.0 if cols == 1 else 400.0, cell_w - 86)
+        bh = min(118.0, cell_h - 34)
+        if shape == "diamond":
+            bw, bh = min(bw + 50, cell_w - 40), min(140.0, cell_h - 18)
+        x = area_x + c * cell_w + (cell_w - bw) / 2
+        y = area_y + r * cell_h + (cell_h - bh) / 2
+        color = palette[i % len(palette)]
+        prims.append(_p(shape, x, y, bw, bh, fill="$surface", line=color,
+                        line_width=2.2, radius=16))
+        if shape == "rect":  # subprocess: hai vạch dọc hai bên
+            prims.append(_p("line", x + 22, y, 2, bh, points=[[x + 22, y], [x + 22, y + bh]], line=color, line_width=1.6))
+            prims.append(_p("line", x + bw - 22, y, 2, bh, points=[[x + bw - 22, y], [x + bw - 22, y + bh]], line=color, line_width=1.6))
+        tw = bw * (0.62 if shape == "diamond" else 0.86)
+        prims.append(_p("text", x + (bw - tw) / 2, y + bh / 2 - 36, tw, 34,
+                        text=str(s.get("label") or ""), font_size=17, bold=True,
+                        color="$text", align="center", line_spacing=1.05))
+        if s.get("sub"):
+            prims.append(_p("text", x + (bw - tw) / 2, y + bh / 2 + 2, tw, 30,
+                            text=str(s["sub"]), font_size=12, color="$muted", align="center"))
+        prims.append(_p("ellipse", x - 15, y - 15, 30, 30, fill=color))
+        prims.append(_p("text", x - 15, y - 10, 30, 22, text=str(i + 1), font_size=13,
+                        bold=True, color="#FFFFFF", align="center"))
+        sid = str(s.get("id") or f"S{i+1}")
+        pos[sid] = (x + bw / 2, y + bh / 2); sizes[sid] = (bw, bh)
+        badges.append((x - 15, y - 15, 30, 30))
+    edges = [e for e in (spec.get("edges") or []) if isinstance(e, dict)
+             and str(e.get("from")) in pos and str(e.get("to")) in pos]
+    if not edges:
+        ids = [str(s.get("id") or f"S{i+1}") for i, s in enumerate(steps)]
+        edges = []
+        for i in range(len(ids) - 1):
+            stype = str(steps[i].get("type") or "").lower()
+            _lbl = str(steps[i].get("label") or "").lower()
+            label = ("Hết" if ("còn" in _lbl or "lặp" in _lbl) else "Đúng") if stype == "decision" else ""
+            edges.append({"from": ids[i], "to": ids[i + 1], "label": label, "flow": "control"})
+        # Nhánh sai/vòng lặp mặc định: decision cuối quay lại bước xử lý trước nó.
+        for i, s in enumerate(steps):
+            if str(s.get("type") or "").lower() == "decision" and i >= 2 and kind != "error_flow":
+                edges.append({"from": ids[i], "to": ids[i - 1], "label": "Còn — lặp", "flow": "feedback"})
+                break
+        if kind == "error_flow" and len(ids) >= 6:
+            edges = [
+                {"from": ids[0], "to": ids[1], "label": "", "flow": "control"},
+                {"from": ids[1], "to": ids[5], "label": "Đúng", "flow": "control"},
+                {"from": ids[1], "to": ids[2], "label": "Sai — ngoại lệ", "flow": "feedback"},
+                {"from": ids[2], "to": ids[3], "label": "", "flow": "control"},
+                {"from": ids[3], "to": ids[4], "label": "Còn lượt", "flow": "feedback"},
+                {"from": ids[4], "to": ids[0], "label": "Thử lại", "flow": "feedback"},
+                {"from": ids[3], "to": ids[5], "label": "Hết lượt", "flow": "feedback"},
+                {"from": ids[5], "to": ids[6], "label": "", "flow": "control"}][:len(ids) + 2]
+    used = _edge_prims(prims, pos, sizes, edges, channel_y=806.0, avoid=badges)
+    _legend(prims, used)
+    return prims
+
+
+def _gen_sequence(slide: dict, theme: dict, spec: dict) -> list[dict]:
+    prims: list[dict] = []
+    _header(prims, slide, theme, str(spec.get("kicker") or "Sơ đồ tuần tự"))
+    actors = [a for a in (spec.get("actors") or spec.get("nodes") or []) if isinstance(a, dict)][:6]
+    if not actors:
+        actors = [{"id": "USER", "label": "Người dùng", "icon": "user"},
+                  {"id": "UI", "label": "Giao diện", "icon": "api"},
+                  {"id": "SVC", "label": "Dịch vụ", "icon": "gear"},
+                  {"id": "DB", "label": "Cơ sở dữ liệu", "icon": "database"}]
+    msgs = [m for m in (spec.get("messages") or spec.get("edges") or []) if isinstance(m, dict)][:9]
+    if not msgs:
+        ids = [str(a.get("id") or f"A{i+1}") for i, a in enumerate(actors)]
+        msgs = [{"from": ids[0], "to": ids[1], "label": "1. Gửi yêu cầu"},
+                {"from": ids[1], "to": ids[2], "label": "2. Gọi xử lý"},
+                {"from": ids[2], "to": ids[3], "label": "3. Truy vấn dữ liệu"},
+                {"from": ids[3], "to": ids[2], "label": "4. Trả bản ghi", "type": "return"},
+                {"from": ids[2], "to": ids[1], "label": "5. Kết quả", "type": "return"},
+                {"from": ids[1], "to": ids[0], "label": "6. Hiển thị", "type": "return"}]
+    palette = _palette(theme)
+    n = len(actors)
+    xs = [180 + i * (1240 / max(1, n - 1)) if n > 1 else 800 for i in range(n)]
+    x_of = {str(a.get("id") or f"A{i+1}"): xs[i] for i, a in enumerate(actors)}
+    for i, a in enumerate(actors):
+        cx, color = xs[i], palette[i % len(palette)]
+        prims.append(_p("round_rect", cx - 118, 262, 236, 84, fill="$surface",
+                        line=color, line_width=2.2, radius=14))
+        prims.append(_p("icon", cx - 104, 286, 34, 34, name=str(a.get("icon") or "code"),
+                        line=color, line_width=2.0))
+        prims.append(_p("text", cx - 60, 278, 168, 30, text=str(a.get("label") or ""),
+                        font_size=16, bold=True, color="$text"))
+        prims.append(_p("text", cx - 60, 308, 168, 26, text=str(a.get("sub") or a.get("id") or ""),
+                        font="JetBrains Mono", font_size=11.5, color="$muted"))
+        prims.append(_p("line", cx, 346, 2, 452, points=[[cx, 346], [cx, 798]],
+                        line="$muted", line_width=1.6, dash="dash"))
+    step = 452 / max(1, len(msgs))
+    for i, m in enumerate(msgs):
+        y = 386 + i * step
+        x1, x2 = x_of.get(str(m.get("from"))), x_of.get(str(m.get("to")))
+        if x1 is None or x2 is None:
+            continue
+        mtype = str(m.get("type") or "call").lower()
+        color = "$muted" if mtype == "return" else "$accent"
+        dash = "dash" if mtype in ("return", "async") else "solid"
+        if x1 == x2:  # tự gọi: vòng nhỏ bên phải lifeline
+            _arrow(prims, [[x1, y], [x1 + 74, y], [x1 + 74, y + 30], [x1 + 6, y + 30]], color, dash)
+            prims.append(_p("text", x1 + 86, y - 4, 300, 28, text=str(m.get("label") or ""),
+                            font_size=13, bold=True, color="$text"))
+        else:
+            prims.append(_p("rect", x2 - 7, y - 6, 14, min(44.0, step - 8),
+                            fill="$accent", alpha=0.18))
+            _arrow(prims, [[x1, y], [x2, y]], color, dash, 2.6)
+            prims.append(_p("text", min(x1, x2) + 14, y - 32, abs(x2 - x1) - 28, 28,
+                            text=str(m.get("label") or ""), font_size=13.5, bold=True,
+                            color="$text", align="center"))
+    return prims
+
+
+def _gen_class_like(slide: dict, theme: dict, spec: dict, kind: str) -> list[dict]:
+    """Sơ đồ lớp + ERD: hộp có ngăn thuộc tính/phương thức hoặc trường dữ liệu."""
+    prims: list[dict] = []
+    is_erd = kind == "erd_diagram"
+    _header(prims, slide, theme, str(spec.get("kicker") or ("Sơ đồ quan hệ dữ liệu (ERD)" if is_erd else "Sơ đồ lớp")))
+    items = [c for c in (spec.get("classes") or spec.get("entities") or spec.get("nodes") or [])
+             if isinstance(c, dict)][:6]
+    if not items:
+        items = ([{"id": "USER", "name": "users", "fields": ["id · PK", "email · duy nhất", "created_at"]},
+                  {"id": "ORDER", "name": "orders", "fields": ["id · PK", "user_id · FK", "total", "status"]},
+                  {"id": "ITEM", "name": "order_items", "fields": ["id · PK", "order_id · FK", "sku", "qty"]}]
+                 if is_erd else
+                 [{"id": "BASE", "name": "BaseService", "stereotype": "abstract",
+                   "attrs": ["- logger", "- config"], "methods": ["+ run()", "# validate()"]},
+                  {"id": "SVC", "name": "ReportService", "attrs": ["- repo", "- renderer"],
+                   "methods": ["+ create()", "+ export()"]},
+                  {"id": "REPO", "name": "ReportRepository", "attrs": ["- db"],
+                   "methods": ["+ save()", "+ find(id)"]}])
+    palette = _palette(theme)
+    cols = 3 if len(items) > 2 else max(1, len(items))
+    rows = math.ceil(len(items) / cols)
+    area_x, area_y, area_w, area_h = 72.0, 258.0, 1456.0, 528.0
+    cell_w, cell_h = area_w / cols, area_h / rows
+    pos: dict[str, tuple[float, float]] = {}
+    sizes: dict[str, tuple[float, float]] = {}
+    for i, c in enumerate(items):
+        r, col = divmod(i, cols)
+        _lines_n = len(c.get("fields") or c.get("attrs") or []) + len(c.get("methods") or []) + (1 if c.get("methods") else 0)
+        bw = min(430.0, cell_w - 70)
+        bh = min(cell_h - 56, max(190.0, 96 + max(3, _lines_n) * 27))
+        x = area_x + col * cell_w + (cell_w - bw) / 2
+        y = area_y + r * cell_h + (cell_h - bh) / 2
+        color = palette[i % len(palette)]
+        prims.append(_p("round_rect", x, y, bw, bh, fill="$surface", line=color,
+                        line_width=2.2, radius=14))
+        prims.append(_p("round_rect", x + 2, y + 2, bw - 4, 56, fill=color, alpha=0.14, radius=12))
+        title = str(c.get("name") or c.get("label") or c.get("id") or "")
+        if c.get("stereotype"):
+            title = f"«{c['stereotype']}» {title}"
+        prims.append(_p("text", x + 22, y + 12, bw - 44, 36, text=title,
+                        font="JetBrains Mono", font_size=17, bold=True, color="$text"))
+        lines: list[str] = []
+        if is_erd:
+            for f in (c.get("fields") or [])[:7]:
+                if isinstance(f, dict):
+                    key = f" · {f['key']}" if f.get("key") else ""
+                    lines.append(f"{f.get('name','')} : {f.get('type','')}{key}".strip(" :"))
+                else:
+                    lines.append(str(f))
+        else:
+            lines = [str(a) for a in (c.get("attrs") or c.get("attributes") or [])[:4]]
+            methods = [str(m) for m in (c.get("methods") or [])[:4]]
+            if methods:
+                lines.append("—" * 18)
+                lines += methods
+        prims.append(_p("text", x + 24, y + 72, bw - 48, bh - 88, text="\n".join(lines),
+                        font="JetBrains Mono", font_size=13.5, color="$text", line_spacing=1.35))
+        cid = str(c.get("id") or c.get("name") or f"C{i+1}")
+        pos[cid] = (x + bw / 2, y + bh / 2); sizes[cid] = (bw, bh)
+    rels = [e for e in (spec.get("relations") or spec.get("edges") or []) if isinstance(e, dict)
+            and str(e.get("from")) in pos and str(e.get("to")) in pos]
+    if not rels and len(items) > 1:
+        ids = list(pos)
+        rels = [{"from": ids[i + 1], "to": ids[i],
+                 "label": "N — 1" if is_erd else "kế thừa / dùng", "flow": "control"}
+                for i in range(len(ids) - 1)]
+    used = _edge_prims(prims, pos, sizes, rels, channel_y=806.0)
+    _legend(prims, used)
+    return prims
+
+
+def _gen_state(slide: dict, theme: dict, spec: dict) -> list[dict]:
+    prims: list[dict] = []
+    _header(prims, slide, theme, str(spec.get("kicker") or "Sơ đồ trạng thái"))
+    states = [s for s in (spec.get("states") or spec.get("nodes") or []) if isinstance(s, dict)][:8]
+    if not states:
+        states = [{"id": "IDLE", "label": "Chờ", "sub": "idle", "type": "initial"},
+                  {"id": "RUN", "label": "Đang chạy", "sub": "running"},
+                  {"id": "PAUSE", "label": "Tạm dừng", "sub": "paused"},
+                  {"id": "DONE", "label": "Hoàn tất", "sub": "done", "type": "final"},
+                  {"id": "FAIL", "label": "Lỗi", "sub": "failed"}]
+    palette = _palette(theme)
+    cols = 3 if len(states) > 3 else max(1, len(states))
+    rows = math.ceil(len(states) / cols)
+    area_x, area_y, area_w, area_h = 72.0, 258.0, 1456.0, 528.0
+    cell_w, cell_h = area_w / cols, area_h / rows
+    pos: dict[str, tuple[float, float]] = {}
+    sizes: dict[str, tuple[float, float]] = {}
+    for i, s in enumerate(states):
+        r, c = divmod(i, cols)
+        if rows > 1 and r % 2 == 1:
+            c = cols - 1 - c
+        bw, bh = min(380.0, cell_w - 110), min(150.0, cell_h - 70)
+        x = area_x + c * cell_w + (cell_w - bw) / 2
+        y = area_y + r * cell_h + (cell_h - bh) / 2
+        color = palette[i % len(palette)]
+        prims.append(_p("round_rect", x, y, bw, bh, fill="$surface", line=color,
+                        line_width=2.4, radius=42))
+        stype = str(s.get("type") or "").lower()
+        if stype == "initial":
+            prims.append(_p("ellipse", x + 22, y + bh / 2 - 13, 26, 26, fill=color))
+        if stype == "final":
+            prims.append(_p("ellipse", x + 18, y + bh / 2 - 17, 34, 34, fill="",
+                            line=color, line_width=2.4))
+            prims.append(_p("ellipse", x + 27, y + bh / 2 - 8, 16, 16, fill=color))
+        prims.append(_p("text", x + 40, y + bh / 2 - 36, bw - 80, 40,
+                        text=str(s.get("label") or ""), font_size=19, bold=True,
+                        color="$text", align="center"))
+        if s.get("sub"):
+            prims.append(_p("text", x + 40, y + bh / 2 + 6, bw - 80, 30, text=str(s["sub"]),
+                            font="JetBrains Mono", font_size=12.5, color="$muted", align="center"))
+        sid = str(s.get("id") or f"S{i+1}")
+        pos[sid] = (x + bw / 2, y + bh / 2); sizes[sid] = (bw, bh)
+    trans = [e for e in (spec.get("transitions") or spec.get("edges") or []) if isinstance(e, dict)
+             and str(e.get("from")) in pos and str(e.get("to")) in pos]
+    if not trans:
+        ids = list(pos)
+        if {"IDLE", "RUN", "PAUSE", "DONE", "FAIL"} <= set(ids):
+            trans = [{"from": "IDLE", "to": "RUN", "label": "start", "flow": "control"},
+                     {"from": "RUN", "to": "PAUSE", "label": "pause", "flow": "control"},
+                     {"from": "PAUSE", "to": "RUN", "label": "resume", "flow": "feedback"},
+                     {"from": "RUN", "to": "DONE", "label": "complete", "flow": "control"},
+                     {"from": "RUN", "to": "FAIL", "label": "error", "flow": "feedback"},
+                     {"from": "FAIL", "to": "IDLE", "label": "retry", "flow": "feedback"}]
+        else:
+            trans = [{"from": ids[i], "to": ids[i + 1], "label": "sự kiện", "flow": "control"}
+                     for i in range(len(ids) - 1)]
+    used = _edge_prims(prims, pos, sizes, trans, channel_y=806.0)
+    _legend(prims, used)
+    return prims
+
+
+def _gen_folder_tree(slide: dict, theme: dict, spec: dict) -> list[dict]:
+    prims: list[dict] = []
+    _header(prims, slide, theme, str(spec.get("kicker") or "Cây thư mục / cấu trúc mã"))
+    entries = [e for e in (spec.get("entries") or spec.get("tree") or []) if isinstance(e, (dict, str))][:16]
+    if not entries:
+        entries = [{"path": "app/", "note": "Mã chính"},
+                   {"path": "main.py", "depth": 1, "note": "Điểm vào"},
+                   {"path": "api/", "depth": 1, "note": "Tầng giao tiếp"},
+                   {"path": "services/", "depth": 1, "note": "Logic nghiệp vụ"},
+                   {"path": "data/", "depth": 1, "note": "Truy cập dữ liệu"},
+                   {"path": "tests/", "note": "Kiểm thử tự động"},
+                   {"path": "docs/", "note": "Tài liệu"},
+                   {"path": "README.md", "note": "Hướng dẫn chạy"}]
+    palette = _palette(theme)
+    prims.append(_p("round_rect", 72, 258, 860, 528, fill="$surface", line="$border",
+                    line_width=1.4, radius=16))
+    prims.append(_p("rect", 72, 258, 860, 52, fill="$accent", alpha=0.12))
+    prims.append(_p("text", 100, 270, 800, 30, text=str(spec.get("root") or "project/"),
+                    font="JetBrains Mono", font_size=15, bold=True, color="$accent"))
+    lines = []
+    for e in entries:
+        if isinstance(e, str):
+            lines.append(e)
+        else:
+            depth = int(_num(e.get("depth"), 0))
+            lines.append(("    " * depth + "|-- " if depth else "") + str(e.get("path") or e.get("name") or "").strip())
+    prims.append(_p("text", 104, 330, 800, 440, text="\n".join(lines),
+                    font="JetBrains Mono", font_size=16, color="$text", line_spacing=1.45))
+    notes = [e for e in entries if isinstance(e, dict) and e.get("note")][:5]
+    if spec.get("notes"):
+        notes = [{"path": "", "note": str(n)} for n in list(spec["notes"])[:5]]
+    y = 258.0
+    for i, e in enumerate(notes):
+        color = palette[i % len(palette)]
+        prims.append(_p("round_rect", 972, y, 556, 92, fill="$surface", line="$border",
+                        line_width=1.2, radius=14))
+        prims.append(_p("rect", 972, y + 12, 10, 68, fill=color))
+        prims.append(_p("text", 1006, y + 14, 500, 28,
+                        text=str(e.get("path") or f"Ghi chú {i+1}").strip(),
+                        font="JetBrains Mono", font_size=13, bold=True, color=color))
+        prims.append(_p("text", 1006, y + 44, 500, 40, text=str(e.get("note") or ""),
+                        font_size=14.5, color="$text"))
+        y += 108
+    return prims
+
+
+def sample_code_deck(theme_id: str = "technical-blueprint") -> dict[str, Any]:
+    """Deck mẫu sơ đồ code: lưu đồ + tuần tự + lớp/ERD."""
+    anim = {"enabled": True, "transition": "fade", "entrance": "fade",
+            "stagger_ms": 70, "duration_ms": 420}
+    return {"title": "Sơ đồ code mẫu", "theme": theme_id, "slides": [
+        {"layout": "graphic", "title": "Thuật toán xử lý yêu cầu: kiểm tra trước, lặp có điều kiện dừng",
+         "conclusion": "Còn phần tử thì quay lại xử lý, hết mới xuất kết quả.",
+         "graphic_spec": {"kind": "code_flowchart"}, "animation": anim,
+         "source": "Dữ kiện mẫu minh họa", "notes": "Đi theo số thứ tự, nhấn nhánh điều kiện."},
+        {"layout": "graphic", "title": "Luồng gọi API: giao diện, dịch vụ, dữ liệu, trả kết quả",
+         "conclusion": "Mũi tên nét đứt là phản hồi, đọc từ trên xuống theo thời gian.",
+         "graphic_spec": {"kind": "sequence_diagram"}, "animation": anim,
+         "source": "Dữ kiện mẫu minh họa", "notes": "Chỉ vào từng lifeline khi trình bày."},
+        {"layout": "graphic", "title": "Quan hệ dữ liệu: một người dùng có nhiều đơn, mỗi đơn nhiều dòng",
+         "conclusion": "Khóa ngoại đặt ở phía nhiều (N), khóa chính ở phía một (1).",
+         "graphic_spec": {"kind": "erd_diagram"}, "animation": anim,
+         "source": "Dữ kiện mẫu minh họa", "notes": "Giải thích PK/FK trước khi vào chi tiết bảng."}]}
+
+
 _GENERATORS = {
     "cover_art": _gen_cover, "system_diagram": _gen_system, "process_flow": _gen_process,
     "donut_infographic": _gen_donut, "bar_infographic": _gen_bars,
     "cross_section": _gen_cross_section, "timeline_graphic": _gen_timeline,
     "optical_system": _gen_optical,
+    "code_flowchart": lambda slide, theme, spec: _gen_flowchart(slide, theme, spec, "code_flowchart"),
+    "error_flow": lambda slide, theme, spec: _gen_flowchart(slide, theme, spec, "error_flow"),
+    "sequence_diagram": _gen_sequence,
+    "class_diagram": lambda slide, theme, spec: _gen_class_like(slide, theme, spec, "class_diagram"),
+    "erd_diagram": lambda slide, theme, spec: _gen_class_like(slide, theme, spec, "erd_diagram"),
+    "state_diagram": _gen_state, "folder_tree": _gen_folder_tree,
     **{k: (lambda kind: lambda slide, theme, spec: _gen_architecture(slide, theme, spec, kind))(k)
        for k in ARCHITECTURE_DOMAINS},
 }
