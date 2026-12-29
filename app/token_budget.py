@@ -52,7 +52,7 @@ class BudgetConfig:
     """Cấu hình kiểm soát ngân sách & đơn giá tùy chọn (mặc định không bịa giá)."""
 
     max_input_tokens: int = 0          # 0 = không đặt trần
-    max_output_tokens: int = 4096      # trần đầu ra cho mỗi lời gọi
+    max_output_tokens: int = 8192      # trần đầu ra cho mỗi lời gọi (đủ headroom cho model reasoning)
     total_budget_tokens: int = 0       # 0 = không đặt trần cả lượt
     warn_ratio: float = 0.8            # cảnh báo khi đạt >= 80% trần
     allow_over_budget: bool = False    # mặc định dừng an toàn
@@ -94,7 +94,7 @@ class BudgetConfig:
 
         return cls(
             max_input_tokens=_nonneg_int(data.get("max_input_tokens"), 0),
-            max_output_tokens=max(256, min(32768, _nonneg_int(data.get("max_output_tokens"), 4096))),
+            max_output_tokens=max(256, min(65536, _nonneg_int(data.get("max_output_tokens"), 8192))),
             total_budget_tokens=_nonneg_int(data.get("total_budget_tokens"), 0),
             warn_ratio=max(0.5, min(0.99, float(data.get("warn_ratio", 0.8) or 0.8))),
             allow_over_budget=bool(data.get("allow_over_budget", False)),
@@ -226,6 +226,12 @@ def extract_usage_from_response(
         ct_details = raw_usage.get("completion_tokens_details")
         if isinstance(ct_details, dict) and isinstance(ct_details.get("reasoning_tokens"), (int, float)):
             reasoning_t = int(ct_details["reasoning_tokens"])
+        else:
+            ot_details = raw_usage.get("output_tokens_details")
+            if isinstance(ot_details, dict) and isinstance(ot_details.get("reasoning_tokens"), (int, float)):
+                reasoning_t = int(ot_details["reasoning_tokens"])
+            elif isinstance(raw_usage.get("reasoning_tokens"), (int, float)):
+                reasoning_t = int(raw_usage["reasoning_tokens"])
 
         out: dict[str, Any] = {
             "prompt_tokens": prompt_t,
@@ -649,42 +655,53 @@ def classify_token_strategy(
     return {"tier": "hierarchical", "label": "Phân tầng nhiều cấp (>1M)", "max_chunks": 12, "use_index": True, "hierarchical": True}
 
 
+REASONING_HEADROOM_TOKENS: dict[str, int] = {
+    "low": 1024,
+    "medium": 2560,
+    "high": 4096,
+}
+
+
 def compute_artifact_max_tokens(
     artifact: str,
     *,
     count: int = 1,
-    user_cap: int = 4096,
+    user_cap: int = 8192,
     optimization_mode: str = "balanced",
+    reasoning_effort: Optional[str] = "medium",
 ) -> int:
     """
-    Tính `max_tokens` hợp lý theo từng loại artifact (SPEC 14):
-    - summary: 300–800 / chương
-    - outline: 50–150 / slide
-    - content: 150–400 / slide
-    - design: 50–120 / slide (cộng khung JSON)
-    - qc / repair: gọn, chỉ lỗi/vị trí/cách sửa
+    Tính `max_tokens` đủ rộng theo từng loại artifact + dự phòng cho model reasoning (Qwen Flash / DeepSeek / o-series):
+    - Tránh lỗi model reasoning đốt hết ngân sách token vào suy luận trước khi ra content (`finish_reason=length`).
+    - Luôn tôn trọng trần `user_cap` người dùng đặt (với trần mặc định nâng lên 8192).
     """
     n = max(1, int(count))
     cap = max(256, int(user_cap))
-    scale = 0.78 if optimization_mode == "economy" else (1.15 if optimization_mode == "quality" else 1.0)
+    scale = 0.85 if optimization_mode == "economy" else (1.15 if optimization_mode == "quality" else 1.0)
     art = (artifact or "design").strip().lower()
 
+    effort_key = str(reasoning_effort or "").strip().lower()
+    headroom = REASONING_HEADROOM_TOKENS.get(effort_key, 0)
+
     if art == "summary":
-        per = int(500 * scale)
-        raw = max(300, min(800, per)) * min(n, 2)
+        per = int(1400 * scale)
+        raw = max(1200, min(2200, per)) * min(n, 2) + headroom
     elif art == "outline":
-        per = max(50, min(150, int(110 * scale)))
-        raw = max(320, per * n + 180)
+        raw = max(1600, int((1200 + 200 * n) * scale)) + headroom
     elif art == "content":
-        per = max(150, min(400, int(260 * scale)))
-        raw = max(500, per * n + 200)
+        raw = max(2400, int((1400 + 380 * n) * scale)) + headroom
     elif art == "design":
-        per = max(50, min(120, int(95 * scale)))
-        raw = max(650, per * n + 380)
+        raw = max(3200, int((1800 + 460 * n) * scale)) + headroom
     elif art in ("qc", "critic", "repair"):
-        raw = max(450, min(1400, int((280 + 180 * n) * scale)))
+        raw = max(2000, int((1400 + 320 * n) * scale)) + headroom
     elif art == "translate":
-        raw = max(400, min(2200, int(300 * n * scale)))
+        raw = max(2000, int((1200 + 360 * n) * scale)) + headroom
+    elif art in ("style", "theme"):
+        raw = max(1600, int(1800 * scale)) + headroom
+    elif art == "chat":
+        raw = max(2048, int(3072 * scale)) + headroom
+    elif art == "ping":
+        raw = 512 if headroom else 128
     else:
         raw = cap
     return max(256, min(cap, raw))

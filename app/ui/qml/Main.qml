@@ -33,6 +33,7 @@ ApplicationWindow {
     property bool showRightInspector: width >= 880
     property bool showEditorPanel: false
     property bool showPromptPresets: false
+    property string activeWorkspaceView: "studio" // "studio" | "chat" | "log"
     property bool isCompactWindow: width <= 960 || height <= 640
     property string toastMessage: ""
     property string toastLevel: "info"
@@ -192,7 +193,7 @@ ApplicationWindow {
 
                 // Nút Sửa slide (mở SlideEditor)
                 StudioButton {
-                    visible: win.width >= 860
+                    visible: win.width >= 960 && win.activeWorkspaceView === "studio"
                     text: win.showEditorPanel ? "Ẩn sửa" : "Sửa slide"
                     iconName: "edit"
                     variant: win.showEditorPanel ? "accentSoft" : "secondary"
@@ -202,6 +203,33 @@ ApplicationWindow {
                     fontSize: 11
                     horizontalPadding: 10
                     onClicked: win.showEditorPanel = !win.showEditorPanel
+                }
+
+                // Lối tắt Chat AI & Nhật ký AI trên Top Bar
+                StudioButton {
+                    objectName: "topChatAiBtn"
+                    text: "Chat AI"
+                    iconName: "chat"
+                    variant: win.activeWorkspaceView === "chat" ? "accentSoft" : "secondary"
+                    active: win.activeWorkspaceView === "chat"
+                    implicitHeight: 28
+                    iconSize: 12
+                    fontSize: 11
+                    horizontalPadding: 9
+                    onClicked: win.activeWorkspaceView = (win.activeWorkspaceView === "chat" ? "studio" : "chat")
+                }
+
+                StudioButton {
+                    objectName: "topAiLogBtn"
+                    text: studio.isAnyAiRunning ? "Nhật ký AI ●" : ("Nhật ký (" + studio.aiLogTotalCount + ")")
+                    iconName: "history"
+                    variant: (win.activeWorkspaceView === "log" || studio.isAnyAiRunning) ? "accentSoft" : "secondary"
+                    active: win.activeWorkspaceView === "log"
+                    implicitHeight: 28
+                    iconSize: 12
+                    fontSize: 11
+                    horizontalPadding: 9
+                    onClicked: win.activeWorkspaceView = (win.activeWorkspaceView === "log" ? "studio" : "log")
                 }
 
                 // Trạng thái Model Pill tinh tế
@@ -277,22 +305,44 @@ ApplicationWindow {
             Layout.fillHeight: true
             spacing: 0
 
-            // Cột trái: 4 Chế độ + Nguồn tham chiếu
+            // Cột trái: 4 Chế độ + Chat AI / Nhật ký AI + Nguồn tham chiếu
             LeftDock {
                 id: leftDock
                 Layout.preferredWidth: win.width >= 1160 ? 246 : (win.width >= 940 ? 216 : 196)
                 Layout.fillHeight: true
+                activeView: win.activeWorkspaceView
                 onRequestAddFiles: addFilesDialog.open()
                 onRequestLoadPptx: openPptxDialog.open()
                 onRequestExportCsv: exportCsvDialog.open()
+                onRequestViewChange: function(viewName) { win.activeWorkspaceView = viewName }
                 onRequestOpenSettings: function(sec) {
                     settingsDrawer.activeSection = sec
                     settingsDrawer.open()
                 }
             }
 
+            // Cột giữa: Chat AI (khi chọn)
+            ChatAiPanel {
+                visible: win.activeWorkspaceView === "chat"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                onRequestOpenApiSettings: {
+                    settingsDrawer.activeSection = 2
+                    settingsDrawer.open()
+                }
+            }
+
+            // Cột giữa: Nhật ký AI (khi chọn)
+            AiLogPanel {
+                visible: win.activeWorkspaceView === "log"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                onRequestClose: win.activeWorkspaceView = "studio"
+            }
+
             // Cột giữa: Thanh chế độ riêng + Sân khấu Slide + Prompt Bar + Filmstrip
             ColumnLayout {
+                visible: win.activeWorkspaceView === "studio"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.leftMargin: win.isCompactWindow ? 12 : 18
@@ -939,24 +989,34 @@ ApplicationWindow {
                         Text {
                             id: liveTag
                             anchors.centerIn: parent
-                            text: "LIVE"
+                            text: studio.isAnyAiRunning ? "LIVE ●" : "LIVE"
                             color: studio.palette.accentFg
                             font.family: studio.monoFont
                             font.pixelSize: 9
                             font.weight: Font.Bold
                             font.letterSpacing: 0.6
                         }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: win.activeWorkspaceView = "log"
+                        }
                     }
 
                     Text {
                         Layout.fillWidth: true
-                        text: (studio.isRunning ? ("Đang xử lý slide " + (studio.currentProcessingSlide + 1)) : studio.statusMessage)
+                        text: (studio.isAnyAiRunning ? (studio.activeAiFeatureLabel + ": " + studio.activeAiStepLabel) : studio.statusMessage)
                               + (studio.referencesList.length > 0 ? "  ·  " + studio.referencesList.length + " nguồn" : "")
                               + (studio.qaReport && studio.qaReport.score !== undefined ? ("  ·  QC " + studio.qaReport.score + "/100") : "")
-                        color: studio.palette.textMuted
+                        color: studio.isAnyAiRunning ? studio.palette.accentFg : studio.palette.textMuted
                         font.family: studio.sansFont
                         font.pixelSize: 11
                         elide: Text.ElideRight
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: win.activeWorkspaceView = "log"
+                        }
                     }
 
                     // Điều hướng slide gọn đẹp (Prev + cửa sổ trang + Next)

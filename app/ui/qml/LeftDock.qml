@@ -10,10 +10,12 @@ Rectangle {
 
     // Giữ thuộc tính activeTab tương thích kiểm thử cũ (0=Mặc định, 3=Xem nhanh Theme)
     property int activeTab: 0
+    property string activeView: "studio"
     signal requestAddFiles()
     signal requestLoadPptx()
     signal requestExportCsv()
     signal requestOpenSettings(int sectionIndex)
+    signal requestViewChange(string viewName)
 
     function iconForSource(item) {
         var k = String(item.kind || "").toLowerCase()
@@ -73,7 +75,7 @@ Rectangle {
                     Layout.fillWidth: true
                     height: 34
                     radius: DesignTokens.rMd
-                    property bool active: studio.reportMode === modelData.id
+                    property bool active: dock.activeView === "studio" && studio.reportMode === modelData.id
                     color: active
                            ? (modeMa.containsMouse ? studio.palette.selectedHoverBg : studio.palette.selectedBg)
                            : (modeMa.pressed ? studio.palette.surfaceActive : (modeMa.containsMouse ? studio.palette.surfaceHover : "transparent"))
@@ -127,7 +129,96 @@ Rectangle {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: studio.setReportMode(modelData.id)
+                        onClicked: {
+                            studio.setReportMode(modelData.id)
+                            dock.requestViewChange("studio")
+                        }
+                    }
+                }
+            }
+
+            // Hai mục tiện ích trực tiếp: Chat AI (test API) & Nhật ký AI
+            Text {
+                text: "KIỂM THỬ & NHẬT KÝ"
+                color: studio.palette.textMuted
+                font.family: studio.sansFont
+                font.pixelSize: 10
+                font.weight: Font.DemiBold
+                font.letterSpacing: 0.9
+                Layout.leftMargin: 6
+                Layout.topMargin: 6
+                Layout.bottomMargin: 2
+            }
+
+            Repeater {
+                model: [
+                    { id: "chat", label: "Chat AI", badge: "API", icon: "chat", objName: "leftChatAiBtn" },
+                    { id: "log", label: "Nhật ký AI", badge: "LOG", icon: "history", objName: "leftAiLogBtn" }
+                ]
+                Rectangle {
+                    objectName: modelData.objName
+                    Layout.fillWidth: true
+                    height: 32
+                    radius: DesignTokens.rMd
+                    property bool active: dock.activeView === modelData.id
+                    property bool isLogRunning: modelData.id === "log" && studio.isAnyAiRunning
+                    color: active
+                           ? (toolMa.containsMouse ? studio.palette.selectedHoverBg : studio.palette.selectedBg)
+                           : (toolMa.pressed ? studio.palette.surfaceActive : (toolMa.containsMouse ? studio.palette.surfaceHover : "transparent"))
+                    border.width: active ? 1 : (isLogRunning ? 1 : 0)
+                    border.color: active ? studio.palette.selectedBorder : studio.palette.accentBorder
+
+                    Behavior on color { ColorAnimation { duration: DesignTokens.animFast } }
+
+                    Rectangle {
+                        visible: parent.active
+                        width: 3; height: 15; radius: 1.5
+                        anchors.left: parent.left; anchors.leftMargin: 3
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: studio.palette.accent
+                    }
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 11; anchors.rightMargin: 8
+                        spacing: 8
+                        IconGlyph {
+                            name: modelData.icon
+                            width: 14; height: 14
+                            strokeColor: (parent.parent.active || parent.parent.isLogRunning) ? studio.palette.selectedAccent : studio.palette.textMuted
+                            strokeWidth: parent.parent.active ? 1.9 : 1.65
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: modelData.label
+                            color: parent.parent.active ? studio.palette.selectedText : studio.palette.textSecondary
+                            font.family: studio.sansFont
+                            font.pixelSize: 12
+                            font.weight: parent.parent.active ? Font.DemiBold : Font.Normal
+                            elide: Text.ElideRight
+                        }
+                        Rectangle {
+                            visible: parent.parent.isLogRunning
+                            width: 7; height: 7; radius: 3.5
+                            color: studio.palette.accent
+                        }
+                        Text {
+                            text: modelData.id === "log"
+                                  ? (studio.isAnyAiRunning ? "LIVE" : String(studio.aiLogTotalCount))
+                                  : modelData.badge
+                            color: (parent.parent.active || parent.parent.isLogRunning) ? studio.palette.selectedAccent : studio.palette.textMuted
+                            font.family: studio.monoFont
+                            font.pixelSize: 9
+                            font.weight: (parent.parent.active || parent.parent.isLogRunning) ? Font.Bold : Font.Medium
+                        }
+                    }
+
+                    MouseArea {
+                        id: toolMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: dock.requestViewChange(modelData.id)
                     }
                 }
             }

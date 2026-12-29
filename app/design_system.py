@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from app.config import get_config_dir
-from app.templates import DEFAULT_THEME_ID, THEME_PRESETS, resolve_theme
+from app.templates import DEFAULT_THEME_ID, THEME_PRESETS, _THEME_ALIASES, resolve_theme
 
 DESIGN_SYSTEM_VERSION = "2.0"
 
@@ -374,6 +374,39 @@ def ensure_theme_wcag_contrast(theme: dict[str, Any]) -> tuple[dict[str, Any], l
                 }
             )
 
+    # Đảm bảo bề mặt phụ (surface_alt) và cỡ chữ đọc rõ đạt chuẩn thực tế (đặc biệt cho theme trích từ PPTX)
+    surf_alt = str(out.get("surface_alt_color") or "").strip().upper()
+    if len(surf_alt) == 7 and surf_alt.startswith("#"):
+        if contrast_ratio(out["text_color"], surf_alt) < 4.5:
+            old_alt = surf_alt
+            r_s, g_s, b_s = _hex_to_rgb_tuple(surface)
+            delta = -14 if is_light else 14
+            out["surface_alt_color"] = _rgb_tuple_to_hex((r_s + delta, g_s + delta, b_s + delta))
+            fixes.append(
+                {
+                    "field": "surface_alt_color",
+                    "pair": "text/surface_alt",
+                    "before": old_alt,
+                    "after": out["surface_alt_color"],
+                    "ratio_before": contrast_ratio(out["text_color"], old_alt),
+                    "ratio_after": contrast_ratio(out["text_color"], out["surface_alt_color"]),
+                    "reason": "Điều chỉnh bề mặt phụ (header bảng / thanh phụ) để chữ đạt WCAG AA (>= 4.5:1).",
+                }
+            )
+
+    try:
+        bf = int(out.get("base_font_size") or 13)
+        if bf < 12:
+            out["base_font_size"] = 12
+    except (TypeError, ValueError):
+        out["base_font_size"] = 13
+    try:
+        tf = int(out.get("title_font_size") or 22)
+        if tf < 18:
+            out["title_font_size"] = 18
+    except (TypeError, ValueError):
+        out["title_font_size"] = 22
+
     # Cập nhật màu đầu tiên của chart_palette nếu khớp accent cũ
     palette = list(out.get("chart_palette") or [])
     if palette:
@@ -497,7 +530,7 @@ def get_custom_themes_dir(storage_dir: Optional[Path] = None) -> Path:
 def _sanitize_theme_id(raw_id: str, *, avoid_builtin: bool = False) -> str:
     cleaned = "".join(c if (c.isalnum() or c in "-_") else "_" for c in (raw_id or "").strip().lower())
     cleaned = cleaned.strip("_-")[:48] or "custom_theme"
-    if avoid_builtin and cleaned in THEME_PRESETS:
+    if avoid_builtin and (cleaned in THEME_PRESETS or cleaned in _THEME_ALIASES):
         cleaned = f"custom_{cleaned}"[:48]
     return cleaned
 
@@ -724,7 +757,7 @@ def save_custom_theme(
 def delete_custom_theme(theme_id: str, *, storage_dir: Optional[Path] = None) -> bool:
     """Xóa 1 theme tùy chỉnh (không bao giờ xóa theme tích hợp)."""
     cleaned = (theme_id or "").strip()
-    if not cleaned or cleaned in THEME_PRESETS:
+    if not cleaned or cleaned in THEME_PRESETS or cleaned in _THEME_ALIASES:
         return False
     safe_id = _sanitize_theme_id(cleaned, avoid_builtin=False)
     root = get_custom_themes_dir(storage_dir)
@@ -747,8 +780,9 @@ def duplicate_custom_theme(
     """Nhân bản một theme (tùy chỉnh hoặc tích hợp) thành bản sao mới trong thư viện tùy chỉnh."""
     src = get_custom_theme(theme_id, storage_dir=storage_dir)
     if src is None:
-        if theme_id in THEME_PRESETS:
-            src = copy.deepcopy(THEME_PRESETS[theme_id])
+        mapped_id = _THEME_ALIASES.get(theme_id, theme_id)
+        if mapped_id in THEME_PRESETS:
+            src = copy.deepcopy(THEME_PRESETS[mapped_id])
         else:
             raise FileNotFoundError(f"Không tìm thấy theme '{theme_id}' để nhân bản.")
 
@@ -788,9 +822,11 @@ def list_all_themes(*, storage_dir: Optional[Path] = None) -> list[dict[str, Any
     for t in THEME_PRESETS.values():
         c = copy.deepcopy(t)
         c["custom"] = False
-        c.setdefault("corner_radius", 6)
-        c.setdefault("title_font_size", 21)
+        c.setdefault("corner_radius", 5)
+        c.setdefault("title_font_size", 22)
         c.setdefault("title_font_family", c["font_family"])
+        c.setdefault("best_for", c.get("tagline", ""))
+        c.setdefault("category", "Sáng · Doanh nghiệp" if c.get("is_light") else "Tối · Trình chiếu")
         items.append(c)
     items.extend(list_custom_themes(storage_dir=storage_dir))
     return items

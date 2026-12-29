@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import copy
 import json
+import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
@@ -17,6 +19,13 @@ from app.ai_client import (
     normalize_base_url,
     normalize_proxy_url,
     resolve_ssl_verify,
+)
+from app.ai_log import (
+    FEATURE_LABELS,
+    feature_label_for,
+    get_ai_logger,
+    log_ai_event,
+    normalize_feature_key,
 )
 from app.config import (
     API_PROVIDER_PRESETS,
@@ -32,6 +41,7 @@ from app.config import (
     mask_proxy_url,
     save_config,
     scrub_secret,
+    scrub_url,
     validate_extra_headers,
 )
 from app.design_system import (
@@ -111,6 +121,7 @@ from app.templates import (
 )
 from app.token_budget import (
     BudgetConfig,
+    compute_artifact_max_tokens,
     estimate_run_tokens,
     export_usage_history_csv,
 )
@@ -123,6 +134,7 @@ from app.translate import (
 )
 from app.ui.workers import (
     ApiActionWorker,
+    ChatWorker,
     ExportWorker,
     IngestWorker,
     PipelineWorker,
@@ -322,6 +334,9 @@ class StudioBridge(QObject):
     styleRefChanged = Signal()
     promptPresetsChanged = Signal()
     statusChanged = Signal()
+    aiLogChanged = Signal()
+    chatChanged = Signal()
+    _aiLogEntryReceived = Signal(str)
     toastEmitted = Signal(str, str)  # (level: info|ok|warn|error, message)
 
     def __init__(self, parent: Optional[QObject] = None) -> None:
@@ -342,8 +357,21 @@ class StudioBridge(QObject):
         self._translate_worker: Optional[TranslateWorker] = None
         self._style_worker: Optional[StyleReferenceWorker] = None
         self._api_worker: Optional[ApiActionWorker] = None
+        self._chat_worker: Optional[ChatWorker] = None
         self._ingest_worker: Optional[IngestWorker] = None
         self._export_worker: Optional[ExportWorker] = None
+
+        # Nhật ký AI dùng chung & Chat AI (test API)
+        self._ai_log_filter: str = "all"
+        self._ai_log_entries: list[dict[str, Any]] = get_ai_logger().list_entries(limit=250)
+        self._active_ai_feature: str = ""
+        self._active_ai_step: str = ""
+        self._chat_messages: list[dict[str, Any]] = []
+        self._is_chat_streaming: bool = False
+        self._aiLogEntryReceived.connect(self._append_ai_log_entry_ui)
+        self._ai_log_listener = self._make_ai_log_listener()
+        get_ai_logger().subscribe(self._ai_log_listener)
+        self.destroyed.connect(self._detach_ai_log_listener)
 
         # Undo / Redo stack
         self._undo_stack: list[dict[str, Any]] = []
@@ -438,7 +466,7 @@ class StudioBridge(QObject):
             name="Báo cáo Sản xuất — Khung mẫu",
             mode="create_from_text",
             template_id="production",
-            theme=default_settings.get("theme_id", "industrial-steel-dark"),
+            theme=default_settings.get("theme_id", "executive-light"),
             slide_plan=demo,
             report_meta={
                 "title": "Báo cáo Hiệu suất Vận hành Xưởng A",
@@ -963,6 +991,66 @@ class StudioBridge(QObject):
     def isApiBusy(self) -> bool:
         return self._api_busy
 
+    # ---------------------- PROPERTIES: NHẬT KÝ AI & CHAT AI ----------------------
+
+    @Property("QVariantList", notify=aiLogChanged)
+    def aiLogEntries(self) -> list[dict[str, Any]]:
+        if not self._ai_log_filter or self._ai_log_filter == "all":
+            return list(self._ai_log_entries)
+        return [e for e in self._ai_log_entries if e.get("feature") == self._ai_log_filter]
+
+    @Property(int, notify=aiLogChanged)
+    def aiLogTotalCount(self) -> int:
+        return len(self._ai_log_entries)
+
+    @Property(str, notify=aiLogChanged)
+    def aiLogFilter(self) -> str:
+        return self._ai_log_filter
+
+    @Property("QVariantList", constant=True)
+    def aiLogFeatures(self) -> list[dict[str, str]]:
+        return [{"id": "all", "label": "Tất cả"}] + [
+            {"id": k, "label": v} for k, v in FEATURE_LABELS.items()
+        ]
+
+    @Property("QVariantMap", notify=aiLogChanged)
+    def aiLogStats(self) -> dict[str, Any]:
+        return get_ai_logger().get_stats()
+
+    @Property(bool, notify=runStateChanged)
+    def isAnyAiRunning(self) -> bool:
+        return bool(
+            self._is_running
+            or self._is_chat_streaming
+            or self._api_busy
+            or self._is_analyzing_style
+        )
+
+    @Property(str, notify=runStateChanged)
+    def activeAiFeatureLabel(self) -> str:
+        return self._active_ai_feature
+
+    @Property(str, notify=runStateChanged)
+    def activeAiStepLabel(self) -> str:
+        return self._active_ai_step
+
+    @Property("QVariantList", notify=chatChanged)
+    def chatMessages(self) -> list[dict[str, Any]]:
+        return list(self._chat_messages)
+
+    @Property(bool, notify=chatChanged)
+    def isChatStreaming(self) -> bool:
+        return self._is_chat_streaming
+
+    @Property(str, notify=configChanged)
+    def chatEndpointSummary(self) -> str:
+        return scrub_url(
+            self._config.base_url,
+            self._config.api_key,
+            proxy_url=self._config.proxy_url,
+            extra_headers=self._config.extra_headers,
+        )
+
     # ---------------------- SLOTS: THEME & CONFIG ----------------------
 
     @Slot(str)
@@ -1252,6 +1340,10 @@ class StudioBridge(QObject):
         self._pending_api_save = pending
         self._api_busy = True
         target_model = pending.get("model") or self._config.model or DEFAULT_MODEL
+        self._set_active_ai(
+            "Kết nối",
+            "Kiểm tra kết nối API (/models / chat ping)" if action == "test_connection" else "Tải danh sách model (/models)",
+        )
         if action == "test_connection":
             self._connection_status = "Đang kiểm tra..."
             self.statusChanged.emit()
@@ -1329,6 +1421,7 @@ class StudioBridge(QObject):
         self._last_api_diagnostic = ""
         self._pending_api_save = pending
         self._api_busy = True
+        self._set_active_ai("Kết nối", "Kiểm tra kết nối API")
         self._connection_status = "Đang kiểm tra..."
         self.statusChanged.emit()
         self._api_worker = ApiActionWorker(
@@ -1356,6 +1449,7 @@ class StudioBridge(QObject):
         self._last_api_diagnostic = ""
         self._pending_api_save = pending
         self._api_busy = True
+        self._set_active_ai("Kết nối", "Tải danh sách model (/models)")
         self._connection_status = "Đang tải danh sách model..."
         self._set_status("Đang tải danh sách model từ /models...")
         self._api_worker = ApiActionWorker(
@@ -1388,6 +1482,7 @@ class StudioBridge(QObject):
 
     def _on_api_action_ok(self, action: str, payload_json: str) -> None:
         self._api_busy = False
+        self._clear_active_ai_if_idle()
         data = json.loads(payload_json)
         pending = self._pending_api_save or {}
         self._pending_api_save = None
@@ -1465,6 +1560,7 @@ class StudioBridge(QObject):
 
     def _on_api_action_failed(self, action: str, error_json: str) -> None:
         self._api_busy = False
+        self._clear_active_ai_if_idle()
         pending = self._pending_api_save or {}
         self._pending_api_save = None
         entered_key = str(pending.get("api_key") or "")
@@ -1530,7 +1626,7 @@ class StudioBridge(QObject):
             name=clean,
             mode=self.reportMode,
             template_id=self.templateId,
-            theme=default_settings.get("theme_id", "industrial-steel-dark"),
+            theme=default_settings.get("theme_id", "executive-light"),
             slide_plan=demo,
             report_settings=default_settings,
             optimization_mode=self.optimizationMode,
@@ -2372,6 +2468,7 @@ class StudioBridge(QObject):
 
         self._is_running = True
         self._current_step = "translate"
+        self._set_active_ai("Dịch", f"Đang dịch {src_pptx.get('filename', 'deck.pptx')} → {str(meta.get('translate_target_lang') or 'en').upper()}")
         self._live_logs = [{"step": "translate", "message": f"Bắt đầu dịch PPTX: {src_pptx.get('filename', 'deck.pptx')}"}]
         self.runStateChanged.emit()
         self.liveDataChanged.emit()
@@ -2395,11 +2492,13 @@ class StudioBridge(QObject):
         self._translate_worker.logEmitted.connect(self._on_worker_log)
         self._translate_worker.finishedOk.connect(self._on_translate_ok)
         self._translate_worker.failed.connect(self._on_worker_failed)
+        self._translate_worker.cancelled.connect(self._on_worker_cancelled)
         self._translate_worker.start()
 
     def _on_translate_ok(self, res: dict[str, Any]) -> None:
         self._is_running = False
         self._current_step = "done"
+        self._clear_active_ai_if_idle()
         self._last_translation_result = res
         self._pending_before_plan = copy.deepcopy(res.get("before_plan"))
         self._pending_proposed_plan = copy.deepcopy(res.get("after_plan"))
@@ -2452,6 +2551,10 @@ class StudioBridge(QObject):
         clean_prompt = (custom_prompt or "").strip()
         use_ai = bool(clean_prompt) and bool(self._config.api_key or self._mock_transport is not None)
         self._is_analyzing_style = True
+        self._set_active_ai(
+            "Theme",
+            f"Trích xuất & tinh chỉnh theme từ {label_name}" if use_ai else f"Trích xuất theme từ {label_name} (0 token)",
+        )
         self.styleRefChanged.emit()
         self._set_status(
             f"Đang trích xuất theme từ '{label_name}' + tinh chỉnh theo prompt..."
@@ -2486,6 +2589,7 @@ class StudioBridge(QObject):
             self.toastEmitted.emit("warn", "; ".join(errors) if errors else "Chưa chọn ảnh, PPTX hoặc ZIP mẫu hợp lệ.")
             return
         self._is_analyzing_style = True
+        self._set_active_ai("Style", "Phân tích Style Reference (Pillow / Vision)")
         self.styleRefChanged.emit()
         self._set_status("Đang phân tích Style Reference (Theme XML / Pillow / ZIP trong RAM)...")
         params = {
@@ -2504,6 +2608,7 @@ class StudioBridge(QObject):
 
     def _on_style_ok(self, res_json: str) -> None:
         self._is_analyzing_style = False
+        self._clear_active_ai_if_idle()
         data = json.loads(res_json)
         if isinstance(data.get("theme"), dict):
             data["wcag_summary"] = self._compute_wcag_summary(data["theme"])
@@ -2547,6 +2652,7 @@ class StudioBridge(QObject):
 
     def _on_style_failed(self, err: str) -> None:
         self._is_analyzing_style = False
+        self._clear_active_ai_if_idle()
         self.styleRefChanged.emit()
         self._set_status(f"Lỗi phân tích theme: {err}")
         self.toastEmitted.emit("error", err)
@@ -2721,7 +2827,7 @@ class StudioBridge(QObject):
         if delete_custom_theme(theme_id):
             cur_id = str((self._project.get("theme") or {}).get("id") or "")
             if cur_id == theme_id:
-                self.selectTheme("industrial-steel-dark")
+                self.selectTheme("executive-light")
             ex_theme = self._extracted_style_result.get("theme")
             if isinstance(ex_theme, dict) and ex_theme.get("id") == theme_id:
                 self._extracted_style_result = {}
@@ -2953,6 +3059,7 @@ class StudioBridge(QObject):
         self._is_running = True
         self._current_step = "starting"
         self._current_processing_slide = -1
+        self._set_active_ai(feature_label_for(self.reportMode), "Khởi tạo & chuẩn bị ngữ cảnh nguồn")
         if not approved_outline:
             self._live_logs = []
             self._live_diff = []
@@ -3014,9 +3121,15 @@ class StudioBridge(QObject):
 
     @Slot()
     def stopPipeline(self) -> None:
+        stopped_any = False
         if self._pipeline_worker and self._pipeline_worker.isRunning():
             self._pipeline_worker.request_stop()
-            self._set_status("Đang gửi lệnh dừng tác vụ pipeline...")
+            stopped_any = True
+        if self._translate_worker and self._translate_worker.isRunning():
+            self._translate_worker.request_stop()
+            stopped_any = True
+        if stopped_any:
+            self._set_status("Đang gửi lệnh dừng tác vụ AI...")
 
     def _on_worker_log(self, step: str, message: str) -> None:
         self._live_logs.append({"step": step, "message": message})
@@ -3026,6 +3139,7 @@ class StudioBridge(QObject):
 
     def _on_worker_step_started(self, step: str, label: str) -> None:
         self._current_step = step
+        self._set_active_ai(feature_label_for(self.reportMode), label or step)
         self.runStateChanged.emit()
         self._set_status(label)
 
@@ -3077,6 +3191,7 @@ class StudioBridge(QObject):
         self._is_running = False
         self._current_step = "done"
         self._current_processing_slide = -1
+        self._clear_active_ai_if_idle()
 
         if result.get("usage"):
             self._live_usage = result["usage"]
@@ -3126,6 +3241,7 @@ class StudioBridge(QObject):
         self._is_running = False
         self._current_step = "budget_stopped"
         self._current_processing_slide = -1
+        self._clear_active_ai_if_idle()
         self.runStateChanged.emit()
         msg = f"{err.get('message', 'Vượt trần ngân sách token.')} {err.get('hint', '')}".strip()
         self._live_logs.append({"step": "budget", "message": msg})
@@ -3138,6 +3254,7 @@ class StudioBridge(QObject):
         self._is_running = False
         self._current_step = "error"
         self._current_processing_slide = -1
+        self._clear_active_ai_if_idle()
         self.runStateChanged.emit()
         msg = f"{err.get('message', 'Lỗi pipeline')} {err.get('hint', '')}".strip()
         self._live_logs.append({"step": "error", "message": msg})
@@ -3149,6 +3266,7 @@ class StudioBridge(QObject):
         self._is_running = False
         self._current_step = "cancelled"
         self._current_processing_slide = -1
+        self._clear_active_ai_if_idle()
         self.runStateChanged.emit()
         self._live_logs.append({"step": "cancel", "message": message})
         self.liveDataChanged.emit()
@@ -3274,6 +3392,297 @@ class StudioBridge(QObject):
         target.write_text(csv_text, encoding="utf-8-sig")
         self._set_status(f"Đã xuất CSV lịch sử token: {target}")
         self.toastEmitted.emit("ok", f"Đã xuất CSV usage tại {target.name}")
+
+    # ---------------------- SLOTS: NHẬT KÝ AI & CHAT AI (TEST API) ----------------------
+
+    def _make_ai_log_listener(self):
+        def _listener(entry: dict[str, Any]) -> None:
+            try:
+                self._aiLogEntryReceived.emit(json.dumps(entry, ensure_ascii=False))
+            except RuntimeError:
+                pass
+        return _listener
+
+    def _detach_ai_log_listener(self) -> None:
+        try:
+            get_ai_logger().unsubscribe(self._ai_log_listener)
+        except Exception:
+            pass
+
+    @Slot(str)
+    def _append_ai_log_entry_ui(self, entry_json: str) -> None:
+        try:
+            entry = json.loads(entry_json)
+            if not isinstance(entry, dict):
+                return
+        except json.JSONDecodeError:
+            return
+        self._ai_log_entries.insert(0, entry)
+        if len(self._ai_log_entries) > 300:
+            self._ai_log_entries = self._ai_log_entries[:300]
+        self.aiLogChanged.emit()
+
+    def _set_active_ai(self, feature_label: str, step_label: str) -> None:
+        self._active_ai_feature = feature_label
+        self._active_ai_step = step_label
+        self.runStateChanged.emit()
+
+    def _clear_active_ai_if_idle(self) -> None:
+        if not self.isAnyAiRunning:
+            self._active_ai_feature = ""
+            self._active_ai_step = ""
+        self.runStateChanged.emit()
+
+    @Slot(str)
+    def setAiLogFilter(self, feature: str) -> None:
+        cleaned = (feature or "all").strip().lower()
+        self._ai_log_filter = "all" if cleaned == "all" else normalize_feature_key(cleaned)
+        self.aiLogChanged.emit()
+
+    @Slot()
+    def refreshAiLog(self) -> None:
+        self._ai_log_entries = get_ai_logger().list_entries(limit=250)
+        self.aiLogChanged.emit()
+
+    @Slot()
+    def clearAiLog(self) -> None:
+        get_ai_logger().clear()
+        self._ai_log_entries = []
+        self.aiLogChanged.emit()
+        self._set_status("Đã xóa toàn bộ Nhật ký AI cục bộ.")
+        self.toastEmitted.emit("info", "Đã xóa Nhật ký AI.")
+
+    @Slot()
+    def stopAllAi(self) -> None:
+        """Dừng mọi tác vụ AI đang chạy (Pipeline / Dịch / Chat)."""
+        self.stopPipeline()
+        self.stopChat()
+
+    @Slot(str)
+    def sendChatMessage(self, text: str) -> None:
+        """Gửi câu hỏi trong mục Chat AI (test API streaming qua đúng Base URL/model/key đã cấu hình)."""
+        prompt = (text or "").strip()
+        if not prompt or self._is_chat_streaming:
+            return
+
+        now_disp = datetime.now().astimezone().strftime("%H:%M:%S")
+        user_msg = {
+            "id": f"msg_{uuid.uuid4().hex[:8]}",
+            "role": "user",
+            "content": prompt,
+            "model": "",
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "reasoning_tokens": 0,
+            "total_tokens": 0,
+            "duration_ms": 0,
+            "finish_reason": "",
+            "retry_count": 0,
+            "is_streaming": False,
+            "is_reasoning": False,
+            "reasoning_chars": 0,
+            "diagnostic": "",
+            "error_code": "",
+            "timestamp": now_disp,
+        }
+        assistant_msg = {
+            "id": f"msg_{uuid.uuid4().hex[:8]}",
+            "role": "assistant",
+            "content": "",
+            "model": self._config.model,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "reasoning_tokens": 0,
+            "total_tokens": 0,
+            "duration_ms": 0,
+            "finish_reason": "",
+            "retry_count": 0,
+            "is_streaming": True,
+            "is_reasoning": False,
+            "reasoning_chars": 0,
+            "diagnostic": "",
+            "error_code": "",
+            "timestamp": now_disp,
+        }
+
+        # Xây dựng lịch sử hội thoại trong phiên để gửi tới Base URL đã cấu hình
+        api_messages: list[dict[str, str]] = [
+            {
+                "role": "system",
+                "content": (
+                    "Bạn là trợ lý kỹ thuật của Industrial Report Studio. "
+                    "Trả lời ngắn gọn, chính xác, rõ ràng bằng tiếng Việt (hoặc theo ngôn ngữ câu hỏi)."
+                ),
+            }
+        ]
+        for prev in self._chat_messages[-16:]:
+            r = prev.get("role")
+            c = str(prev.get("content") or "").strip()
+            if r in ("user", "assistant") and c:
+                api_messages.append({"role": r, "content": c})
+        api_messages.append({"role": "user", "content": prompt})
+
+        self._chat_messages.append(user_msg)
+        self._chat_messages.append(assistant_msg)
+        self._is_chat_streaming = True
+        self._set_active_ai("Chat", f"Đang nhận phản hồi streaming ({self._config.model})")
+        self.chatChanged.emit()
+
+        client = self._build_ai_client()
+        max_tok = compute_artifact_max_tokens(
+            "chat",
+            count=1,
+            user_cap=max(self._config.max_tokens, 4096),
+            reasoning_effort=client.reasoning_effort,
+        )
+        self._chat_worker = ChatWorker(
+            client=client,
+            messages=api_messages,
+            model=self._config.model,
+            temperature=self._config.temperature,
+            max_tokens=max_tok,
+            parent=self,
+        )
+        self._chat_worker.chunkEmitted.connect(self._on_chat_chunk)
+        self._chat_worker.reasoningEmitted.connect(self._on_chat_reasoning)
+        self._chat_worker.retryEmitted.connect(self._on_chat_retry)
+        self._chat_worker.resetEmitted.connect(self._on_chat_reset)
+        self._chat_worker.finishedOk.connect(self._on_chat_ok)
+        self._chat_worker.failed.connect(self._on_chat_failed)
+        self._chat_worker.cancelled.connect(self._on_chat_cancelled)
+        self._chat_worker.start()
+
+    @Slot()
+    def stopChat(self) -> None:
+        if self._chat_worker and self._chat_worker.isRunning():
+            self._chat_worker.request_stop()
+            self._set_status("Đang dừng phản hồi Chat AI...")
+
+    @Slot()
+    def clearChatHistory(self) -> None:
+        if self._is_chat_streaming:
+            self.stopChat()
+        self._chat_messages = []
+        self.chatChanged.emit()
+        self._set_status("Đã xóa lịch sử Chat AI trong phiên.")
+
+    @Slot(str, result=bool)
+    def copyChatDiagnostic(self, diagnostic: str) -> bool:
+        if not (diagnostic or "").strip():
+            return False
+        safe = scrub_secret(
+            diagnostic,
+            self._config.api_key,
+            proxy_url=self._config.proxy_url,
+            extra_headers=self._config.extra_headers,
+        )
+        clipboard = QGuiApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(safe)
+        self.toastEmitted.emit("info", "Đã sao chép chẩn đoán Chat AI (đã ẩn bí mật).")
+        return True
+
+    def _on_chat_chunk(self, piece: str) -> None:
+        if not self._chat_messages:
+            return
+        last = dict(self._chat_messages[-1])
+        last["content"] = str(last.get("content") or "") + piece
+        last["is_reasoning"] = False
+        self._chat_messages[-1] = last
+        self.chatChanged.emit()
+
+    def _on_chat_reasoning(self, piece: str) -> None:
+        if not self._chat_messages:
+            return
+        last = dict(self._chat_messages[-1])
+        last["is_reasoning"] = True
+        last["reasoning_chars"] = int(last.get("reasoning_chars") or 0) + len(piece)
+        self._chat_messages[-1] = last
+        self._set_active_ai("Chat", f"Đang suy luận ({self._config.model})...")
+        self.chatChanged.emit()
+
+    def _on_chat_retry(self, info_json: str) -> None:
+        try:
+            info = json.loads(info_json)
+            msg = str(info.get("message") or "Đang thử lại...")
+        except json.JSONDecodeError:
+            msg = "Đang thử lại Chat AI..."
+        self._set_active_ai("Chat", msg)
+
+    def _on_chat_reset(self) -> None:
+        if not self._chat_messages:
+            return
+        last = dict(self._chat_messages[-1])
+        last["content"] = ""
+        self._chat_messages[-1] = last
+        self.chatChanged.emit()
+
+    def _on_chat_ok(self, res_json: str) -> None:
+        data = json.loads(res_json)
+        self._is_chat_streaming = False
+        self._clear_active_ai_if_idle()
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        if self._chat_messages:
+            last = dict(self._chat_messages[-1])
+            last["content"] = str(data.get("content") or last.get("content") or "")
+            last["model"] = str(data.get("model") or self._config.model)
+            last["prompt_tokens"] = int(usage.get("prompt_tokens") or 0)
+            last["completion_tokens"] = int(usage.get("completion_tokens") or 0)
+            last["reasoning_tokens"] = int(usage.get("reasoning_tokens") or 0)
+            last["total_tokens"] = int(usage.get("total_tokens") or 0)
+            last["duration_ms"] = int(data.get("latency_ms") or 0)
+            last["finish_reason"] = str(data.get("finish_reason") or "")
+            last["retry_count"] = int(data.get("retry_count") or 0)
+            last["is_streaming"] = False
+            last["is_reasoning"] = False
+            self._chat_messages[-1] = last
+        self.chatChanged.emit()
+        self._set_status(
+            f"Chat AI xong ({int(usage.get('prompt_tokens') or 0):,} vào / "
+            f"{int(usage.get('completion_tokens') or 0):,} ra · {int(data.get('latency_ms') or 0)} ms)."
+        )
+
+    def _on_chat_failed(self, err_json: str) -> None:
+        err = json.loads(err_json)
+        self._is_chat_streaming = False
+        self._clear_active_ai_if_idle()
+
+        def _scrub(s: str) -> str:
+            return scrub_secret(
+                s,
+                self._config.api_key,
+                proxy_url=self._config.proxy_url,
+                extra_headers=self._config.extra_headers,
+            )
+
+        msg = _scrub(str(err.get("message") or "Lỗi Chat AI"))
+        hint = _scrub(str(err.get("hint") or ""))
+        diag = _scrub(str(err.get("diagnostic") or f"{err.get('code', 'CHAT_ERROR')}: {msg}"))
+        if self._chat_messages:
+            last = dict(self._chat_messages[-1])
+            last["role"] = "error"
+            last["content"] = msg + (f"\nGợi ý: {hint}" if hint else "")
+            last["error_code"] = str(err.get("code") or "CHAT_ERROR")
+            last["diagnostic"] = diag
+            last["is_streaming"] = False
+            last["is_reasoning"] = False
+            self._chat_messages[-1] = last
+        self.chatChanged.emit()
+        self._set_status(msg)
+        self.toastEmitted.emit("error", msg)
+
+    def _on_chat_cancelled(self, message: str) -> None:
+        self._is_chat_streaming = False
+        self._clear_active_ai_if_idle()
+        if self._chat_messages:
+            last = dict(self._chat_messages[-1])
+            last["is_streaming"] = False
+            last["is_reasoning"] = False
+            if not str(last.get("content") or "").strip():
+                last["content"] = "(Đã dừng phản hồi theo yêu cầu người dùng)"
+            self._chat_messages[-1] = last
+        self.chatChanged.emit()
+        self._set_status(message)
 
     # ---------------------- HELPERS ----------------------
 

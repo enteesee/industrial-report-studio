@@ -145,8 +145,9 @@ def test_token_strategy_routing_tiered_cache_and_zip_manifest_qa(tmp_path: Path)
     assert classify_token_strategy(500_000)["tier"] == "index_retrieve"
     assert classify_token_strategy(1_500_000)["tier"] == "hierarchical"
 
-    assert 300 <= compute_artifact_max_tokens("summary", count=1) <= 800
+    assert 2000 <= compute_artifact_max_tokens("summary", count=1) <= 8192
     assert compute_artifact_max_tokens("outline", count=6) < compute_artifact_max_tokens("content", count=6)
+    assert compute_artifact_max_tokens("outline", count=6, user_cap=2048) == 2048
     assert route_model_for_task("chunk_summary", primary_model="qwen3.8-flash", cheap_model="qwen-turbo") == "qwen-turbo"
     assert route_model_for_task("planner", primary_model="qwen3.8-flash", cheap_model="qwen-turbo") == "qwen3.8-flash"
 

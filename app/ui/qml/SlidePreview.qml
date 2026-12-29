@@ -90,7 +90,15 @@ Item {
                                    : studio.monoFont
     property int themeCornerRadius: (slideTheme && slideTheme.corner_radius !== undefined)
                                     ? Math.max(0, Math.min(16, Math.round(Number(slideTheme.corner_radius))))
-                                    : 6
+                                    : 5
+    property real themeFontScale: {
+        var bf = (slideTheme && slideTheme.base_font_size) ? Number(slideTheme.base_font_size) : 13
+        return Math.max(0.88, Math.min(1.22, bf / 13.0))
+    }
+    property real themeTitleScale: {
+        var tf = (slideTheme && slideTheme.title_font_size) ? Number(slideTheme.title_font_size) : 22
+        return Math.max(0.85, Math.min(1.30, tf / 22.0))
+    }
     property var themeChartPalette: (slideTheme.chart_palette && slideTheme.chart_palette.length > 0)
                                     ? slideTheme.chart_palette
                                     : [themeAccent, "#5B8DEF", "#2EB872", "#E5B43B", "#8B9CB3"]
@@ -312,7 +320,7 @@ Item {
                     text: slideData.title || ("Slide " + (slideIndex + 1))
                     color: root.themeText
                     font.family: root.themeTitleFont
-                    font.pixelSize: Math.round(Math.max(11, Math.min(20, 17.5 * root.sc)))
+                    font.pixelSize: Math.round(Math.max(12, Math.min(22, 18.0 * root.sc * root.themeTitleScale)))
                     font.weight: Font.Bold
                     font.letterSpacing: -0.3
                     elide: Text.ElideRight
@@ -360,7 +368,7 @@ Item {
                     text: slideData.conclusion || ""
                     color: root.themeText
                     font.family: root.themeFont
-                    font.pixelSize: Math.max(8.5, Math.round(11.5 * root.sc))
+                    font.pixelSize: Math.max(9.0, Math.round(11.5 * root.sc * root.themeFontScale))
                     font.weight: Font.Medium
                     wrapMode: Text.WordWrap
                 }
@@ -823,7 +831,7 @@ Item {
                                     if (hasTarget && Number(ch.target_value) > maxV) maxV = Number(ch.target_value)
                                     maxV = maxV * 1.18
 
-                                    // Horizontal subtle gridlines
+                                    // Horizontal subtle gridlines + Y-axis unit label
                                     ctx.strokeStyle = gridHex
                                     ctx.lineWidth = 1
                                     ctx.fillStyle = mutedHex
@@ -834,7 +842,7 @@ Item {
                                         ctx.moveTo(padL, gy)
                                         ctx.lineTo(padL + plotW, gy)
                                         ctx.stroke()
-                                        ctx.fillText(Math.round(maxV * g / 4).toString(), 2, gy + 3)
+                                        ctx.fillText(Math.round(maxV * g / 4).toString() + (g === 4 && unit ? unit : ""), 2, gy + 3)
                                     }
 
                                     // Draw bars/lines first, then target line, then value labels on top so labels are 100% crisp!

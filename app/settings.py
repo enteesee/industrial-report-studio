@@ -41,7 +41,7 @@ class ReportSettings:
     custom_unit: str = "in"          # "in" | "cm"
     orientation: str = "landscape"   # "landscape" | "portrait"
     margin_inches: float = 0.55
-    theme_id: str = "industrial-steel-dark"
+    theme_id: str = "executive-light"
     accent_color: str = ""
     bg_color: str = ""
     font_family: str = ""
@@ -214,7 +214,7 @@ BUILTIN_PRESETS: list[dict[str, Any]] = [
         "builtin": True,
         "settings": ReportSettings(
             slide_size="16:9",
-            theme_id="industrial-steel-dark",
+            theme_id="safety-amber-light",
             confidentiality_label="Nội bộ — Sản xuất",
             export_format="zip",
             density="balanced",
@@ -226,7 +226,7 @@ BUILTIN_PRESETS: list[dict[str, Any]] = [
         "builtin": True,
         "settings": ReportSettings(
             slide_size="a4_landscape",
-            theme_id="control-room-light",
+            theme_id="executive-light",
             confidentiality_label="Nội bộ — Ban Giám đốc",
             export_format="pptx",
             density="compact",
@@ -234,11 +234,11 @@ BUILTIN_PRESETS: list[dict[str, Any]] = [
     },
     {
         "id": "preset_tech_1610",
-        "name": "Kỹ thuật Chi tiết 16:10 (Xanh Kỹ Thuật)",
+        "name": "Kỹ thuật Chi tiết 16:10 (Xanh Thép)",
         "builtin": True,
         "settings": ReportSettings(
             slide_size="16:10",
-            theme_id="engineering-navy",
+            theme_id="industrial-steel",
             confidentiality_label="Tài liệu Kỹ thuật",
             export_format="both",
             density="detailed",

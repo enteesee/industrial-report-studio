@@ -14,7 +14,8 @@ from typing import Any, Awaitable, Callable, Optional
 from pptx import Presentation
 from pptx.util import Pt
 
-from app.ai_client import OpenAICompatibleClient
+from app.ai_client import AIClientError, OpenAICompatibleClient
+from app.ai_log import log_ai_event
 from app.cache import compute_sha256_text, get_cached_analysis, set_cached_analysis
 from app.ingest import parse_pptx_to_slide_plan
 from app.settings import ReportSettings
@@ -349,6 +350,7 @@ async def translate_pptx_deck(
     use_cache: bool = True,
     cache_dir: Optional[Path] = None,
     emit_cb: Optional[EventCallback] = None,
+    cancel_event: Optional[Any] = None,
 ) -> dict[str, Any]:
     """
     Chạy luồng Dịch PPTX hoàn chỉnh (SPEC 15):
@@ -431,6 +433,18 @@ async def translate_pptx_deck(
 
     api_calls = 0
     for b_idx, batch in enumerate(batches, start=1):
+        if cancel_event is not None and cancel_event.is_set():
+            log_ai_event(
+                feature="translate_pptx",
+                step=f"translate_{b_idx}",
+                model=model,
+                status="cancelled",
+                summary="Đã dừng dịch PPTX theo yêu cầu người dùng.",
+                api_key=client.api_key,
+                proxy_url=client.proxy_url,
+                extra_headers=client.extra_headers,
+            )
+            raise RuntimeError("Đã dừng tác vụ dịch theo yêu cầu người dùng.")
         items_payload = {s["id"]: s["text"] for s in batch}
         user_msg_parts = [
             f"Cặp ngôn ngữ: {detected_src} -> {tgt}",
@@ -445,16 +459,55 @@ async def translate_pptx_deck(
         user_msg = "\n\n".join(user_msg_parts)
 
         est_in = tracker.check_before_call(f"translate_batch_{b_idx}", sys_prompt + "\n" + user_msg)
-        max_tok = compute_artifact_max_tokens("translate", count=max(1, len(batch) // 4), user_cap=bcfg.max_output_tokens)
-        res = await client.chat_completion(
-            messages=[
-                {"role": "system", "content": sys_prompt},
-                {"role": "user", "content": user_msg},
-            ],
-            model=model,
-            temperature=0.1,
-            max_tokens=max_tok,
-            response_format={"type": "json_object"},
+        max_tok = compute_artifact_max_tokens(
+            "translate",
+            count=max(1, len(batch) // 4),
+            user_cap=bcfg.max_output_tokens,
+            reasoning_effort=client.reasoning_effort,
+        )
+        try:
+            res = await client.chat_completion(
+                messages=[
+                    {"role": "system", "content": sys_prompt},
+                    {"role": "user", "content": user_msg},
+                ],
+                model=model,
+                temperature=0.1,
+                max_tokens=max_tok,
+                response_format={"type": "json_object"},
+                cancel_event=cancel_event,
+                log_feature="translate_pptx",
+                log_step=f"translate_{b_idx}/{len(batches)}",
+            )
+        except AIClientError as err:
+            log_ai_event(
+                feature="translate_pptx",
+                step=f"translate_{b_idx}/{len(batches)}",
+                model=model,
+                status="error",
+                error_code=err.code,
+                summary=err.message,
+                api_key=client.api_key,
+                proxy_url=client.proxy_url,
+                extra_headers=client.extra_headers,
+            )
+            raise
+        log_ai_event(
+            feature="translate_pptx",
+            step=f"translate_{b_idx}/{len(batches)}",
+            model=res.model,
+            status="ok",
+            prompt_tokens=int(res.usage.get("prompt_tokens") or 0),
+            completion_tokens=int(res.usage.get("completion_tokens") or 0),
+            reasoning_tokens=int(res.usage.get("reasoning_tokens") or 0),
+            total_tokens=int(res.usage.get("total_tokens") or 0),
+            duration_ms=res.latency_ms,
+            finish_reason=res.finish_reason,
+            attempt=res.retry_count + 1,
+            summary=f"Dịch lô {b_idx}/{len(batches)} ({len(batch)} đoạn, {detected_src}→{tgt}).",
+            api_key=client.api_key,
+            proxy_url=client.proxy_url,
+            extra_headers=client.extra_headers,
         )
         api_calls += 1
         tracker.record_call(

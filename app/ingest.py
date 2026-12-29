@@ -838,7 +838,7 @@ def parse_pptx_to_slide_plan(
     return {
         "title": deck_title,
         "subtitle": deck_subtitle,
-        "theme": "industrial-steel-dark",
+        "theme": "executive-light",
         "source_pptx_id": source_pptx_id,
         "source_pptx_name": filename,
         "slides": slides_data,

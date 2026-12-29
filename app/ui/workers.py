@@ -11,6 +11,7 @@ from typing import Any, Optional
 from PySide6.QtCore import QThread, Signal
 
 from app.ai_client import AIClientError, OpenAICompatibleClient, build_diagnostic_text
+from app.ai_log import log_ai_event, normalize_feature_key
 from app.config import scrub_secret
 from app.ingest import (
     IngestError,
@@ -102,6 +103,14 @@ class PipelineWorker(QThread):
             else:
                 self.finishedOk.emit(json.dumps(result, ensure_ascii=False))
         except PipelineCancelledError:
+            feat = normalize_feature_key(str(self._params.get("mode") or "create_from_text"))
+            log_ai_event(
+                feature=feat,
+                step="cancelled",
+                model=str(self._params.get("model") or ""),
+                status="cancelled",
+                summary="Đã dừng tác vụ pipeline theo yêu cầu người dùng.",
+            )
             self.cancelled.emit("Đã dừng tác vụ theo yêu cầu người dùng.")
         except BudgetExceededError as err:
             self.budgetExceeded.emit(json.dumps(err.to_dict(), ensure_ascii=False))
@@ -138,15 +147,20 @@ class PipelineWorker(QThread):
 
 
 class TranslateWorker(QThread):
-    """Chạy dịch PPTX ngoài main thread (SPEC 15)."""
+    """Chạy dịch PPTX ngoài main thread (SPEC 15), hỗ trợ dừng giữa chừng."""
 
     logEmitted = Signal(str, str)
     finishedOk = Signal(object)  # trả dict chứa translated_pptx_bytes + diff + warnings
     failed = Signal(str)
+    cancelled = Signal(str)
 
     def __init__(self, params: dict[str, Any], parent: Optional[Any] = None) -> None:
         super().__init__(parent)
         self._params = params
+        self._cancel_event = threading.Event()
+
+    def request_stop(self) -> None:
+        self._cancel_event.set()
 
     def run(self) -> None:
         loop = asyncio.new_event_loop()
@@ -158,12 +172,205 @@ class TranslateWorker(QThread):
 
             kwargs = dict(self._params)
             kwargs["emit_cb"] = _emit
+            kwargs["cancel_event"] = self._cancel_event
             res = loop.run_until_complete(translate_pptx_deck(**kwargs))
-            self.finishedOk.emit(res)
+            if self._cancel_event.is_set():
+                self.cancelled.emit("Đã dừng tác vụ dịch theo yêu cầu người dùng.")
+            else:
+                self.finishedOk.emit(res)
+        except asyncio.CancelledError:
+            self.cancelled.emit("Đã dừng tác vụ dịch theo yêu cầu người dùng.")
         except (AIClientError, BudgetExceededError) as err:
             self.failed.emit(json.dumps(err.to_dict(), ensure_ascii=False))
         except Exception as exc:
-            self.failed.emit(json.dumps({"code": "TRANSLATE_ERROR", "message": str(exc)}, ensure_ascii=False))
+            if self._cancel_event.is_set():
+                self.cancelled.emit("Đã dừng tác vụ dịch theo yêu cầu người dùng.")
+            else:
+                self.failed.emit(json.dumps({"code": "TRANSLATE_ERROR", "message": str(exc)}, ensure_ascii=False))
+        finally:
+            try:
+                loop.close()
+            except Exception:
+                pass
+
+
+class ChatWorker(QThread):
+    """Worker streaming cho mục Chat AI (test API trực tiếp qua đúng Base URL/model/key đã cấu hình)."""
+
+    chunkEmitted = Signal(str)
+    reasoningEmitted = Signal(str)
+    retryEmitted = Signal(str)
+    resetEmitted = Signal()
+    finishedOk = Signal(str)
+    failed = Signal(str)
+    cancelled = Signal(str)
+
+    def __init__(
+        self,
+        *,
+        client: OpenAICompatibleClient,
+        messages: list[dict[str, Any]],
+        model: str,
+        temperature: float = 0.25,
+        max_tokens: int = 4096,
+        parent: Optional[Any] = None,
+    ) -> None:
+        super().__init__(parent)
+        self._client = client
+        self._messages = messages
+        self._model = model
+        self._temperature = temperature
+        self._max_tokens = max_tokens
+        self._cancel_event = threading.Event()
+
+    def request_stop(self) -> None:
+        self._cancel_event.set()
+
+    def run(self) -> None:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            def _on_chunk(piece: str) -> None:
+                self.chunkEmitted.emit(piece)
+
+            def _on_reasoning(piece: str) -> None:
+                self.reasoningEmitted.emit(piece)
+
+            def _on_retry(info: dict[str, Any]) -> None:
+                self.retryEmitted.emit(json.dumps(info, ensure_ascii=False))
+
+            def _on_reset() -> None:
+                self.resetEmitted.emit()
+
+            res = loop.run_until_complete(
+                self._client.chat_completion(
+                    messages=self._messages,
+                    model=self._model,
+                    temperature=self._temperature,
+                    max_tokens=self._max_tokens,
+                    stream=True,
+                    on_chunk=_on_chunk,
+                    on_reasoning_chunk=_on_reasoning,
+                    on_retry=_on_retry,
+                    on_reset=_on_reset,
+                    cancel_event=self._cancel_event,
+                    log_feature="chat",
+                    log_step="chat_stream",
+                )
+            )
+            if self._cancel_event.is_set():
+                log_ai_event(
+                    feature="chat",
+                    step="chat_stream",
+                    model=res.model,
+                    status="cancelled",
+                    duration_ms=res.latency_ms,
+                    summary="Đã dừng phản hồi Chat AI theo yêu cầu người dùng.",
+                    api_key=self._client.api_key,
+                    proxy_url=self._client.proxy_url,
+                    extra_headers=self._client.extra_headers,
+                )
+                self.cancelled.emit("Đã dừng phản hồi Chat AI.")
+                return
+
+            log_ai_event(
+                feature="chat",
+                step="chat_stream",
+                model=res.model,
+                status="ok",
+                prompt_tokens=int(res.usage.get("prompt_tokens") or 0),
+                completion_tokens=int(res.usage.get("completion_tokens") or 0),
+                reasoning_tokens=int(res.usage.get("reasoning_tokens") or 0),
+                total_tokens=int(res.usage.get("total_tokens") or 0),
+                duration_ms=res.latency_ms,
+                finish_reason=res.finish_reason,
+                attempt=res.retry_count + 1,
+                summary=(
+                    f"Phản hồi Chat AI thành công ({len(res.content):,} ký tự"
+                    + (f", {res.retry_count} lần thử lại" if res.retry_count > 0 else "")
+                    + ")."
+                ),
+                api_key=self._client.api_key,
+                proxy_url=self._client.proxy_url,
+                extra_headers=self._client.extra_headers,
+            )
+            self.finishedOk.emit(
+                json.dumps(
+                    {
+                        "content": res.content,
+                        "model": res.model,
+                        "usage": res.usage,
+                        "latency_ms": res.latency_ms,
+                        "finish_reason": res.finish_reason,
+                        "retry_count": res.retry_count,
+                        "retry_log": res.retry_log,
+                        "reasoning_chars": len(res.reasoning_content or ""),
+                    },
+                    ensure_ascii=False,
+                )
+            )
+        except asyncio.CancelledError:
+            log_ai_event(
+                feature="chat",
+                step="chat_stream",
+                model=self._model,
+                status="cancelled",
+                summary="Đã dừng phản hồi Chat AI theo yêu cầu người dùng.",
+                api_key=self._client.api_key,
+                proxy_url=self._client.proxy_url,
+                extra_headers=self._client.extra_headers,
+            )
+            self.cancelled.emit("Đã dừng phản hồi Chat AI.")
+        except AIClientError as err:
+            log_ai_event(
+                feature="chat",
+                step="chat_stream",
+                model=self._model,
+                status="error",
+                error_code=err.code,
+                summary=err.message,
+                api_key=self._client.api_key,
+                proxy_url=self._client.proxy_url,
+                extra_headers=self._client.extra_headers,
+            )
+            self.failed.emit(json.dumps(err.to_dict(), ensure_ascii=False))
+        except Exception as exc:
+            safe_msg = scrub_secret(
+                str(exc),
+                self._client.api_key,
+                proxy_url=self._client.proxy_url,
+                extra_headers=self._client.extra_headers,
+            )
+            diag = build_diagnostic_text(
+                code="CHAT_ERROR",
+                message=safe_msg,
+                url=self._client.resolved_base_url,
+                api_key=self._client.api_key,
+                proxy_url=self._client.proxy_url,
+                extra_headers=self._client.extra_headers,
+            )
+            log_ai_event(
+                feature="chat",
+                step="chat_stream",
+                model=self._model,
+                status="error",
+                error_code="CHAT_ERROR",
+                summary=safe_msg,
+                api_key=self._client.api_key,
+                proxy_url=self._client.proxy_url,
+                extra_headers=self._client.extra_headers,
+            )
+            self.failed.emit(
+                json.dumps(
+                    {
+                        "code": "CHAT_ERROR",
+                        "message": safe_msg,
+                        "hint": "Kiểm tra lại Base URL, API key, model hoặc kết nối mạng.",
+                        "diagnostic": diag,
+                    },
+                    ensure_ascii=False,
+                )
+            )
         finally:
             try:
                 loop.close()

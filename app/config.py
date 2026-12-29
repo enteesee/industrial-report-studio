@@ -15,7 +15,8 @@ from urllib.parse import quote, unquote, urlsplit, urlunsplit
 DEFAULT_BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 DEFAULT_MODEL = "qwen3.8-flash"
 DEFAULT_TEMPERATURE = 0.25
-DEFAULT_MAX_TOKENS = 4096
+DEFAULT_MAX_TOKENS = 8192
+MAX_OUTPUT_TOKENS = 65536
 DEFAULT_CONTEXT_WINDOW = 250000
 MIN_CONTEXT_WINDOW = 4096
 MAX_CONTEXT_WINDOW = 2_000_000
@@ -461,7 +462,7 @@ def load_config(config_path: Optional[Path] = None) -> AppConfig:
         max_tokens = int(data.get("max_tokens", DEFAULT_MAX_TOKENS))
     except (TypeError, ValueError):
         max_tokens = DEFAULT_MAX_TOKENS
-    max_tokens = max(256, min(32768, max_tokens))
+    max_tokens = max(256, min(MAX_OUTPUT_TOKENS, max_tokens))
 
     raw_context = data.get("context_window")
     if raw_context is None:
@@ -641,7 +642,7 @@ def save_config(
         stored_extra_headers = dict(current.extra_headers)
 
     new_temp = current.temperature if temperature is None else max(0.0, min(2.0, float(temperature)))
-    new_max_tokens = current.max_tokens if max_tokens is None else max(256, min(32768, int(max_tokens)))
+    new_max_tokens = current.max_tokens if max_tokens is None else max(256, min(MAX_OUTPUT_TOKENS, int(max_tokens)))
     if context_window is None:
         new_context_window = current.context_window
     else:

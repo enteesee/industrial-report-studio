@@ -33,6 +33,17 @@ RAG_COLORS = {
     "red": ("#EF4444", "NGUY CƠ"),
 }
 
+RAG_COLORS_LIGHT = {
+    "green": ("#147236", "ĐẠT"),
+    "amber": ("#8C5200", "CẢNH BÁO"),
+    "red": ("#B91C1C", "NGUY CƠ"),
+}
+
+
+def _rag_style(rag: Any, is_light: bool = False) -> tuple[str, str]:
+    table = RAG_COLORS_LIGHT if is_light else RAG_COLORS
+    return table.get(str(rag or "amber").lower(), table["amber"])
+
 CHART_SERIES_PALETTE = [
     "#F07822",
     "#5B8DEF",
@@ -321,8 +332,9 @@ def _add_rag_chip(
     rag: str,
     *,
     font_name: str,
+    is_light: bool = False,
 ) -> None:
-    rag_hex, rag_label = RAG_COLORS.get(str(rag or "amber").lower(), RAG_COLORS["amber"])
+    rag_hex, rag_label = _rag_style(rag, is_light=is_light)
     chip = _add_rect(
         slide,
         left,
@@ -786,6 +798,14 @@ def _render_native_chart(
             chart.value_axis.tick_labels.font.color.rgb = muted_rgb
             chart.value_axis.has_major_gridlines = True
             chart.value_axis.major_gridlines.format.line.color.rgb = _hex_to_rgb(theme["border_color"])
+            unit_lbl = str(chart_spec.get("unit") or "").strip()
+            if unit_lbl:
+                chart.value_axis.has_title = True
+                chart.value_axis.axis_title.text_frame.text = f"Đơn vị: {unit_lbl}"
+                for p in chart.value_axis.axis_title.text_frame.paragraphs:
+                    p.font.name = font_name
+                    p.font.size = Pt(8.5)
+                    p.font.color.rgb = muted_rgb
         except Exception:
             pass
 
@@ -995,7 +1015,7 @@ def _render_slide_content(
                             corner_radius=card_radius,
                         )
                         rag_code = str(kpi.get("rag") or "amber").lower()
-                        rag_hex, _ = RAG_COLORS.get(rag_code, RAG_COLORS["amber"])
+                        rag_hex, _ = _rag_style(rag_code, is_light=bool(theme.get("is_light")))
                         rag_rgb = _hex_to_rgb(rag_hex)
                         _add_rect(slide, left, cy, card_w, 0.08, fill_rgb=rag_rgb)
 
@@ -1007,6 +1027,7 @@ def _render_slide_content(
                         )
                         _add_rag_chip(
                             slide, left + card_w - 1.18, cy + 0.19, 1.04, 0.25, rag_code, font_name=mono_font,
+                            is_light=bool(theme.get("is_light")),
                         )
 
                         # Hàng 2: Giá trị chính sans lớn (mono làm giãn số kiểu 79 . 4)
@@ -1113,7 +1134,10 @@ def _render_slide_content(
                     (r_x, r_w, slide_data.get("right_title") or r_default, right_bullets),
                 ]
             ):
-                _add_rect(slide, x, top, col_w, avail_h, fill_rgb=surface_rgb, border_rgb=border_rgb, border_pt=1.0)
+                _add_rect(
+                    slide, x, top, col_w, avail_h,
+                    fill_rgb=surface_rgb, border_rgb=border_rgb, border_pt=1.0, corner_radius=card_radius,
+                )
                 if layout == "comparison":
                     bar_color = accent_rgb if idx == 1 else border_rgb
                     _add_rect(slide, x, top, col_w, 0.08, fill_rgb=bar_color)
@@ -1379,7 +1403,10 @@ def _render_slide_content(
                 if bullets and not is_portrait and variant == "split_right_notes":
                     chart_w = cw * 0.65
                     gap = 0.20
-                    _add_rect(slide, m, top, chart_w, avail_h, fill_rgb=surface_rgb, border_rgb=border_rgb, border_pt=0.75)
+                    _add_rect(
+                        slide, m, top, chart_w, avail_h,
+                        fill_rgb=surface_rgb, border_rgb=border_rgb, border_pt=0.75, corner_radius=card_radius,
+                    )
                     ch_top = top + 0.10
                     ch_h = avail_h - 0.20
                     if ann_txt:

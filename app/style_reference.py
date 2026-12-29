@@ -24,7 +24,9 @@ from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE, PP_PLACEHOLDER
 
 from app.ai_client import AIClientError, OpenAICompatibleClient
+from app.ai_log import log_ai_event
 from app.cache import get_cached_analysis, set_cached_analysis
+from app.token_budget import compute_artifact_max_tokens
 from app.design_system import (
     VALID_FOOTER_POSITIONS,
     VALID_LOGO_POSITIONS,
@@ -459,6 +461,7 @@ def extract_pptx_theme_details(pptx_bytes: bytes, filename: str = "reference.ppt
     # 4. Quét thực tế các slide, layout & master: nền, fill, text color, font, cỡ chữ, chart, footer, logo, bo góc
     bg_counter: Counter[str] = Counter()
     fill_counter: Counter[str] = Counter()
+    fill_slide_spread: dict[str, set[int]] = {}
     card_fill_counter: Counter[str] = Counter()
     text_color_counter: Counter[str] = Counter()
     title_font_counter: Counter[str] = Counter()
@@ -510,7 +513,7 @@ def extract_pptx_theme_details(pptx_bytes: bytes, filename: str = "reference.ppt
     slides_sample = list(prs.slides)[:15]
     slide_logo_hits: Counter[str] = Counter()
 
-    for slide in slides_sample:
+    for slide_i, slide in enumerate(slides_sample):
         # Nền slide -> layout -> master
         s_bg = (
             _extract_bg_from_xml(slide._element, scheme_colors, clr_map)
@@ -572,7 +575,13 @@ def extract_pptx_theme_details(pptx_bytes: bytes, filename: str = "reference.ppt
                 if sh_w >= slide_w_emu * 0.88 and sh_h >= slide_h_emu * 0.88:
                     bg_counter[fill_hx] += 1
                 else:
-                    fill_counter[fill_hx] += 1
+                    # Thanh nhấn đầu/lề slide lặp lại là tín hiệu accent thương hiệu mạnh
+                    is_accent_strip = (
+                        (sh_w >= slide_w_emu * 0.80 and sh_h <= slide_h_emu * 0.04)
+                        or (sh_h >= slide_h_emu * 0.80 and sh_w <= slide_w_emu * 0.04)
+                    )
+                    fill_counter[fill_hx] += 5 if is_accent_strip else 1
+                    fill_slide_spread.setdefault(fill_hx, set()).add(slide_i)
                     if area_ratio >= 0.045:
                         card_fill_counter[fill_hx] += 1
 
@@ -731,7 +740,8 @@ def extract_pptx_theme_details(pptx_bytes: bytes, filename: str = "reference.ppt
             continue
         sat = _saturation(_hex_to_rgb(hx))
         if sat >= 0.32:
-            score = sat * (1.0 + math.log1p(cnt))
+            spread = len(fill_slide_spread.get(hx) or set())
+            score = sat * (1.0 + math.log1p(cnt)) * (1.0 + 0.75 * spread)
             if score > best_accent_score:
                 best_accent_score = score
                 accent_hex = hx
@@ -1192,6 +1202,12 @@ async def refine_theme_with_prompt(
     )
 
     try:
+        theme_max_tok = compute_artifact_max_tokens(
+            "theme",
+            count=1,
+            user_cap=8192,
+            reasoning_effort=client.reasoning_effort,
+        )
         res = await client.chat_completion(
             messages=[
                 {"role": "system", "content": system_msg},
@@ -1199,8 +1215,27 @@ async def refine_theme_with_prompt(
             ],
             model=model,
             temperature=0.2,
-            max_tokens=600,
+            max_tokens=theme_max_tok,
             response_format={"type": "json_object"},
+            log_feature="custom_theme",
+            log_step="theme_refine",
+        )
+        log_ai_event(
+            feature="custom_theme",
+            step="theme_refine",
+            model=res.model,
+            status="ok",
+            prompt_tokens=int(res.usage.get("prompt_tokens") or 0),
+            completion_tokens=int(res.usage.get("completion_tokens") or 0),
+            reasoning_tokens=int(res.usage.get("reasoning_tokens") or 0),
+            total_tokens=int(res.usage.get("total_tokens") or 0),
+            duration_ms=res.latency_ms,
+            finish_reason=res.finish_reason,
+            attempt=res.retry_count + 1,
+            summary="Tinh chỉnh token theme từ PPTX bằng prompt thành công.",
+            api_key=client.api_key,
+            proxy_url=client.proxy_url,
+            extra_headers=client.extra_headers,
         )
         raw = (res.content or "").strip()
         fb, lb = raw.find("{"), raw.rfind("}")
@@ -1232,6 +1267,17 @@ async def refine_theme_with_prompt(
             "usage": usage,
         }
     except (AIClientError, json.JSONDecodeError, ValueError) as exc:
+        log_ai_event(
+            feature="custom_theme",
+            step="theme_refine",
+            model=model,
+            status="error",
+            error_code=getattr(exc, "code", "THEME_REFINE_ERROR"),
+            summary=str(exc),
+            api_key=client.api_key if client else "",
+            proxy_url=client.proxy_url if client else "",
+            extra_headers=client.extra_headers if client else None,
+        )
         return {
             "theme": copy.deepcopy(before_theme),
             "before_theme": before_theme,
@@ -1404,6 +1450,12 @@ async def analyze_style_reference(
                 )
 
             try:
+                style_max_tok = compute_artifact_max_tokens(
+                    "style",
+                    count=1,
+                    user_cap=8192,
+                    reasoning_effort=client.reasoning_effort,
+                )
                 res = await client.chat_completion(
                     messages=[
                         {"role": "system", "content": "Bạn là chuyên gia trích xuất hệ thiết kế trình chiếu. Chỉ trả JSON."},
@@ -1411,8 +1463,27 @@ async def analyze_style_reference(
                     ],
                     model=model,
                     temperature=0.15,
-                    max_tokens=500,
+                    max_tokens=style_max_tok,
                     response_format={"type": "json_object"},
+                    log_feature="style_reference",
+                    log_step="style_vision",
+                )
+                log_ai_event(
+                    feature="style_reference",
+                    step="style_vision",
+                    model=res.model,
+                    status="ok",
+                    prompt_tokens=int(res.usage.get("prompt_tokens") or 0),
+                    completion_tokens=int(res.usage.get("completion_tokens") or 0),
+                    reasoning_tokens=int(res.usage.get("reasoning_tokens") or 0),
+                    total_tokens=int(res.usage.get("total_tokens") or 0),
+                    duration_ms=res.latency_ms,
+                    finish_reason=res.finish_reason,
+                    attempt=res.retry_count + 1,
+                    summary=f"Phân tích ảnh Style Reference ({len(image_files)} ảnh) bằng Vision API.",
+                    api_key=client.api_key,
+                    proxy_url=client.proxy_url,
+                    extra_headers=client.extra_headers,
                 )
                 usage = res.usage
                 raw = res.content.strip()
@@ -1431,6 +1502,17 @@ async def analyze_style_reference(
                     ai_refined = True
                     vision_notice = "Đã phân tích ảnh mẫu bằng Vision API + bảng màu Pillow."
             except (AIClientError, json.JSONDecodeError, ValueError) as exc:
+                log_ai_event(
+                    feature="style_reference",
+                    step="style_vision",
+                    model=model,
+                    status="error",
+                    error_code=getattr(exc, "code", "STYLE_VISION_ERROR"),
+                    summary=str(exc),
+                    api_key=client.api_key if client else "",
+                    proxy_url=client.proxy_url if client else "",
+                    extra_headers=client.extra_headers if client else None,
+                )
                 vision_used = False
                 vision_notice = (
                     f"API/model hiện tại không nhận ảnh Vision ({exc}); "

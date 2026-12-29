@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 
 from app.ai_client import AIClientError, OpenAICompatibleClient
+from app.ai_log import log_ai_event, normalize_feature_key
 from app.cache import compute_sha256_text, get_cached_analysis, set_cached_analysis
 from app.code_context import extract_relevant_code_segments, format_code_block_for_slide
 from app.design_system import resolve_archetype_and_layout, resolve_creativity_level
@@ -813,6 +814,7 @@ async def summarize_chunks_if_needed(
     budget_tracker: Optional[BudgetTracker] = None,
     cache_dir: Optional[Path] = None,
     use_cache: bool = True,
+    log_feature: str = "create_from_files",
 ) -> tuple[str, int]:
     """
     Tóm tắt phân cấp & truy hồi đoạn liên quan cho tài liệu dài; dùng cache SHA-256 trên đĩa local
@@ -894,7 +896,27 @@ async def summarize_chunks_if_needed(
                     ],
                     model=model,
                     temperature=min(0.2, temperature),
-                    max_tokens=min(900, max_tokens),
+                    max_tokens=max_tokens,
+                    cancel_event=cancel_event,
+                    log_feature=log_feature,
+                    log_step=f"chunk_{idx}",
+                )
+                log_ai_event(
+                    feature=log_feature,
+                    step=f"chunk_{idx}",
+                    model=res.model,
+                    status="ok",
+                    prompt_tokens=int(res.usage.get("prompt_tokens") or 0),
+                    completion_tokens=int(res.usage.get("completion_tokens") or 0),
+                    reasoning_tokens=int(res.usage.get("reasoning_tokens") or 0),
+                    total_tokens=int(res.usage.get("total_tokens") or 0),
+                    duration_ms=res.latency_ms,
+                    finish_reason=res.finish_reason,
+                    attempt=res.retry_count + 1,
+                    summary=f"Tóm tắt chunk {idx}/{len(chunks)} thành công ({len(res.content):,} ký tự).",
+                    api_key=client.api_key,
+                    proxy_url=client.proxy_url,
+                    extra_headers=client.extra_headers,
                 )
                 if budget_tracker is not None:
                     budget_tracker.record_call(
@@ -935,7 +957,7 @@ async def run_pipeline(
     model: str,
     cheap_model: str = "",
     temperature: float = 0.25,
-    max_tokens: int = 4096,
+    max_tokens: int = 8192,
     mode: str = "create_from_text",
     optimization_mode: str = "balanced",
     creativity_level: str = "balanced",
@@ -1086,11 +1108,18 @@ async def run_pipeline(
     retrieval_query = " ".join(p for p in retrieval_query_parts if p).strip()
 
     chunk_model = route_model_for_task("chunk_summary", primary_model=model, cheap_model=cheap_model)
+    feature_key = normalize_feature_key("edit_pptx" if is_edit_mode else mode)
     prepared_reference_text, chunk_cache_hits = await summarize_chunks_if_needed(
         client=client,
         model=chunk_model,
         temperature=min(0.15, temperature),
-        max_tokens=compute_artifact_max_tokens("summary", count=1, user_cap=effective_max_tokens, optimization_mode=opt_mode),
+        max_tokens=compute_artifact_max_tokens(
+            "summary",
+            count=1,
+            user_cap=effective_max_tokens,
+            optimization_mode=opt_mode,
+            reasoning_effort=client.reasoning_effort,
+        ),
         chunk_report=chunk_report,
         optimization_mode=opt_mode,
         retrieval_query=retrieval_query,
@@ -1099,6 +1128,7 @@ async def run_pipeline(
         budget_tracker=tracker,
         cache_dir=cache_dir,
         use_cache=use_cache,
+        log_feature=feature_key,
     )
 
     if is_edit_mode and existing_slide_plan is not None:
@@ -1245,6 +1275,7 @@ async def run_pipeline(
             count=max(1, target_slides_n),
             user_cap=effective_max_tokens,
             optimization_mode=opt_mode,
+            reasoning_effort=client.reasoning_effort,
         )
         step_model = route_model_for_task(
             "simple_qc" if (step == "qa" and opt_mode == "balanced") else step,
@@ -1337,6 +1368,11 @@ async def run_pipeline(
         full_prompt_text = skill.content + "\n" + user_prompt
         est_in = tracker.check_before_call(step, full_prompt_text)
 
+        retry_notes: list[str] = []
+
+        def _on_step_retry(info: dict[str, Any]) -> None:
+            retry_notes.append(str(info.get("message") or ""))
+
         try:
             res = await client.chat_completion(
                 messages=[
@@ -1348,8 +1384,23 @@ async def run_pipeline(
                 max_tokens=step_max_tokens,
                 response_format=response_format,
                 stream=use_streaming,
+                on_retry=_on_step_retry,
+                cancel_event=cancel_event,
+                log_feature=feature_key,
+                log_step=step,
             )
         except AIClientError as err:
+            log_ai_event(
+                feature=feature_key,
+                step=step,
+                model=step_model,
+                status="error",
+                error_code=err.code,
+                summary=err.message,
+                api_key=client.api_key,
+                proxy_url=client.proxy_url,
+                extra_headers=client.extra_headers,
+            )
             entry = {
                 "step": step,
                 "label": step_label,
@@ -1360,6 +1411,31 @@ async def run_pipeline(
             step_logs.append(entry)
             await _emit(emit_cb, "step_error", entry)
             raise
+
+        for rnote in retry_notes:
+            await _emit(emit_cb, "log", {"step": step, "message": rnote})
+
+        log_ai_event(
+            feature=feature_key,
+            step=step,
+            model=res.model,
+            status="ok",
+            prompt_tokens=int(res.usage.get("prompt_tokens") or 0),
+            completion_tokens=int(res.usage.get("completion_tokens") or 0),
+            reasoning_tokens=int(res.usage.get("reasoning_tokens") or 0),
+            total_tokens=int(res.usage.get("total_tokens") or 0),
+            duration_ms=res.latency_ms,
+            finish_reason=res.finish_reason,
+            attempt=res.retry_count + 1,
+            summary=(
+                f"Hoàn tất {step}"
+                + (f" (sau {res.retry_count} lần thử lại)" if res.retry_count > 0 else "")
+                + f" — {len(res.content):,} ký tự."
+            ),
+            api_key=client.api_key,
+            proxy_url=client.proxy_url,
+            extra_headers=client.extra_headers,
+        )
 
         _check_cancel(cancel_event)
 
@@ -1485,8 +1561,33 @@ async def run_pipeline(
                         ],
                         model=model,
                         temperature=0.1,
-                        max_tokens=compute_artifact_max_tokens("repair", count=len(fail_indices), user_cap=effective_max_tokens),
+                        max_tokens=compute_artifact_max_tokens(
+                            "repair",
+                            count=len(fail_indices),
+                            user_cap=effective_max_tokens,
+                            reasoning_effort=client.reasoning_effort,
+                        ),
                         response_format={"type": "json_object"},
+                        cancel_event=cancel_event,
+                        log_feature=feature_key,
+                        log_step=f"repair_r{repair_rounds_done}",
+                    )
+                    log_ai_event(
+                        feature=feature_key,
+                        step=f"repair_r{repair_rounds_done}",
+                        model=rep_res.model,
+                        status="ok",
+                        prompt_tokens=int(rep_res.usage.get("prompt_tokens") or 0),
+                        completion_tokens=int(rep_res.usage.get("completion_tokens") or 0),
+                        reasoning_tokens=int(rep_res.usage.get("reasoning_tokens") or 0),
+                        total_tokens=int(rep_res.usage.get("total_tokens") or 0),
+                        duration_ms=rep_res.latency_ms,
+                        finish_reason=rep_res.finish_reason,
+                        attempt=rep_res.retry_count + 1,
+                        summary=f"Sửa {len(fail_indices)} slide fail QC vòng #{repair_rounds_done}.",
+                        api_key=client.api_key,
+                        proxy_url=client.proxy_url,
+                        extra_headers=client.extra_headers,
                     )
                     tracker.record_call(
                         step=f"repair_r{repair_rounds_done}",

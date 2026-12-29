@@ -50,20 +50,20 @@ def test_extract_palette_from_synthetic_dark_and_light_images() -> None:
 
 
 def test_extract_theme_from_pptx_and_apply_to_output_deck() -> None:
-    demo = build_demo_slide_plan(template_id="production", slide_count=3, theme="engineering-navy")
+    demo = build_demo_slide_plan(template_id="production", slide_count=3, theme="presentation-dark")
     ref_pptx = export_pptx_bytes(demo)
 
-    navy = THEME_PRESETS["engineering-navy"]
+    dark_pres = THEME_PRESETS["presentation-dark"]
     extracted = extract_theme_from_pptx_bytes(ref_pptx, filename="mau_nha_may.pptx")
-    assert extracted["bg_color"] == navy["bg_color"]
-    assert extracted["accent_color"] == navy["accent_color"]
+    assert extracted["bg_color"] == dark_pres["bg_color"]
+    assert extracted["accent_color"] == dark_pres["accent_color"]
     assert extracted["is_light"] is False
 
     # Xuất deck mới dùng đúng theme đã trích và kiểm màu nền slide trong PPTX đầu ra
     new_deck = build_demo_slide_plan(template_id="quality", slide_count=3, theme=extracted)
     out_pptx = export_pptx_bytes(new_deck)
     prs = Presentation(io.BytesIO(out_pptx))
-    assert f"#{prs.slides[0].background.fill.fore_color.rgb}" == navy["bg_color"]
+    assert f"#{prs.slides[0].background.fill.fore_color.rgb}" == dark_pres["bg_color"]
 
 
 def test_analyze_style_reference_vision_fallback_and_cache(tmp_path: Path) -> None:

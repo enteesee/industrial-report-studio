@@ -1320,6 +1320,194 @@ class ChatResult:
     used_streaming: bool = False
     stream_options_fallback: bool = False
     reasoning_effort_fallback: bool = False
+    finish_reason: str = ""
+    reasoning_content: str = ""
+    retry_count: int = 0
+    retry_log: list[dict[str, Any]] = field(default_factory=list)
+
+
+def _extract_text_blocks(raw_val: Any) -> tuple[str, str]:
+    """Tách văn bản content và reasoning nếu provider trả dạng list blocks (không trộn reasoning vào content)."""
+    if raw_val is None:
+        return "", ""
+    if isinstance(raw_val, str):
+        return raw_val, ""
+    if isinstance(raw_val, list):
+        content_parts: list[str] = []
+        reasoning_parts: list[str] = []
+        for part in raw_val:
+            if isinstance(part, str):
+                content_parts.append(part)
+            elif isinstance(part, dict):
+                ptype = str(part.get("type") or "").strip().lower()
+                text_val = part.get("text") or part.get("content") or part.get("reasoning") or ""
+                if not text_val:
+                    continue
+                if ptype in ("reasoning", "thinking", "thought", "reasoning_content"):
+                    reasoning_parts.append(str(text_val))
+                else:
+                    content_parts.append(str(text_val))
+        return "\n".join(content_parts), "\n".join(reasoning_parts)
+    return str(raw_val), ""
+
+
+def _extract_message_content_and_reasoning(message_obj: Any) -> tuple[str, str]:
+    """Đọc riêng `content` và `reasoning_content` / `reasoning` / `thinking` từ choice.message."""
+    if not isinstance(message_obj, dict):
+        return "", ""
+    content, block_reasoning = _extract_text_blocks(message_obj.get("content"))
+    reasoning_parts: list[str] = []
+    if block_reasoning:
+        reasoning_parts.append(block_reasoning)
+    for rkey in ("reasoning_content", "reasoning", "thinking"):
+        rval = message_obj.get(rkey)
+        if rval:
+            r_txt, r_extra = _extract_text_blocks(rval)
+            if r_txt:
+                reasoning_parts.append(r_txt)
+            if r_extra:
+                reasoning_parts.append(r_extra)
+    return content, "\n".join(p for p in reasoning_parts if p)
+
+
+def _extract_delta_content_and_reasoning(delta_obj: Any) -> tuple[str, str]:
+    """Đọc riêng `delta.content` và `delta.reasoning_content` / `delta.reasoning` / `delta.thinking` trong SSE stream."""
+    if not isinstance(delta_obj, dict):
+        return "", ""
+    content, block_reasoning = _extract_text_blocks(delta_obj.get("content"))
+    reasoning_parts: list[str] = []
+    if block_reasoning:
+        reasoning_parts.append(block_reasoning)
+    for rkey in ("reasoning_content", "reasoning", "thinking"):
+        rval = delta_obj.get(rkey)
+        if rval:
+            r_txt, r_extra = _extract_text_blocks(rval)
+            if r_txt:
+                reasoning_parts.append(r_txt)
+            if r_extra:
+                reasoning_parts.append(r_extra)
+    return content, "".join(p for p in reasoning_parts if p)
+
+
+def _extract_finish_reason(choice_obj: Any) -> str:
+    if not isinstance(choice_obj, dict):
+        return ""
+    fr = choice_obj.get("finish_reason")
+    return str(fr).strip().lower() if fr is not None else ""
+
+
+def _compute_retry_budget(
+    initial_max_tokens: int,
+    cur_max_tokens: int,
+    retry_idx: int,
+    ceiling: int,
+    cur_reasoning: Optional[str],
+) -> tuple[int, Optional[str]]:
+    """Tính ngân sách cho lượt thử lại: tăng max_tokens (x2, x4 có trần) và hạ reasoning_effort xuống low."""
+    mult = 2 if retry_idx == 0 else 4
+    min_floor = 512 if retry_idx == 0 else 2048
+    target = max(int(initial_max_tokens) * mult, int(cur_max_tokens) * 2, min_floor)
+    next_max = min(max(int(initial_max_tokens), int(ceiling)), target)
+    next_reasoning = "low" if cur_reasoning in ("high", "medium") else cur_reasoning
+    return next_max, next_reasoning
+
+
+def _format_token_summary(usage: dict[str, Any]) -> str:
+    p_tok = int(usage.get("prompt_tokens") or 0)
+    c_tok = int(usage.get("completion_tokens") or 0)
+    r_tok = int(usage.get("reasoning_tokens") or 0)
+    parts = [f"{p_tok:,} vào", f"{c_tok:,} ra"]
+    if r_tok > 0:
+        parts.append(f"trong đó {r_tok:,} token suy luận (reasoning)")
+    if usage.get("is_estimated"):
+        parts.append("ước tính")
+    return ", ".join(parts)
+
+
+def _build_empty_or_truncated_error(
+    *,
+    content: str,
+    reasoning_content: str,
+    finish_reason: str,
+    usage: dict[str, Any],
+    attempts_tried: int,
+    last_max_tokens: int,
+    used_streaming: bool,
+    status_code: int,
+    url: str,
+    attempts: Optional[list[dict[str, Any]]],
+    network_info: Optional[dict[str, Any]],
+    retry_log: list[dict[str, Any]],
+    scrub_kw: dict[str, Any],
+) -> AIClientError:
+    """Tạo lỗi chẩn đoán rõ nguyên nhân (hết token vì reasoning / cắt cụt length / bộ lọc / model trả rỗng) kèm số token đã dùng."""
+    fr = (finish_reason or "").strip().lower()
+    r_tok = int(usage.get("reasoning_tokens") or 0)
+    has_reasoning = bool((reasoning_content or "").strip()) or r_tok > 0
+    tok_summary = _format_token_summary(usage)
+    retry_note = f"; đã tự thử lại {attempts_tried - 1} lần tới max_tokens={last_max_tokens:,}" if attempts_tried > 1 else f"; max_tokens={last_max_tokens:,}"
+    stream_lbl = " streaming" if used_streaming else ""
+
+    if fr == "content_filter":
+        code = "CONTENT_FILTERED"
+        message = (
+            f"Phản hồi{stream_lbl} bị bộ lọc nội dung của máy chủ/model chặn (finish_reason=content_filter; "
+            f"token: {tok_summary})."
+        )
+        hint = "Kiểm tra lại nội dung đầu vào có chứa từ khóa nhạy cảm hoặc chính sách lọc của gateway nội bộ."
+    elif has_reasoning and (not content.strip() or fr == "length"):
+        code = "EMPTY_CONTENT" if not content.strip() else "OUTPUT_TRUNCATED"
+        message = (
+            f"Mô hình AI hết ngân sách token đầu ra do quá trình suy luận (reasoning) nên "
+            f"{'chưa kịp xuất nội dung cuối' if not content.strip() else 'nội dung JSON/đầu ra bị cắt cụt'} "
+            f"(finish_reason={fr or 'length'}; token: {tok_summary}{retry_note})."
+        )
+        hint = (
+            "Tăng 'Max tokens' trong Cài đặt API (khuyến nghị 8192–16384), đặt Reasoning Effort sang 'low', "
+            "hoặc giảm số slide / rút gọn tài liệu tham chiếu."
+        )
+    elif fr == "length":
+        code = "EMPTY_CONTENT" if not content.strip() else "OUTPUT_TRUNCATED"
+        message = (
+            f"Phản hồi{stream_lbl} từ mô hình AI bị cắt cụt do chạm giới hạn max_tokens "
+            f"(finish_reason=length; token: {tok_summary}{retry_note})."
+        )
+        hint = "Tăng 'Max tokens' (khuyến nghị 8192–16384) hoặc giảm số lượng slide mỗi lượt chạy."
+    else:
+        code = "EMPTY_CONTENT"
+        message = (
+            f"Mô hình AI trả về nội dung{stream_lbl} rỗng "
+            f"(finish_reason={fr or 'không khai báo'}; token: {tok_summary}{retry_note})."
+        )
+        hint = (
+            "Kiểm tra model có hỗ trợ chat completions / JSON mode / streaming không, "
+            "thử giảm Reasoning Effort xuống 'low' hoặc tăng max_tokens (8192–16384)."
+        )
+
+    detail_parts = [
+        f"finish_reason={fr or 'none'}",
+        f"tokens=({tok_summary})",
+        f"reasoning_content_chars={len(reasoning_content or '')}",
+        f"attempts={attempts_tried}",
+    ]
+    if retry_log:
+        detail_parts.append(
+            "retries=" + " | ".join(
+                f"#{r.get('attempt')}:{r.get('reason')}->{r.get('next_max_tokens')}" for r in retry_log
+            )
+        )
+
+    return AIClientError(
+        code=code,
+        status_code=status_code,
+        url=url,
+        attempts=attempts,
+        server_detail="; ".join(detail_parts),
+        network_info=network_info,
+        message=message,
+        hint=hint,
+        **scrub_kw,
+    )
 
 
 def normalize_base_url(base_url: str) -> str:
@@ -2342,7 +2530,10 @@ class OpenAICompatibleClient:
                 messages=[{"role": "user", "content": "ping"}],
                 model=ping_model,
                 temperature=0.0,
-                max_tokens=16,
+                max_tokens=32,
+                max_empty_retries=2,
+                log_feature="connection",
+                log_step="chat_ping",
             )
         except AIClientError as chat_err:
             raise self._combine_models_and_chat_errors(models_err, chat_err, ping_model) from chat_err
@@ -2388,6 +2579,17 @@ class OpenAICompatibleClient:
             )
         try:
             models, latency_ms = await self.list_models()
+            from app.ai_log import log_ai_event
+
+            log_ai_event(
+                feature="connection",
+                step="list_models",
+                model=model or "",
+                status="ok",
+                duration_ms=latency_ms,
+                summary=f"Tải danh sách model thành công ({len(models)} model).",
+                **self._scrub_ctx(),
+            )
             return {
                 "ok": True,
                 "method": "GET /models",
@@ -2403,6 +2605,17 @@ class OpenAICompatibleClient:
         except AIClientError as err:
             if _should_fallback_models_to_chat_ping(err):
                 return await self._fallback_chat_ping(models_err=err, model=model)
+            from app.ai_log import log_ai_event
+
+            log_ai_event(
+                feature="connection",
+                step="list_models",
+                model=model or "",
+                status="error",
+                error_code=err.code,
+                summary=err.message,
+                **self._scrub_ctx(),
+            )
             raise
 
     async def test_connection(self, model: str = "") -> dict[str, Any]:
@@ -2419,6 +2632,17 @@ class OpenAICompatibleClient:
         try:
             models, latency_ms = await self.list_models()
             model_found = (model in models) if (model and models) else None
+            from app.ai_log import log_ai_event
+
+            log_ai_event(
+                feature="connection",
+                step="test_connection",
+                model=model or "",
+                status="ok",
+                duration_ms=latency_ms,
+                summary=f"Kiểm tra kết nối thành công ({len(models)} model, {latency_ms} ms).",
+                **self._scrub_ctx(),
+            )
             return {
                 "ok": True,
                 "method": "GET /models",
@@ -2435,6 +2659,17 @@ class OpenAICompatibleClient:
         except AIClientError as err:
             if _should_fallback_models_to_chat_ping(err):
                 return await self._fallback_chat_ping(models_err=err, model=model)
+            from app.ai_log import log_ai_event
+
+            log_ai_event(
+                feature="connection",
+                step="test_connection",
+                model=model or "",
+                status="error",
+                error_code=err.code,
+                summary=err.message,
+                **self._scrub_ctx(),
+            )
             raise
 
     async def chat_completion(
@@ -2443,19 +2678,28 @@ class OpenAICompatibleClient:
         messages: list[dict[str, Any]],
         model: str,
         temperature: float = 0.25,
-        max_tokens: int = 4096,
+        max_tokens: int = 8192,
         response_format: Optional[dict[str, Any]] = None,
         reasoning_effort: Optional[str] = None,
         stream: bool = False,
         on_chunk: Optional[Callable[[str], None]] = None,
+        on_reasoning_chunk: Optional[Callable[[str], None]] = None,
+        on_retry: Optional[Callable[[dict[str, Any]], None]] = None,
+        on_reset: Optional[Callable[[], None]] = None,
+        max_empty_retries: int = 2,
+        max_tokens_ceiling: Optional[int] = None,
+        cancel_event: Optional[Any] = None,
+        log_feature: Optional[str] = None,
+        log_step: Optional[str] = None,
     ) -> ChatResult:
         """
         Gọi POST {resolved_base}/chat/completions:
-        - Gửi `reasoning_effort` (low/medium/high) khi được cấu hình; tự bỏ và thử lại 1 lần nếu provider từ chối (400/422).
-        - Tự fallback `max_tokens` -> `max_completion_tokens` khi provider yêu cầu.
-        - Khi `stream=True`: gửi `stream_options: {"include_usage": True}`, đọc usage ở chunk cuối,
-          và tự fallback không gửi `stream_options` nếu provider từ chối.
-        - Nếu API không trả `usage`: ước tính token và đánh dấu `is_estimated=True` rõ ràng.
+        - Đọc `finish_reason`, `reasoning_content` và `usage.completion_tokens_details.reasoning_tokens`.
+        - KHÔNG bao giờ dùng `reasoning_content` làm nội dung cuối thay cho `content`.
+        - Khi `finish_reason == "length"` hoặc `content` rỗng (trừ `content_filter`): tự thử lại tối đa 2 lần,
+          tăng `max_tokens` (x2, x4 có trần) và giảm `reasoning_effort` xuống `low`, ghi log từng lần thử.
+        - Gửi `reasoning_effort` (low/medium/high) khi được cấu hình; tự bỏ nếu provider từ chối (400/422).
+        - Tự fallback `max_tokens` -> `max_completion_tokens` và `stream_options` khi provider yêu cầu.
         - Không gửi `context_window` hay trường không chuẩn lên API.
         """
         if not self.api_key:
@@ -2484,17 +2728,213 @@ class OpenAICompatibleClient:
         else:
             eff_reasoning = self.reasoning_effort
 
-        if stream:
-            return await self._chat_completion_stream(
-                messages=messages,
-                model=selected_model,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                response_format=response_format,
-                reasoning_effort=eff_reasoning,
-                on_chunk=on_chunk,
+        initial_max = max(16, int(max_tokens))
+        default_ceiling = min(65536, max(16384, initial_max * 4, self.context_window // 4))
+        ceiling = max(initial_max, min(self.context_window // 2, int(max_tokens_ceiling or default_ceiling)))
+        total_allowed_retries = max(0, min(2, int(max_empty_retries)))
+
+        cur_max = initial_max
+        cur_reasoning = eff_reasoning
+        retry_log: list[dict[str, Any]] = []
+        total_latency_ms = 0
+
+        for retry_idx in range(total_allowed_retries + 1):
+            if cancel_event is not None and cancel_event.is_set():
+                raise asyncio.CancelledError("Đã dừng yêu cầu AI theo yêu cầu người dùng.")
+
+            if stream:
+                outcome = await self._chat_completion_stream_once(
+                    messages=messages,
+                    model=selected_model,
+                    temperature=temperature,
+                    max_tokens=cur_max,
+                    response_format=response_format,
+                    reasoning_effort=cur_reasoning,
+                    on_chunk=on_chunk,
+                    on_reasoning_chunk=on_reasoning_chunk,
+                    cancel_event=cancel_event,
+                )
+            else:
+                outcome = await self._chat_completion_once(
+                    messages=messages,
+                    model=selected_model,
+                    temperature=temperature,
+                    max_tokens=cur_max,
+                    response_format=response_format,
+                    reasoning_effort=cur_reasoning,
+                )
+
+            total_latency_ms += outcome["latency_ms"]
+            content = outcome["content"]
+            reasoning_content = outcome["reasoning_content"]
+            finish_reason = outcome["finish_reason"]
+            usage = outcome["usage"]
+            has_content = bool(content.strip())
+            has_reasoning = bool(reasoning_content.strip()) or int(usage.get("reasoning_tokens") or 0) > 0
+
+            # Bộ lọc nội dung -> báo lỗi rõ ngay, không retry tăng token vô ích
+            if finish_reason == "content_filter" and not has_content:
+                raise _build_empty_or_truncated_error(
+                    content=content,
+                    reasoning_content=reasoning_content,
+                    finish_reason=finish_reason,
+                    usage=usage,
+                    attempts_tried=retry_idx + 1,
+                    last_max_tokens=cur_max,
+                    used_streaming=stream,
+                    status_code=outcome["status_code"],
+                    url=outcome["safe_url"],
+                    attempts=outcome.get("attempts"),
+                    network_info=outcome.get("network_info"),
+                    retry_log=retry_log,
+                    scrub_kw=outcome["scrub_kw"],
+                )
+
+            # Kiểm tra điều kiện cần tự thử lại: content rỗng HOẶC finish_reason == "length"
+            needs_retry = (not has_content) or (finish_reason == "length")
+            if not needs_retry:
+                return ChatResult(
+                    content=content,
+                    model=outcome["returned_model"],
+                    usage=usage,
+                    latency_ms=total_latency_ms,
+                    used_max_completion_tokens=outcome["used_fallback"],
+                    used_streaming=stream,
+                    stream_options_fallback=outcome.get("stream_opts_fallback", False),
+                    reasoning_effort_fallback=outcome["reasoning_fallback"],
+                    finish_reason=finish_reason,
+                    reasoning_content=reasoning_content,
+                    retry_count=retry_idx,
+                    retry_log=list(retry_log),
+                )
+
+            # Nếu vẫn còn lượt thử lại -> tăng max_tokens (x2, x4 có trần) & hạ reasoning_effort -> low
+            if retry_idx < total_allowed_retries:
+                next_max, next_reasoning = _compute_retry_budget(
+                    initial_max, cur_max, retry_idx, ceiling, cur_reasoning
+                )
+                reason_code = (
+                    "reasoning_exhausted"
+                    if (has_reasoning and (not has_content or finish_reason == "length"))
+                    else ("finish_reason_length" if finish_reason == "length" else "empty_content")
+                )
+                retry_msg = (
+                    f"Thử lại #{retry_idx + 1}/{total_allowed_retries} do "
+                    f"{'hết token vì reasoning' if reason_code == 'reasoning_exhausted' else ('cắt cụt finish_reason=length' if reason_code == 'finish_reason_length' else 'nội dung rỗng')} "
+                    f"(token: {_format_token_summary(usage)}) → tăng max_tokens {cur_max:,}→{next_max:,}"
+                    + (f", hạ reasoning_effort {cur_reasoning}→{next_reasoning}" if next_reasoning != cur_reasoning else "")
+                )
+                retry_entry = {
+                    "attempt": retry_idx + 1,
+                    "next_attempt": retry_idx + 2,
+                    "reason": reason_code,
+                    "finish_reason": finish_reason,
+                    "had_reasoning_content": bool(reasoning_content.strip()),
+                    "prompt_tokens": int(usage.get("prompt_tokens") or 0),
+                    "completion_tokens": int(usage.get("completion_tokens") or 0),
+                    "reasoning_tokens": int(usage.get("reasoning_tokens") or 0),
+                    "prev_max_tokens": cur_max,
+                    "next_max_tokens": next_max,
+                    "prev_reasoning_effort": cur_reasoning or "",
+                    "next_reasoning_effort": next_reasoning or "",
+                    "duration_ms": outcome["latency_ms"],
+                    "message": retry_msg,
+                }
+                retry_log.append(retry_entry)
+
+                if log_feature:
+                    try:
+                        from app.ai_log import log_ai_event
+
+                        log_ai_event(
+                            feature=log_feature,
+                            step=f"{log_step or 'chat'} (thử lại #{retry_idx + 1})",
+                            model=outcome["returned_model"],
+                            status="retry",
+                            prompt_tokens=int(usage.get("prompt_tokens") or 0),
+                            completion_tokens=int(usage.get("completion_tokens") or 0),
+                            reasoning_tokens=int(usage.get("reasoning_tokens") or 0),
+                            total_tokens=int(usage.get("total_tokens") or 0),
+                            duration_ms=outcome["latency_ms"],
+                            finish_reason=finish_reason,
+                            attempt=retry_idx + 1,
+                            summary=retry_msg,
+                            **outcome["scrub_kw"],
+                        )
+                    except Exception:
+                        pass
+
+                if on_retry is not None:
+                    try:
+                        on_retry(dict(retry_entry))
+                    except Exception:
+                        pass
+
+                if stream and has_content and on_reset is not None:
+                    try:
+                        on_reset()
+                    except Exception:
+                        pass
+
+                cur_max = next_max
+                cur_reasoning = next_reasoning
+                continue
+
+            # Đã hết lượt thử lại:
+            # - Nếu content vẫn rỗng HOẶC yêu cầu JSON bị cắt cụt -> ném lỗi rõ nguyên nhân + số token đã dùng
+            if (not has_content) or (response_format is not None and finish_reason == "length"):
+                raise _build_empty_or_truncated_error(
+                    content=content,
+                    reasoning_content=reasoning_content,
+                    finish_reason=finish_reason,
+                    usage=usage,
+                    attempts_tried=retry_idx + 1,
+                    last_max_tokens=cur_max,
+                    used_streaming=stream,
+                    status_code=outcome["status_code"],
+                    url=outcome["safe_url"],
+                    attempts=outcome.get("attempts"),
+                    network_info=outcome.get("network_info"),
+                    retry_log=retry_log,
+                    scrub_kw=outcome["scrub_kw"],
+                )
+
+            # Văn bản tự do (không JSON) có content không rỗng sau khi đã thử lại -> trả kết quả kèm finish_reason="length"
+            return ChatResult(
+                content=content,
+                model=outcome["returned_model"],
+                usage=usage,
+                latency_ms=total_latency_ms,
+                used_max_completion_tokens=outcome["used_fallback"],
+                used_streaming=stream,
+                stream_options_fallback=outcome.get("stream_opts_fallback", False),
+                reasoning_effort_fallback=outcome["reasoning_fallback"],
+                finish_reason=finish_reason,
+                reasoning_content=reasoning_content,
+                retry_count=retry_idx,
+                retry_log=list(retry_log),
             )
 
+        raise AIClientError(
+            code="EMPTY_CONTENT",
+            url=f"{self._active_base_url()}/chat/completions",
+            network_info=self._network_info(),
+            message="Mô hình AI trả về nội dung rỗng sau nhiều lần thử lại.",
+            hint="Tăng max_tokens hoặc hạ Reasoning Effort xuống 'low'.",
+            **self._scrub_ctx(),
+        )
+
+    async def _chat_completion_once(
+        self,
+        *,
+        messages: list[dict[str, Any]],
+        model: str,
+        temperature: float,
+        max_tokens: int,
+        response_format: Optional[dict[str, Any]],
+        reasoning_effort: Optional[str],
+    ) -> dict[str, Any]:
+        """Thực thi 1 lượt gọi non-streaming POST /chat/completions và trích đầy đủ content/reasoning/finish_reason/usage."""
         candidates = self._ordered_candidates()
         attempts: list[dict[str, Any]] = []
         last_err: Optional[AIClientError] = None
@@ -2503,13 +2943,13 @@ class OpenAICompatibleClient:
             has_more = idx < len(candidates) - 1
             url = f"{cand_base}/chat/completions"
             payload: dict[str, Any] = {
-                "model": selected_model,
+                "model": model,
                 "messages": messages,
                 "temperature": temperature,
                 "max_tokens": int(max_tokens),
             }
-            if eff_reasoning:
-                payload["reasoning_effort"] = eff_reasoning
+            if reasoning_effort:
+                payload["reasoning_effort"] = reasoning_effort
             if response_format:
                 payload["response_format"] = response_format
 
@@ -2603,7 +3043,7 @@ class OpenAICompatibleClient:
                     response.status_code,
                     summary,
                     "/chat/completions",
-                    selected_model,
+                    model,
                     url=safe_url,
                     attempts=attempts,
                     server_detail=server_detail,
@@ -2656,54 +3096,40 @@ class OpenAICompatibleClient:
                     **scrub_kw,
                 )
 
-            message_obj = choices[0].get("message") if isinstance(choices[0], dict) else None
-            content = ""
-            if isinstance(message_obj, dict):
-                raw_content = message_obj.get("content", "")
-                if isinstance(raw_content, list):
-                    parts = [
-                        str(part.get("text", ""))
-                        for part in raw_content
-                        if isinstance(part, dict) and part.get("text")
-                    ]
-                    content = "\n".join(parts)
-                else:
-                    content = str(raw_content or "")
-            if not content.strip():
-                raise AIClientError(
-                    code="EMPTY_CONTENT",
-                    status_code=response.status_code,
-                    url=safe_url,
-                    attempts=attempts,
-                    network_info=net_info,
-                    message="Mô hình AI trả về nội dung rỗng.",
-                    hint="Tăng max_tokens (ví dụ 4096–8192) hoặc kiểm tra model có hỗ trợ chat completions không.",
-                    **scrub_kw,
-                )
+            choice0 = choices[0] if isinstance(choices[0], dict) else {}
+            message_obj = choice0.get("message")
+            content, reasoning_content = _extract_message_content_and_reasoning(message_obj)
+            finish_reason = _extract_finish_reason(choice0)
 
             self.resolved_base_url = cand_base
             raw_usage = body.get("usage") if isinstance(body, dict) else None
             usage = extract_usage_from_response(
                 raw_usage,
                 prompt_text=_concat_messages_text(messages),
-                completion_text=content,
+                completion_text=content or reasoning_content,
                 calibration=self.calibration_factor,
             )
 
-            return ChatResult(
-                content=content,
-                model=str(body.get("model") or selected_model),
-                usage=usage,
-                latency_ms=latency_ms,
-                used_max_completion_tokens=used_fallback,
-                used_streaming=False,
-                reasoning_effort_fallback=reasoning_fallback,
-            )
+            return {
+                "content": content,
+                "reasoning_content": reasoning_content,
+                "finish_reason": finish_reason,
+                "returned_model": str(body.get("model") or model),
+                "usage": usage,
+                "latency_ms": latency_ms,
+                "used_fallback": used_fallback,
+                "reasoning_fallback": reasoning_fallback,
+                "status_code": response.status_code,
+                "safe_url": safe_url,
+                "attempts": attempts,
+                "network_info": net_info,
+                "scrub_kw": scrub_kw,
+            }
 
         assert last_err is not None
         raise last_err
 
-    async def _chat_completion_stream(
+    async def _chat_completion_stream_once(
         self,
         *,
         messages: list[dict[str, Any]],
@@ -2713,8 +3139,10 @@ class OpenAICompatibleClient:
         response_format: Optional[dict[str, Any]],
         reasoning_effort: Optional[str] = None,
         on_chunk: Optional[Callable[[str], None]] = None,
-    ) -> ChatResult:
-        """Gọi streaming SSE với `stream_options.include_usage=True`, fallback khi provider không hỗ trợ."""
+        on_reasoning_chunk: Optional[Callable[[str], None]] = None,
+        cancel_event: Optional[Any] = None,
+    ) -> dict[str, Any]:
+        """Gọi streaming SSE thực sự từng dòng với `stream_options.include_usage=True`, parse cả delta.content & delta.reasoning_content."""
         url = f"{self._active_base_url()}/chat/completions"
         payload: dict[str, Any] = {
             "model": model,
@@ -2735,158 +3163,296 @@ class OpenAICompatibleClient:
         reasoning_fallback = False
         rf_dropped = False
         t0 = time.perf_counter()
-        response, proxy_res, ssl_res = await self._request_with_retry(
-            "POST", url, json_body=active_payload, accept_sse=True
+
+        client_obj, proxy_res, ssl_res = self._build_client(
+            url,
+            has_json_body=True,
+            accept_sse=True,
         )
         scrub_kw = self._scrub_ctx(proxy_res)
         net_info = self._network_info(proxy_res, ssl_res)
         safe_url = self._scrub_req_url(url, proxy_res)
 
-        # Fallback stream_options / max_completion_tokens / reasoning_effort / response_format nếu provider từ chối
-        for _ in range(3):
-            if response.status_code not in (400, 422) or _should_diagnose_non_json(response):
-                break
-            detail = _extract_error_detail(response, **scrub_kw)
-            changed = False
-            if (
-                not stream_opts_fallback
-                and "stream_options" in active_payload
-                and _rejects_stream_options(response.status_code, detail)
-            ):
-                active_payload.pop("stream_options", None)
-                stream_opts_fallback = True
-                changed = True
-            if (
-                not used_fallback
-                and "max_tokens" in active_payload
-                and _needs_max_completion_tokens(response.status_code, detail)
-            ):
-                active_payload.pop("max_tokens", None)
-                active_payload["max_completion_tokens"] = int(max_tokens)
-                used_fallback = True
-                changed = True
-            if (
-                not reasoning_fallback
-                and "reasoning_effort" in active_payload
-                and _rejects_reasoning_effort(response.status_code, detail)
-            ):
-                active_payload.pop("reasoning_effort", None)
-                reasoning_fallback = True
-                self.last_reasoning_effort_fallback = True
-                changed = True
-            if (
-                not rf_dropped
-                and "response_format" in active_payload
-                and "response_format" in detail.lower()
-            ):
-                active_payload.pop("response_format", None)
-                rf_dropped = True
-                changed = True
-            if not changed:
-                break
-            response, proxy_res, ssl_res = await self._request_with_retry(
-                "POST", url, json_body=active_payload, accept_sse=True
-            )
-
-        latency_ms = int((time.perf_counter() - t0) * 1000)
-
-        if _should_diagnose_non_json(response):
-            diag = diagnose_html_or_redirect_response(
-                response,
-                endpoint="/chat/completions",
-                request_url=url,
-                **scrub_kw,
-            )
-            attempts = [
-                {
-                    "url": safe_url,
-                    "status_code": response.status_code,
-                    "code": diag.error_code,
-                    "detail": diag.attempt_detail,
-                }
-            ]
-            raise _build_error_from_diagnosis(
-                diag,
-                attempts=attempts,
-                network_info=net_info,
-                **scrub_kw,
-            )
-
-        if response.status_code >= 400:
-            summary, server_detail, resp_headers = _extract_error_info(response, **scrub_kw)
-            attempts = [{"url": safe_url, "status_code": response.status_code, "detail": summary}]
-            raise _map_http_error(
-                response.status_code,
-                summary,
-                "/chat/completions",
-                model,
-                url=safe_url,
-                attempts=attempts,
-                server_detail=server_detail,
-                response_headers=resp_headers,
-                network_info=net_info,
-                **scrub_kw,
-            )
-
         content_parts: list[str] = []
+        reasoning_parts: list[str] = []
         raw_usage: Optional[dict[str, Any]] = None
         returned_model = model
+        finish_reason = ""
+        status_code = 200
 
-        for line in response.text.splitlines():
-            stripped = line.strip()
-            if not stripped or not stripped.startswith("data:"):
-                continue
-            data_str = stripped[5:].strip()
-            if data_str == "[DONE]":
-                break
-            try:
-                chunk = json.loads(data_str)
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(chunk, dict):
-                continue
-            if chunk.get("model"):
-                returned_model = str(chunk["model"])
-            if isinstance(chunk.get("usage"), dict):
-                raw_usage = chunk["usage"]
-            choices = chunk.get("choices")
-            if isinstance(choices, list) and choices:
-                delta = choices[0].get("delta") if isinstance(choices[0], dict) else None
-                if isinstance(delta, dict) and delta.get("content"):
-                    piece = str(delta["content"])
-                    content_parts.append(piece)
-                    if on_chunk is not None:
-                        try:
-                            on_chunk(piece)
-                        except Exception:
-                            pass
+        async with client_obj as client:
+            for _param_try in range(4):
+                try:
+                    async with client.stream("POST", url, json=active_payload) as response:
+                        status_code = response.status_code
 
+                        # Xử lý lỗi HTTP / redirect / HTML / 400-422 fallback bằng cách đọc body đầy đủ
+                        ct_low = (response.headers.get("content-type") or "").lower()
+                        is_pre_html = (
+                            _is_redirect_status(status_code)
+                            or status_code == 407
+                            or bool((response.headers.get("proxy-authenticate") or "").strip())
+                            or "text/html" in ct_low
+                            or "application/xhtml" in ct_low
+                        )
+
+                        if status_code in (400, 422) and not is_pre_html:
+                            await response.aread()
+                            if _should_diagnose_non_json(response):
+                                diag = diagnose_html_or_redirect_response(
+                                    response,
+                                    endpoint="/chat/completions",
+                                    request_url=url,
+                                    **scrub_kw,
+                                )
+                                attempts = [
+                                    {
+                                        "url": safe_url,
+                                        "status_code": status_code,
+                                        "code": diag.error_code,
+                                        "detail": diag.attempt_detail,
+                                    }
+                                ]
+                                raise _build_error_from_diagnosis(
+                                    diag, attempts=attempts, network_info=net_info, **scrub_kw
+                                )
+                            detail = _extract_error_detail(response, **scrub_kw)
+                            changed = False
+                            if (
+                                not stream_opts_fallback
+                                and "stream_options" in active_payload
+                                and _rejects_stream_options(status_code, detail)
+                            ):
+                                active_payload.pop("stream_options", None)
+                                stream_opts_fallback = True
+                                changed = True
+                            if (
+                                not used_fallback
+                                and "max_tokens" in active_payload
+                                and _needs_max_completion_tokens(status_code, detail)
+                            ):
+                                active_payload.pop("max_tokens", None)
+                                active_payload["max_completion_tokens"] = int(max_tokens)
+                                used_fallback = True
+                                changed = True
+                            if (
+                                not reasoning_fallback
+                                and "reasoning_effort" in active_payload
+                                and _rejects_reasoning_effort(status_code, detail)
+                            ):
+                                active_payload.pop("reasoning_effort", None)
+                                reasoning_fallback = True
+                                self.last_reasoning_effort_fallback = True
+                                changed = True
+                            if (
+                                not rf_dropped
+                                and "response_format" in active_payload
+                                and "response_format" in detail.lower()
+                            ):
+                                active_payload.pop("response_format", None)
+                                rf_dropped = True
+                                changed = True
+                            if changed:
+                                continue
+                            summary, server_detail, resp_headers = _extract_error_info(response, **scrub_kw)
+                            attempts = [{"url": safe_url, "status_code": status_code, "detail": summary}]
+                            raise _map_http_error(
+                                status_code,
+                                summary,
+                                "/chat/completions",
+                                model,
+                                url=safe_url,
+                                attempts=attempts,
+                                server_detail=server_detail,
+                                response_headers=resp_headers,
+                                network_info=net_info,
+                                **scrub_kw,
+                            )
+
+                        if is_pre_html or status_code >= 400:
+                            await response.aread()
+                            if _should_diagnose_non_json(response):
+                                diag = diagnose_html_or_redirect_response(
+                                    response,
+                                    endpoint="/chat/completions",
+                                    request_url=url,
+                                    **scrub_kw,
+                                )
+                                attempts = [
+                                    {
+                                        "url": safe_url,
+                                        "status_code": status_code,
+                                        "code": diag.error_code,
+                                        "detail": diag.attempt_detail,
+                                    }
+                                ]
+                                raise _build_error_from_diagnosis(
+                                    diag, attempts=attempts, network_info=net_info, **scrub_kw
+                                )
+                            summary, server_detail, resp_headers = _extract_error_info(response, **scrub_kw)
+                            attempts = [{"url": safe_url, "status_code": status_code, "detail": summary}]
+                            raise _map_http_error(
+                                status_code,
+                                summary,
+                                "/chat/completions",
+                                model,
+                                url=safe_url,
+                                attempts=attempts,
+                                server_detail=server_detail,
+                                response_headers=resp_headers,
+                                network_info=net_info,
+                                **scrub_kw,
+                            )
+
+                        # Đọc SSE tăng dần theo từng dòng
+                        raw_non_sse_lines: list[str] = []
+                        saw_sse = False
+                        async for line in response.aiter_lines():
+                            if cancel_event is not None and cancel_event.is_set():
+                                raise asyncio.CancelledError("Đã dừng streaming theo yêu cầu người dùng.")
+                            stripped = line.strip()
+                            if not stripped:
+                                continue
+                            if not stripped.startswith("data:"):
+                                if not saw_sse:
+                                    raw_non_sse_lines.append(line)
+                                continue
+                            saw_sse = True
+                            data_str = stripped[5:].strip()
+                            if data_str == "[DONE]":
+                                break
+                            try:
+                                chunk = json.loads(data_str)
+                            except json.JSONDecodeError:
+                                continue
+                            if not isinstance(chunk, dict):
+                                continue
+                            if chunk.get("model"):
+                                returned_model = str(chunk["model"])
+                            if isinstance(chunk.get("usage"), dict):
+                                raw_usage = chunk["usage"]
+                            choices = chunk.get("choices")
+                            if isinstance(choices, list) and choices:
+                                ch0 = choices[0] if isinstance(choices[0], dict) else {}
+                                fr_chunk = _extract_finish_reason(ch0)
+                                if fr_chunk:
+                                    finish_reason = fr_chunk
+                                delta = ch0.get("delta")
+                                c_piece, r_piece = _extract_delta_content_and_reasoning(delta)
+                                if r_piece:
+                                    reasoning_parts.append(r_piece)
+                                    if on_reasoning_chunk is not None:
+                                        try:
+                                            on_reasoning_chunk(r_piece)
+                                        except Exception:
+                                            pass
+                                if c_piece:
+                                    content_parts.append(c_piece)
+                                    if on_chunk is not None:
+                                        try:
+                                            on_chunk(c_piece)
+                                        except Exception:
+                                            pass
+
+                        # Nếu server trả 200 HTML/JSON thường không có tiền tố data:
+                        if not saw_sse and raw_non_sse_lines:
+                            joined_raw = "\n".join(raw_non_sse_lines)
+                            if is_html_response(response, joined_raw):
+                                fake_resp = httpx.Response(
+                                    status_code=status_code,
+                                    headers=response.headers,
+                                    text=joined_raw,
+                                    request=response.request,
+                                )
+                                diag = diagnose_html_or_redirect_response(
+                                    fake_resp,
+                                    endpoint="/chat/completions",
+                                    request_url=url,
+                                    **scrub_kw,
+                                )
+                                attempts = [
+                                    {
+                                        "url": safe_url,
+                                        "status_code": status_code,
+                                        "code": diag.error_code,
+                                        "detail": diag.attempt_detail,
+                                    }
+                                ]
+                                raise _build_error_from_diagnosis(
+                                    diag, attempts=attempts, network_info=net_info, **scrub_kw
+                                )
+                            # Một số gateway bỏ qua stream=true và trả 1 JSON object chuẩn OpenAI
+                            try:
+                                body_obj = json.loads(joined_raw)
+                                if isinstance(body_obj, dict) and isinstance(body_obj.get("choices"), list) and body_obj["choices"]:
+                                    ch0 = body_obj["choices"][0] if isinstance(body_obj["choices"][0], dict) else {}
+                                    c_txt, r_txt = _extract_message_content_and_reasoning(ch0.get("message"))
+                                    fr_val = _extract_finish_reason(ch0)
+                                    if fr_val:
+                                        finish_reason = fr_val
+                                    if r_txt:
+                                        reasoning_parts.append(r_txt)
+                                    if c_txt:
+                                        content_parts.append(c_txt)
+                                        if on_chunk is not None:
+                                            try:
+                                                on_chunk(c_txt)
+                                            except Exception:
+                                                pass
+                                    if isinstance(body_obj.get("usage"), dict):
+                                        raw_usage = body_obj["usage"]
+                                    if body_obj.get("model"):
+                                        returned_model = str(body_obj["model"])
+                            except json.JSONDecodeError:
+                                pass
+                        break
+                except httpx.TimeoutException as exc:
+                    raise AIClientError(
+                        code="TIMEOUT",
+                        url=safe_url,
+                        network_info=net_info,
+                        message=f"Hết thời gian chờ phản hồi streaming từ máy chủ AI sau {self.timeout_seconds:.0f}s [{safe_url}].",
+                        hint="Kiểm tra kết nối mạng/VPN công ty, proxy hoặc tăng timeout.",
+                        **scrub_kw,
+                    ) from exc
+                except (httpx.RequestError, ssl.SSLError) as exc:
+                    is_ssl = _is_ssl_exception(exc)
+                    is_proxy = _is_proxy_exception(exc, proxy_res)
+                    safe_err = self._scrub_text(str(exc), proxy_res)
+                    code = "SSL_ERROR" if is_ssl else ("PROXY_ERROR" if is_proxy else "CONNECTION_ERROR")
+                    raise AIClientError(
+                        code=code,
+                        url=safe_url,
+                        network_info=net_info,
+                        message=f"Lỗi kết nối streaming tới [{safe_url}]: {safe_err}",
+                        hint="Kiểm tra Base URL, chứng chỉ CA nội bộ hoặc cấu hình proxy.",
+                        **scrub_kw,
+                    ) from exc
+
+        latency_ms = int((time.perf_counter() - t0) * 1000)
         content = "".join(content_parts)
-        if not content.strip():
-            raise AIClientError(
-                code="EMPTY_CONTENT",
-                status_code=response.status_code,
-                url=safe_url,
-                network_info=net_info,
-                message="Phản hồi streaming từ mô hình AI không có nội dung.",
-                hint="Kiểm tra provider có hỗ trợ stream=true đúng chuẩn SSE OpenAI không.",
-                **scrub_kw,
-            )
+        reasoning_content = "".join(reasoning_parts)
 
         usage = extract_usage_from_response(
             raw_usage,
             prompt_text=_concat_messages_text(messages),
-            completion_text=content,
+            completion_text=content or reasoning_content,
             calibration=self.calibration_factor,
         )
 
-        return ChatResult(
-            content=content,
-            model=returned_model,
-            usage=usage,
-            latency_ms=latency_ms,
-            used_max_completion_tokens=used_fallback,
-            used_streaming=True,
-            stream_options_fallback=stream_opts_fallback,
-            reasoning_effort_fallback=reasoning_fallback,
-        )
+        return {
+            "content": content,
+            "reasoning_content": reasoning_content,
+            "finish_reason": finish_reason,
+            "returned_model": returned_model,
+            "usage": usage,
+            "latency_ms": latency_ms,
+            "used_fallback": used_fallback,
+            "stream_opts_fallback": stream_opts_fallback,
+            "reasoning_fallback": reasoning_fallback,
+            "status_code": status_code,
+            "safe_url": safe_url,
+            "attempts": [],
+            "network_info": net_info,
+            "scrub_kw": scrub_kw,
+        }

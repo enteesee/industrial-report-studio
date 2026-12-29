@@ -69,7 +69,7 @@ Dialog {
             model: modelIn.text,
             cheap_model: cheapModelIn.text,
             temperature: studio.appConfig.temperature || 0.25,
-            max_tokens: studio.appConfig.max_tokens || 4096,
+            max_tokens: parseInt(maxTokensIn.text) || studio.appConfig.max_tokens || 8192,
             context_window: parseInt(contextWindowIn.text) || studio.appConfig.context_window || 250000,
             reasoning_effort: dlg.reasoningEffortSelected,
             proxy_mode: dlg.proxyModeSelected,
@@ -1162,13 +1162,13 @@ Dialog {
 
                 Rectangle { Layout.fillWidth: true; height: 1; color: studio.palette.borderSubtle }
 
-                // -------- KHỐI 3: 6 THEME CÔNG NGHIỆP CHUẨN WCAG --------
+                // -------- KHỐI 3: 6 THEME DOANH NGHIỆP & CÔNG NGHIỆP CHUẨN WCAG AA --------
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 8
                     RowLayout {
                         Layout.fillWidth: true
-                        Text { text: "6 THEME CÔNG NGHIỆP CHUẨN WCAG"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.DemiBold; font.letterSpacing: 0.9; Layout.fillWidth: true }
-                        Text { text: "Bấm để áp dụng · Có thể nhân bản sang thư viện tùy chỉnh"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 10 }
+                        Text { text: "6 THEME DOANH NGHIỆP & CÔNG NGHIỆP CHUẨN WCAG AA"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.DemiBold; font.letterSpacing: 0.9; Layout.fillWidth: true }
+                        Text { text: "5 nền sáng in/chiếu + 1 tối phòng họp · Bấm để áp dụng"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 10 }
                     }
                     GridLayout {
                         Layout.fillWidth: true; columns: 3; columnSpacing: 10; rowSpacing: 10
@@ -1989,12 +1989,19 @@ Dialog {
 
                 Rectangle { Layout.fillWidth: true; height: 1; color: studio.palette.borderSubtle }
 
-                // Ngân sách Token
+                // Ngân sách Token & Trần Max Output Tokens
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 8
-                    Text { text: "Ngân sách Token (Chống vượt trần ngoài ý muốn)"; color: studio.palette.text; font.family: studio.sansFont; font.pixelSize: 13; font.weight: Font.DemiBold }
+                    Text { text: "Ngân sách Token & Trần đầu ra (Max Tokens)"; color: studio.palette.text; font.family: studio.sansFont; font.pixelSize: 13; font.weight: Font.DemiBold }
                     RowLayout {
                         Layout.fillWidth: true; spacing: 8
+                        StudioTextField {
+                            id: maxTokensIn
+                            objectName: "apiMaxTokensField"
+                            Layout.preferredWidth: 180; monospace: true; fontSize: 11
+                            text: String(studio.appConfig.max_tokens || 8192)
+                            placeholderText: "Max output tokens (8192)"
+                        }
                         StudioTextField {
                             id: budgetCapIn; Layout.fillWidth: true; monospace: true; fontSize: 11
                             text: String(studio.budgetConfig.total_budget_tokens || 0)
@@ -2002,7 +2009,11 @@ Dialog {
                         }
                         StudioButton {
                             text: "Lưu ngân sách"; variant: "secondary"; implicitHeight: 34; fontSize: 11
-                            onClicked: studio.saveBudgetConfig(JSON.stringify({ total_budget_tokens: parseInt(budgetCapIn.text) || 0, max_output_tokens: studio.appConfig.max_tokens || 4096 }))
+                            onClicked: {
+                                var mt = parseInt(maxTokensIn.text) || studio.appConfig.max_tokens || 8192
+                                studio.saveFullApiConfig(dlg.buildApiPayloadJson())
+                                studio.saveBudgetConfig(JSON.stringify({ total_budget_tokens: parseInt(budgetCapIn.text) || 0, max_output_tokens: mt }))
+                            }
                         }
                     }
                 }
