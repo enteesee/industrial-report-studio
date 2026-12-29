@@ -414,6 +414,10 @@ class StudioBridge(QObject):
         self._live_partial: dict[str, Any] = {}
         self._live_changed_blocks: list[str] = []
         self._live_expected_total: int = 0
+        self._live_draft_titles: list[str] = []
+        self._live_stage_preview: str = ""
+        self._live_cleared_demo: bool = False
+        self._live_finalized_indices: set[int] = set()
         self._pending_before_plan: Optional[dict[str, Any]] = None
         self._pending_proposed_plan: Optional[dict[str, Any]] = None
         self._diff_decisions: dict[int, str] = {}
@@ -686,16 +690,26 @@ class StudioBridge(QObject):
     @Slot(str, result=str)
     def previewCanvasFamily(self, font_name: str) -> str:
         """Family canvas live view vẽ được: font thật nếu máy có (Windows
-        có đủ font an toàn), thiếu thì font đóng gói gần nhất. Qt Canvas
-        từ chối cả chuỗi font nếu family chưa cài, chữ rơi về 10px."""
+        có đủ font an toàn), thiếu thì ưu tiên Liberation metric-matched trên
+        Linux rồi mới tới font đóng gói gần nhất. Qt Canvas từ chối cả chuỗi
+        font nếu family chưa cài, chữ rơi về 10px."""
         name = safe_font_name(font_name)
-        if name in self.installedFontFamilies:
+        installed = self.installedFontFamilies
+        if name in installed:
             return name
-        return {"Calibri": "Be Vietnam Pro", "Arial": "Inter",
-                "Segoe UI": "Inter", "Tahoma": "Inter", "Verdana": "Inter",
-                "Times New Roman": "Be Vietnam Pro",
-                "Consolas": "JetBrains Mono",
-                "Courier New": "JetBrains Mono"}.get(name, "Be Vietnam Pro")
+        for alt in {
+            "Calibri": ("Be Vietnam Pro", "Liberation Sans", "Inter"),
+            "Arial": ("Liberation Sans", "Inter", "Be Vietnam Pro"),
+            "Segoe UI": ("Inter", "Liberation Sans", "Be Vietnam Pro"),
+            "Tahoma": ("Inter", "Liberation Sans", "Be Vietnam Pro"),
+            "Verdana": ("Inter", "Liberation Sans", "Be Vietnam Pro"),
+            "Times New Roman": ("Liberation Serif", "Be Vietnam Pro"),
+            "Consolas": ("JetBrains Mono", "Liberation Mono"),
+            "Courier New": ("Liberation Mono", "JetBrains Mono"),
+        }.get(name, ("Be Vietnam Pro",)):
+            if alt in installed:
+                return alt
+        return "Be Vietnam Pro"
 
     @Slot()
     def resetFontSettings(self) -> None:
@@ -1153,6 +1167,14 @@ class StudioBridge(QObject):
     @Property("QVariantList", notify=liveDataChanged)
     def liveChangedBlocks(self) -> list[str]:
         return list(self._live_changed_blocks)
+
+    @Property("QVariantList", notify=liveDataChanged)
+    def liveDraftTitles(self) -> list[str]:
+        return list(self._live_draft_titles)
+
+    @Property(str, notify=liveDataChanged)
+    def liveStagePreview(self) -> str:
+        return self._live_stage_preview
 
     @Property("QVariantList", notify=liveDataChanged)
     def liveLogs(self) -> list[dict[str, str]]:
@@ -3636,6 +3658,10 @@ class StudioBridge(QObject):
         self._live_partial = {}
         self._live_changed_blocks = []
         self._live_expected_total = 0
+        self._live_draft_titles = []
+        self._live_stage_preview = ""
+        self._live_cleared_demo = False
+        self._live_finalized_indices = set()
         self._set_active_ai(feature_label_for(self.reportMode), self._live_step_label)
         if not approved_outline:
             self._live_logs = []
@@ -3796,14 +3822,17 @@ class StudioBridge(QObject):
 
             # Khi dựng mới bộ slide (Tạo từ mô tả / Tạo từ file), làm sạch danh sách demo cũ ngay từ Slide 1
             is_create = self.reportMode in ("create_from_text", "create_from_files")
-            if is_create and step_name == "designer" and slide_index == 0:
+            if is_create and step_name == "designer" and slide_index == 0 and not self._live_cleared_demo:
                 plan["slides"] = [slide_obj]
+                self._live_cleared_demo = True
             else:
                 if not isinstance(plan.get("slides"), list):
                     plan["slides"] = []
                 while len(plan["slides"]) <= slide_index:
                     plan["slides"].append({})
                 plan["slides"][slide_index] = slide_obj
+            if step_name == "designer":
+                self._live_finalized_indices.add(slide_index)
 
             tot_eff = max(total, len(plan["slides"]))
             self._live_expected_total = max(self._live_expected_total, tot_eff)
@@ -3829,7 +3858,7 @@ class StudioBridge(QObject):
             self.runStateChanged.emit()
 
     def _on_worker_live_partial(self, payload_json: str) -> None:
-        """Slide đang dựng dở từ stream: hiện ngay tiêu đề/layout/khối đã thấy."""
+        """Tiến độ stream thời gian thực ở cả bước Phân tích/Viết lẫn bước Dựng slide."""
         if self._is_stopping:
             return
         try:
@@ -3841,6 +3870,21 @@ class StudioBridge(QObject):
         if total:
             self._live_expected_total = max(self._live_expected_total, total)
         idx = int(self._live_partial.get("slide_index", -1))
+        step_name = str(self._live_partial.get("step") or "").lower()
+        draft_titles = self._live_partial.get("draft_titles")
+        if isinstance(draft_titles, list) and draft_titles:
+            self._live_draft_titles = [str(t).strip() for t in draft_titles if str(t).strip()][:8]
+        stage_preview = str(self._live_partial.get("stage_preview") or "").strip()
+        if stage_preview:
+            self._live_stage_preview = stage_preview
+        elif self._live_partial.get("thinking"):
+            rc = int(self._live_partial.get("reasoning_chars") or 0)
+            self._live_stage_preview = f"AI đang suy luận cấu trúc ({rc:,} ký tự)…" if rc else "AI đang suy luận cấu trúc…"
+        elif self._live_partial.get("chars"):
+            ch = int(self._live_partial.get("chars") or 0)
+            lbl_s = {"planner": "Đang lập dàn ý", "writer": "Đang viết nội dung", "designer": "Đang sinh bố cục"}.get(step_name, "Đang nhận dữ liệu")
+            self._live_stage_preview = f"{lbl_s} ({ch:,} ký tự)…"
+
         if idx >= 0:
             self._live_stage_state = "building"
             self._current_processing_slide = idx
@@ -3854,6 +3898,30 @@ class StudioBridge(QObject):
                 (title + " · " if title else "")
                 + ("khối đã thấy: " + ", ".join(blocks) if blocks else "đang nhận dữ liệu…"))
             self._live_changed_blocks = list(blocks)
+            # Đẩy ngay draft_slide lên sân khấu Live View khi đang tạo mới (không hiện slide demo cũ!)
+            draft_slide = self._live_partial.get("draft_slide")
+            is_create = self.reportMode in ("create_from_text", "create_from_files")
+            if is_create and isinstance(draft_slide, dict) and idx not in self._live_finalized_indices:
+                plan = self._project.get("slide_plan")
+                if not isinstance(plan, dict):
+                    plan = {"title": self._project.get("name", "Báo cáo"), "subtitle": "", "theme": self.activeSlideTheme, "slides": []}
+                    self._project["slide_plan"] = plan
+                if not self._live_cleared_demo:
+                    plan["slides"] = []
+                    self._live_cleared_demo = True
+                if not isinstance(plan.get("slides"), list):
+                    plan["slides"] = []
+                while len(plan["slides"]) <= idx:
+                    plan["slides"].append({})
+                plan["slides"][idx] = draft_slide
+                self._selected_slide_index = idx
+                self._scene_revision += 1
+                self.selectedSlideChanged.emit()
+        elif self._live_stage_state == "analysis":
+            if self._live_draft_titles:
+                self._live_slide_summary = f"Đã phác thảo {len(self._live_draft_titles)} mục: {self._live_draft_titles[-1]}"
+            elif self._live_stage_preview:
+                self._live_slide_summary = self._live_stage_preview
         self.liveDataChanged.emit()
         self.runStateChanged.emit()
         self.slidesChanged.emit()

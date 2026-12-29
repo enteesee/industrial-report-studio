@@ -20,9 +20,9 @@ _SLOT = {"title": 92, "conclusion": 150, "bullets": 6, "bullet_chars": 96,
          "table_cols": 8, "chart_cats": 8, "chart_series": 4}
 
 LAYOUT_LIBRARY: dict[str, dict[str, Any]] = {
-    "cover":          {"role": "cover", "name": "Bìa full-bleed", "slots": {**_SLOT, "title": 80, "bullets": 4, "bullet_chars": 42}},
-    "agenda":         {"role": "agenda", "name": "Mục lục editorial", "slots": {**_SLOT, "bullets": 5, "bullet_chars": 64}},
-    "section":        {"role": "section", "name": "Chuyển phần số lớn", "slots": {**_SLOT, "title": 64, "bullets": 4, "bullet_chars": 64}},
+    "cover":          {"role": "cover", "name": "Bìa full-bleed", "slots": {**_SLOT, "title": 84, "bullets": 4, "bullet_chars": 56}},
+    "agenda":         {"role": "agenda", "name": "Mục lục editorial", "slots": {**_SLOT, "bullets": 5, "bullet_chars": 88}},
+    "section":        {"role": "section", "name": "Chuyển phần số lớn", "slots": {**_SLOT, "title": 68, "bullets": 4, "bullet_chars": 82}},
     "kpi":            {"role": "executive", "name": "KPI typographic + sparkline", "slots": {**_SLOT, "bullets": 3}},
     "chart":          {"role": "exhibit", "name": "Exhibit biểu đồ nhãn trực tiếp", "slots": {**_SLOT, "bullets": 5, "bullet_chars": 84}},
     "table":          {"role": "exhibit", "name": "Bảng exhibit", "slots": {**_SLOT, "bullets": 3}},
@@ -105,7 +105,10 @@ def shortlist_layouts(slide: dict[str, Any], index: int = 0, total: int = 1) -> 
     if role in ("agenda", "mục lục"):
         out = ["agenda", "section"]
     if not out:
-        out = ["two-col", "conclusion", "agenda"]
+        if s.get("bullets"):
+            out = ["two-col", "agenda", "conclusion"]
+        else:
+            out = ["conclusion", "two-col", "agenda"]
     seen: list[str] = []
     for x in out:
         if x in LAYOUT_LIBRARY and x not in seen:
@@ -153,6 +156,132 @@ def enforce_slot_budgets(slide: dict[str, Any]) -> tuple[dict[str, Any], list[st
     return s, fixes
 
 
+def _has_layout_payload(slide: dict[str, Any], layout: str) -> bool:
+    """Kiểm tra slide có dữ liệu thật để render layout đó không — tránh tạo slide rỗng."""
+    if layout == "kpi":
+        return bool(slide.get("kpis"))
+    if layout == "chart":
+        ch = slide.get("chart")
+        return isinstance(ch, dict) and bool(ch.get("series"))
+    if layout == "table":
+        tb = slide.get("table")
+        return isinstance(tb, dict) and bool(tb.get("headers") or tb.get("rows"))
+    if layout == "process":
+        return bool(slide.get("steps"))
+    if layout == "timeline":
+        return bool(slide.get("milestones"))
+    if layout == "risk-action":
+        return bool(slide.get("risks") or (isinstance(slide.get("table"), dict) and slide["table"].get("rows")))
+    if layout == "code":
+        return bool(slide.get("code_block") or slide.get("code"))
+    if layout == "spec-sheet":
+        return bool(slide.get("spec_groups") or slide.get("spec_meta"))
+    if layout == "measurement":
+        return bool(slide.get("measurements"))
+    if layout == "tolerance-table":
+        return bool(slide.get("tolerances") or (isinstance(slide.get("table"), dict) and slide["table"].get("rows")))
+    if layout == "fmea":
+        return bool(slide.get("fmea_items") or slide.get("risks"))
+    if layout == "system-diagram":
+        return bool(slide.get("diagram") or slide.get("graphic_spec"))
+    if layout == "graphic":
+        return isinstance(slide.get("graphic_spec"), dict) and bool(slide["graphic_spec"].get("kind"))
+    if layout in ("two-col", "comparison"):
+        return bool(slide.get("left_bullets") or slide.get("right_bullets") or slide.get("bullets"))
+    if layout == "image-caption":
+        return bool(slide.get("callouts") or slide.get("image_caption") or slide.get("image_path") or slide.get("bullets"))
+    return True
+
+
+def _ensure_layout_content_ready(slide: dict[str, Any], layout: str) -> None:
+    """Bảo đảm không bao giờ mất nội dung khi layout là two-col/comparison/conclusion."""
+    if layout in ("two-col", "comparison"):
+        if not slide.get("left_bullets") and not slide.get("right_bullets") and slide.get("bullets"):
+            items = [str(b).strip() for b in slide["bullets"] if str(b).strip()]
+            if len(items) >= 2:
+                mid = (len(items) + 1) // 2
+                slide["left_bullets"] = items[:mid]
+                slide["right_bullets"] = items[mid:]
+                if not slide.get("left_title"):
+                    slide["left_title"] = "Điểm chính" if layout == "two-col" else "Hiện trạng / Phương án A"
+                if not slide.get("right_title"):
+                    slide["right_title"] = "Phân tích & tác động" if layout == "two-col" else "Đề xuất / Phương án B"
+            elif len(items) == 1:
+                slide["left_bullets"] = items
+                if slide.get("conclusion") and not slide.get("right_bullets"):
+                    slide["right_bullets"] = [str(slide["conclusion"])]
+    elif layout == "conclusion":
+        if not slide.get("bullets") and slide.get("recommendations"):
+            slide["bullets"] = list(slide["recommendations"])
+
+
+def apply_template_first_single(
+    raw: dict[str, Any],
+    *,
+    index: int = 0,
+    total: int = 1,
+    prev_layouts: list[str] | None = None,
+    section_no: int = 0,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Áp template-first + cầu nối visual_intent cho ĐÚNG 1 slide với chỉ số thực
+    (dùng chung cho cả realtime streaming từng slide lẫn batch cả deck)."""
+    prev = list(prev_layouts or [])
+    s = copy.deepcopy(raw) if isinstance(raw, dict) else {}
+    fixes: list[str] = []
+    freeform_dropped = 0
+    if s.pop("graphics", None):
+        freeform_dropped = 1
+    for banned in ("css", "svg", "coordinates", "custom_colors", "custom_fonts"):
+        s.pop(banned, None)
+
+    shortlist = shortlist_layouts(s, index, total)
+    layout = str(s.get("layout") or "").lower()
+    if layout not in LAYOUT_LIBRARY or not _has_layout_payload(s, layout):
+        new_layout = next((cand for cand in shortlist if _has_layout_payload(s, cand)), shortlist[0])
+        if new_layout != layout:
+            fixes.append(f"slide {index + 1}: layout {layout or '∅'} → {new_layout} (shortlist)")
+        layout = new_layout
+
+    # Nhịp: không 3 slide liên tiếp cùng layout nội dung (nhưng chỉ đổi sang layout có đủ dữ liệu).
+    if len(prev) >= 2 and layout not in ("cover", "section") and prev[-1] == layout == prev[-2]:
+        alt = next((x for x in shortlist if x != layout and _has_layout_payload(s, x)), None)
+        if not alt and s.get("bullets"):
+            alt = "two-col" if layout != "two-col" else "agenda"
+        if alt:
+            fixes.append(f"slide {index + 1}: đổi nhịp {layout} → {alt}")
+            layout = alt
+
+    if isinstance(s.get("visual_intent"), dict):
+        comp = compile_visual_intent({**s, "layout": layout}, index, total)
+        if comp["intent"].get("hero_visual") in _COMPOSITE_HERO_KINDS and not isinstance(s.get("graphic_spec"), dict):
+            if s.get("bullets") or s.get("steps"):
+                s["graphic_spec"] = {"kind": comp["intent"]["hero_visual"]}
+        if index > 0 and _has_layout_payload(s, comp["layout"]):
+            layout = comp["layout"]
+        s["visual_intent"] = comp["intent"]
+        if comp["variant"]:
+            s["variant"] = comp["variant"]
+        s["accent_role"] = comp["accent_role"]
+        s["density"] = comp["density"]
+        s["_intent_rationale"] = comp["rationale"]
+        if not s.get("asset_id"):
+            s["asset_id"] = comp["asset_id"]
+
+    _ensure_layout_content_ready(s, layout)
+    s["layout"] = layout
+    if layout == "section":
+        s.setdefault("section_number", max(1, section_no or 1))
+    role = LAYOUT_LIBRARY[layout]["role"]
+    s["role"] = role
+    icon = str(s.get("icon_id") or s.get("icon") or "").lower()
+    s["icon_id"] = icon if icon in ICON_LIBRARY else ("factory" if layout == "cover" else "gauge")
+    asset = str(s.get("asset_id") or "").lower()
+    s["asset_id"] = asset if asset in ASSET_LIBRARY else _ROLE_ASSET.get(role, "editorial-rules")
+    s, slot_fixes = enforce_slot_budgets(s)
+    fixes.extend(f"slide {index + 1}: {f}" for f in slot_fixes)
+    return s, {"fixes": fixes, "shortlist": shortlist, "freeform_dropped": freeform_dropped}
+
+
 def apply_template_first(slides: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Ép deck vào thư viện: layout shortlist, slot cứng, icon/asset ID,
     đóng băng freeform, nhịp không lặp layout quá 2 slide liên tiếp."""
@@ -160,59 +289,21 @@ def apply_template_first(slides: list[dict[str, Any]]) -> tuple[list[dict[str, A
     report: dict[str, Any] = {"fixes": [], "shortlists": [], "freeform_dropped": 0}
     total = len(slides)
     section_no = 0
+    prev_layouts: list[str] = []
     for i, raw in enumerate(slides):
-        s = copy.deepcopy(raw) if isinstance(raw, dict) else {}
-        # Đóng băng freeform: primitive tọa độ tự do từ model bị loại;
-        # khối người dùng tự thêm trên live view (scene_added) giữ nguyên.
-        if s.pop("graphics", None):
-            report["freeform_dropped"] += 1
-        for banned in ("css", "svg", "coordinates", "custom_colors", "custom_fonts"):
-            s.pop(banned, None)
-        shortlist = shortlist_layouts(s, i, total)
-        report["shortlists"].append(shortlist)
-        layout = str(s.get("layout") or "").lower()
-        if layout not in LAYOUT_LIBRARY or (i > 0 and layout not in shortlist and layout != "graphic"):
-            # Layout model chọn ngoài shortlist vẫn giữ nếu khớp dữ liệu thật;
-            # chỉ đổi khi không có payload tương ứng (tránh slide rỗng khuôn).
-            payload = {"kpi": "kpis", "chart": "chart", "table": "table", "process": "steps",
-                       "timeline": "milestones", "risk-action": "risks", "code": "code_block",
-                       "spec-sheet": "spec_groups", "measurement": "measurements",
-                       "fmea": "fmea_items", "graphic": "graphic_spec"}
-            if layout not in LAYOUT_LIBRARY or (layout in payload and not s.get(payload[layout])):
-                new_layout = shortlist[0]
-                if new_layout != layout:
-                    report["fixes"].append(f"slide {i+1}: layout {layout or '∅'} → {new_layout} (shortlist)")
-                layout = new_layout
-        # Nhịp: không 3 slide liên tiếp cùng layout nội dung.
-        if len(out) >= 2 and layout not in ("cover", "section") and \
-                out[-1].get("layout") == layout == out[-2].get("layout"):
-            alt = next((x for x in shortlist if x != layout), None)
-            if alt:
-                report["fixes"].append(f"slide {i+1}: đổi nhịp {layout} → {alt}")
-                layout = alt
-        if isinstance(s.get("visual_intent"), dict):
-            comp = compile_visual_intent({**s, "layout": layout}, i, total)
-            if i > 0:
-                layout = comp["layout"]
-            s["visual_intent"] = comp["intent"]
-            s["variant"] = comp["variant"] or s.get("variant", "")
-            s["accent_role"] = comp["accent_role"]
-            s["density"] = comp["density"]
-            s["_intent_rationale"] = comp["rationale"]
-            if not s.get("asset_id"):
-                s["asset_id"] = comp["asset_id"]
-        s["layout"] = layout
-        if layout == "section":
+        if isinstance(raw, dict) and str(raw.get("layout") or "").lower() == "section":
             section_no += 1
-            s.setdefault("section_number", section_no)
-        role = LAYOUT_LIBRARY[layout]["role"]
-        s["role"] = role
-        icon = str(s.get("icon_id") or s.get("icon") or "").lower()
-        s["icon_id"] = icon if icon in ICON_LIBRARY else ("factory" if layout == "cover" else "gauge")
-        asset = str(s.get("asset_id") or "").lower()
-        s["asset_id"] = asset if asset in ASSET_LIBRARY else _ROLE_ASSET.get(role, "editorial-rules")
-        s, fixes = enforce_slot_budgets(s)
-        report["fixes"].extend(f"slide {i+1}: {f}" for f in fixes)
+        s, rep = apply_template_first_single(
+            raw, index=i, total=total, prev_layouts=prev_layouts,
+            section_no=section_no or 1,
+        )
+        if s.get("layout") == "section" and not (isinstance(raw, dict) and str(raw.get("layout") or "").lower() == "section"):
+            section_no += 1
+            s["section_number"] = section_no
+        report["fixes"].extend(rep["fixes"])
+        report["shortlists"].append(rep["shortlist"])
+        report["freeform_dropped"] += rep["freeform_dropped"]
+        prev_layouts.append(str(s.get("layout") or ""))
         out.append(s)
     return out, report
 
@@ -232,16 +323,24 @@ def ghost_deck_prompt(brief_text: str, slide_count: int) -> str:
 
 
 def designer_slot_prompt() -> str:
-    """Khối chỉ dẫn Designer template-first chèn vào pipeline."""
-    lines = ["TEMPLATE-FIRST (đóng băng freeform): bạn KHÔNG thiết kế slide. "
-             "Chỉ (1) giữ action title, (2) chọn layout ID trong thư viện, "
-             "(3) điền slot đúng ngân sách, (4) chọn icon_id/asset_id. "
-             "Cấm tọa độ/kích thước/màu/font/CSS/SVG/`graphics` tự do — app/compiler lo hình học và thẩm mỹ."]
+    """Khối chỉ dẫn Designer template-first + cầu nối sáng tạo chèn vào pipeline."""
+    lines = ["TEMPLATE-FIRST (đóng băng freeform): bạn sáng tạo thông điệp, câu chuyện, "
+             "dữ kiện và ý đồ thị giác (`visual_intent`), còn app thực hiện hoá thành hình học/lưới chính xác. "
+             "Mỗi slide: (1) viết action title có kết luận cụ thể, (2) chọn `layout` khớp dữ liệu thật, "
+             "(3) điền đủ slot của layout đó (đặc biệt `left_bullets`/`right_bullets` cho `two-col`/`comparison`, "
+             "`categories`+`series` cho `chart`, `steps` cho `process`, `milestones` cho `timeline`), "
+             "(4) chọn `icon_id`/`asset_id` và `visual_intent`. "
+             "Cấm tọa độ/kích thước/màu/font/CSS/SVG/`graphics` tự do."]
     for lid, meta in LAYOUT_LIBRARY.items():
         b = meta["slots"]
         lines.append(f"- {lid} ({meta['name']}): title ≤{b['title']} ký tự, conclusion ≤{b['conclusion']}, "
                      f"bullets ≤{b['bullets']}×{b['bullet_chars']} ký tự")
     lines.append(f"icon_id ∈ {{{', '.join(ICON_LIBRARY)}}}; asset_id ∈ {{{', '.join(ASSET_LIBRARY)}}}.")
+    lines.append("Đồ họa AutoShape PowerPoint chuẩn (khi cần sơ đồ/infographic, KHÔNG vẽ tọa độ tự do): "
+                 "chọn `layout:'graphic'` + `graphic_spec.kind` ∈ {`chevron_process`, `cycle_diagram`, "
+                 "`funnel_diagram`, `pyramid_diagram`, `hub_spoke`, `matrix_2x2`, `pillars_diagram`, "
+                 "`system_diagram`, `architecture_diagram`, `ai_architecture`, `software_architecture`, "
+                 "`code_flowchart`, `sequence_diagram`, `cross_section`, `donut_infographic`, `bar_infographic`}.")
     lines.append(visual_intent_prompt())
     lines.append("Nhịp deck: bìa → mục lục/kết luận điều hành → exhibit dày → chuyển phần số lớn → "
                  "sơ đồ/bảng → kết luận quyết định; không 3 slide liên tiếp cùng layout.")
@@ -370,8 +469,10 @@ VISUAL_INTENT_SCHEMA = {
     "rhythm": ("breathing", "balanced", "dense", "editorial", "terminal"),
     "contrast": ("soft", "balanced", "bold", "dramatic"),
     "hero_visual": ("kpi_sparkline", "ranked_chart", "system_diagram",
-                    "process_flow", "timeline", "measurement_bar",
-                    "callout_photo", "big_number", "none"),
+                    "process_flow", "chevron_process", "cycle_diagram",
+                    "funnel_diagram", "pyramid_diagram", "hub_spoke",
+                    "matrix_2x2", "pillars_diagram", "timeline",
+                    "measurement_bar", "callout_photo", "big_number", "none"),
     "block_relation": ("single_focus", "evidence_rail", "asymmetric_60_40",
                        "symmetric_compare", "numbered_rows", "grid_metrics",
                        "decision_block"),
@@ -381,8 +482,16 @@ VISUAL_INTENT_SCHEMA = {
 }
 _HERO_LAYOUT = {"kpi_sparkline": "kpi", "ranked_chart": "chart",
                 "system_diagram": "graphic", "process_flow": "process",
-                "timeline": "timeline", "measurement_bar": "measurement",
-                "callout_photo": "image-caption", "big_number": "kpi"}
+                "chevron_process": "graphic", "cycle_diagram": "graphic",
+                "funnel_diagram": "graphic", "pyramid_diagram": "graphic",
+                "hub_spoke": "graphic", "matrix_2x2": "graphic",
+                "pillars_diagram": "graphic", "timeline": "timeline",
+                "measurement_bar": "measurement", "callout_photo": "image-caption",
+                "big_number": "kpi"}
+_COMPOSITE_HERO_KINDS = frozenset({
+    "chevron_process", "cycle_diagram", "funnel_diagram", "pyramid_diagram",
+    "hub_spoke", "matrix_2x2", "pillars_diagram",
+})
 _RELATION_VARIANT = {"asymmetric_60_40": "editorial", "numbered_rows": "editorial",
                      "decision_block": "editorial", "symmetric_compare": "symmetric",
                      "evidence_rail": "editorial", "grid_metrics": "cards"}
@@ -415,7 +524,11 @@ def compile_visual_intent(slide: dict[str, Any], index: int = 0,
                "timeline": "milestones", "measurement": "measurements",
                "graphic": "graphic_spec", "image-caption": "callouts"}
     rationale: list[str] = []
-    if wanted and (wanted not in payload or slide.get(payload[wanted])):
+    if wanted and (
+        wanted not in payload
+        or slide.get(payload[wanted])
+        or (intent["hero_visual"] in _COMPOSITE_HERO_KINDS and (slide.get("bullets") or slide.get("steps")))
+    ):
         layout = wanted
         rationale.append(f"hero_visual={intent['hero_visual']} → layout {layout}")
     else:
@@ -430,6 +543,14 @@ def compile_visual_intent(slide: dict[str, Any], index: int = 0,
         layout = "conclusion"
         rationale.append("focal=decision ở slide cuối → conclusion khối quyết định")
     variant = _RELATION_VARIANT.get(intent["block_relation"], "")
+    if layout == "kpi" and intent["focal"] == "hero_number":
+        variant = "hero_split"
+        rationale.append("focal=hero_number trên KPI → nổi bật KPI #1 làm khối hero trái")
+    elif layout == "chart" and intent["block_relation"] == "single_focus":
+        variant = "focus_chart"
+        rationale.append("block_relation=single_focus trên chart → biểu đồ toàn rộng + dải nhận định đáy")
+    elif layout == "conclusion" and intent["block_relation"] == "grid_metrics":
+        variant = "cards"
     asset = {"technical": "blueprint-grid", "editorial": "editorial-rules",
              "urgent": "duotone-bands", "executive": "ink-panel",
              "calm": "editorial-rules"}[intent["mood"]]
@@ -447,30 +568,44 @@ def compile_visual_intent(slide: dict[str, Any], index: int = 0,
 
 def scene_feedback_for_model(slides: list[dict[str, Any]],
                              scenes: list[dict[str, Any]] | None = None) -> str:
-    """Mô tả kết quả biên dịch để Qwen 'xem' và tinh chỉnh vòng sau.
-
-    Không gửi ảnh (Qwen text-only): gửi bản đồ scene dạng chữ — layout đã
-    chọn, điểm nhấn thực tế, khối, lỗi QC, điểm thẩm mỹ — kèm thao tác
-    tinh chỉnh liệt kê sẵn. Qwen trả visual_intent mới, app biên dịch lại.
-    """
-    lines = ["KẾT QUẢ BIÊN DỊCH BỐ CỤC (xem rồi tinh chỉnh visual_intent, "
+    """Mô tả kết quả biên dịch + chẩn đoán hình học thực tế để Qwen 'nhìn thấy'
+    bố cục và tinh chỉnh vòng sau (cả nội dung lẫn visual_intent)."""
+    lines = ["KẾT QUẢ BIÊN DỊCH BỐ CỤC (bạn thấy hình học thực tế để tinh chỉnh nội dung & visual_intent, "
              "không trả tọa độ):"]
     for i, s in enumerate(slides):
         comp = compile_visual_intent(s, i, len(slides))
         scene = (scenes or [None] * len(slides))[i] if scenes else None
         qc = ""
+        tips: list[str] = []
         if isinstance(scene, dict):
             issues = (scene.get("qc") or {}).get("issues") or []
-            score = (scene.get("aesthetic") or {}).get("score")
-            qc = f" · thẩm mỹ {score}/100" + (f" · lỗi: {'; '.join(issues[:3])}" if issues else " · QC đạt")
+            aes = scene.get("aesthetic") or {}
+            score = aes.get("score")
+            reasons = aes.get("reasons") or []
+            prims = scene.get("primitives") or []
+            texts = [p for p in prims if p.get("text")]
+            qc = f" · thẩm mỹ {score}/100 · {len(prims)} khối ({len(texts)} hộp chữ)"
+            if issues:
+                qc += f" · lỗi hình học: {'; '.join(issues[:3])}"
+                tips.append("rút ngắn chữ bị tràn hoặc giảm số mục để vừa khung")
+            elif reasons:
+                qc += f" · góp ý: {'; '.join(reasons[:2])}"
+            else:
+                qc += " · QC đạt"
+            if s.get("layout") == "chart" and len(s.get("bullets") or []) < 2:
+                tips.append("cột nhận định bên biểu đồ đang thưa → thêm 2–3 nhận định có số hoặc đổi visual_intent.block_relation='single_focus'")
+            if s.get("layout") == "kpi" and len(s.get("kpis") or []) == 3 and comp["intent"]["focal"] != "hero_number":
+                tips.append("có 3 KPI → có thể đặt visual_intent.focal='hero_number' để làm nổi bật KPI chủ lực")
         lines.append(
-            f"Slide {i+1} [{comp['layout']}] focal={comp['intent']['focal']} "
-            f"hero={comp['intent']['hero_visual']} nhịp={comp['intent']['rhythm']}{qc}")
+            f"Slide {i+1} [{comp['layout']}/{s.get('variant') or comp['variant'] or 'mặc định'}] "
+            f"focal={comp['intent']['focal']} hero={comp['intent']['hero_visual']} "
+            f"nhịp={comp['intent']['rhythm']} tương_phản={comp['intent']['contrast']}{qc}")
         lines.extend(f"  - {r}" for r in comp["rationale"])
+        lines.extend(f"  * Gợi ý bố cục: {t}" for t in tips)
     lines.append(
-        "Thao tác tinh chỉnh được phép: đổi focal/hero_visual/block_relation/"
-        "rhythm/contrast/density/emphasis/mood trong visual_intent từng slide; "
-        "app biên dịch lại và báo kết quả mới.")
+        "Thao tác tinh chỉnh được phép: rút gọn slot tràn, bổ sung dữ kiện thiếu, hoặc đổi "
+        "focal/hero_visual/block_relation/rhythm/contrast/density/emphasis/mood trong visual_intent từng slide; "
+        "app biên dịch lại và kiểm tra hình học.")
     return "\n".join(lines)
 
 

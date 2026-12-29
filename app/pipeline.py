@@ -25,8 +25,13 @@ from app.ingest import (
     retrieve_relevant_chunks,
 )
 from app.qc_code import run_code_qc
-from app.live_stream import SlideStreamExtractor, changed_blocks
-from app.template_first import apply_template_first, designer_slot_prompt
+from app.live_stream import SlideStreamExtractor, changed_blocks, extract_stream_headlines
+from app.template_first import (
+    apply_template_first,
+    apply_template_first_single,
+    designer_slot_prompt,
+    scene_feedback_for_model,
+)
 from app.skills_loader import (
     build_slide_type_skill_guidance,
     get_skill_display_label,
@@ -94,13 +99,17 @@ def parse_prompt_directives(prompt: str, *, current_total: int = 0) -> dict[str,
         if m and current_total:
             target = max(1, current_total - (_num(m.group(1)) or 0))
     if target is None:
+        m = re.search(rf"(\d+)\s*[-–]\s*(\d+)\s*(?:slide|trang)\b", text)
+        if m:
+            target = _num(m.group(2))
+    if target is None:
         m = re.search(
             rf"(?:tổng(?:\s+cộng)?|thành|gồm|có|đúng|chỉ|khoảng|làm|tạo|viết|soạn|rút\s+(?:gọn\s+)?(?:còn|xuống)|còn)\s+{num}\s*(?:slide|trang)",
             text)
         if m:
             target = _num(m.group(1))
     if target is None:
-        m = re.search(rf"\b{num}\s*(?:slide|trang)\b", text)
+        m = re.search(rf"\b{num}\s*[-–]?\s*(?:slides?|trang)\b", text)
         if m:
             target = _num(m.group(1))
     if target is not None:
@@ -307,70 +316,130 @@ def normalize_slide(slide: dict[str, Any], index: int = 0) -> dict[str, Any]:
         _arch, mapped = resolve_archetype_and_layout(raw_layout)
         layout = mapped if raw_layout and mapped in ALL_LAYOUTS else ("cover" if index == 0 else "agenda")
 
-    bullets = [str(b).strip() for b in (slide.get("bullets") or []) if str(b).strip()]
+    raw_bullets = slide.get("bullets") or slide.get("points") or slide.get("items") or []
+    bullets = [str(b).strip() for b in raw_bullets if str(b).strip()]
+    left_title = str(slide.get("left_title") or "").strip()
+    right_title = str(slide.get("right_title") or "").strip()
     left_bullets = [str(b).strip() for b in (slide.get("left_bullets") or []) if str(b).strip()]
     right_bullets = [str(b).strip() for b in (slide.get("right_bullets") or []) if str(b).strip()]
+    # Chịu biến thể JSON từ Qwen: `left`/`right` dạng object hoặc `columns: [{title, items}, ...]`
+    if isinstance(slide.get("left"), dict):
+        left_title = left_title or str(slide["left"].get("title") or "").strip()
+        if not left_bullets:
+            left_bullets = [str(b).strip() for b in (slide["left"].get("bullets") or slide["left"].get("items") or []) if str(b).strip()]
+    if isinstance(slide.get("right"), dict):
+        right_title = right_title or str(slide["right"].get("title") or "").strip()
+        if not right_bullets:
+            right_bullets = [str(b).strip() for b in (slide["right"].get("bullets") or slide["right"].get("items") or []) if str(b).strip()]
+    if isinstance(slide.get("columns"), list) and len(slide["columns"]) >= 2 and not (left_bullets or right_bullets):
+        c0, c1 = slide["columns"][0], slide["columns"][1]
+        if isinstance(c0, dict):
+            left_title = left_title or str(c0.get("title") or "").strip()
+            left_bullets = [str(b).strip() for b in (c0.get("bullets") or c0.get("items") or c0.get("points") or []) if str(b).strip()]
+        if isinstance(c1, dict):
+            right_title = right_title or str(c1.get("title") or "").strip()
+            right_bullets = [str(b).strip() for b in (c1.get("bullets") or c1.get("items") or c1.get("points") or []) if str(b).strip()]
+    if layout in ("two-col", "comparison") and not left_bullets and not right_bullets and bullets:
+        mid = max(1, (len(bullets) + 1) // 2)
+        left_bullets = bullets[:mid]
+        right_bullets = bullets[mid:]
 
     kpis: list[dict[str, Any]] = []
-    for item in slide.get("kpis") or []:
+    for item in (slide.get("kpis") or slide.get("metrics") or slide.get("stats") or []):
         if not isinstance(item, dict):
             continue
+        raw_val = item.get("value") if item.get("value") is not None else item.get("val")
         kpi_entry: dict[str, Any] = {
-            "label": str(item.get("label") or "Chỉ số").strip(),
-            "value": str(item.get("value") if item.get("value") is not None else "—").strip(),
+            "label": str(item.get("label") or item.get("name") or item.get("title") or "Chỉ số").strip(),
+            "value": str(raw_val if raw_val is not None else "—").strip(),
             "unit": str(item.get("unit") or "").strip(),
-            "delta": str(item.get("delta") or "").strip(),
-            "rag": _normalize_rag(item.get("rag")),
+            "delta": str(item.get("delta") or item.get("change") or "").strip(),
+            "rag": _normalize_rag(item.get("rag") or item.get("status")),
         }
-        if item.get("target"):
-            kpi_entry["target"] = str(item["target"]).strip()
-        if item.get("reason"):
-            kpi_entry["reason"] = str(item["reason"]).strip()
+        if item.get("target") or item.get("goal"):
+            kpi_entry["target"] = str(item.get("target") or item.get("goal")).strip()
+        if item.get("reason") or item.get("note") or item.get("detail"):
+            kpi_entry["reason"] = str(item.get("reason") or item.get("note") or item.get("detail")).strip()
         if item.get("progress") is not None:
             kpi_entry["progress"] = max(0.0, min(100.0, _normalize_float(item["progress"])))
-        if isinstance(item.get("sparkline"), list) and item["sparkline"]:
-            kpi_entry["sparkline"] = [_normalize_float(v) for v in item["sparkline"][:12]]
+        raw_spark = item.get("sparkline") or item.get("trend")
+        if isinstance(raw_spark, list) and raw_spark:
+            kpi_entry["sparkline"] = [_normalize_float(v) for v in raw_spark[:12]]
         kpis.append(kpi_entry)
 
     steps_norm: list[dict[str, str]] = []
     for i_st, st in enumerate(slide.get("steps") or [], start=1):
+        if isinstance(st, str) and st.strip():
+            # Chịu biến thể Qwen trả mảng chuỗi cho `steps`
+            parts = re.split(r"\s*[—–\-:]\s*", st.strip(), maxsplit=1)
+            steps_norm.append({
+                "step": f"{i_st:02d}",
+                "title": parts[0].strip()[:60] or f"Bước {i_st}",
+                "detail": (parts[1].strip() if len(parts) > 1 else ""),
+                "rag": "amber",
+            })
+            continue
         if not isinstance(st, dict):
             continue
         st_entry: dict[str, str] = {
-            "step": str(st.get("step") or f"0{i_st}").strip(),
-            "title": str(st.get("title") or f"Bước {i_st}").strip(),
-            "detail": str(st.get("detail") or "").strip(),
-            "rag": _normalize_rag(st.get("rag")),
+            "step": str(st.get("step") or f"{i_st:02d}").strip(),
+            "title": str(st.get("title") or st.get("name") or f"Bước {i_st}").strip(),
+            "detail": str(st.get("detail") or st.get("description") or st.get("desc") or "").strip(),
+            "rag": _normalize_rag(st.get("rag") or st.get("status")),
         }
-        for extra_k in ("input", "output", "duration", "owner"):
-            if st.get(extra_k):
-                st_entry[extra_k] = str(st[extra_k]).strip()
+        for extra_k, aliases in (
+            ("input", ("input",)), ("output", ("output",)),
+            ("duration", ("duration", "time", "sla")), ("owner", ("owner", "lead")),
+        ):
+            val = next((st.get(a) for a in aliases if st.get(a)), None)
+            if val:
+                st_entry[extra_k] = str(val).strip()
         steps_norm.append(st_entry)
 
     milestones_norm: list[dict[str, str]] = []
     for i_ms, ms in enumerate((slide.get("milestones") or [])[:5], start=1):
+        if isinstance(ms, str) and ms.strip():
+            parts = re.split(r"\s*[—–\-:]\s*", ms.strip(), maxsplit=2)
+            milestones_norm.append({
+                "date": parts[0].strip()[:24] if len(parts) >= 2 else f"Mốc {i_ms}",
+                "title": (parts[1].strip() if len(parts) >= 2 else parts[0].strip())[:60],
+                "detail": parts[2].strip() if len(parts) >= 3 else "",
+                "rag": "amber",
+            })
+            continue
         if not isinstance(ms, dict):
             continue
         milestones_norm.append(
             {
-                "date": str(ms.get("date") or f"Mốc {i_ms}").strip(),
-                "title": str(ms.get("title") or f"Giai đoạn {i_ms}").strip(),
-                "detail": str(ms.get("detail") or "").strip(),
-                "rag": _normalize_rag(ms.get("rag")),
+                "date": str(ms.get("date") or ms.get("time") or ms.get("phase") or ms.get("when") or f"Mốc {i_ms}").strip(),
+                "title": str(ms.get("title") or ms.get("name") or f"Giai đoạn {i_ms}").strip(),
+                "detail": str(ms.get("detail") or ms.get("description") or "").strip(),
+                "rag": _normalize_rag(ms.get("rag") or ms.get("status")),
             }
         )
 
     table_norm: Optional[dict[str, Any]] = None
     raw_table = slide.get("table")
+    if not isinstance(raw_table, dict) and (slide.get("headers") or slide.get("columns") or slide.get("rows")):
+        raw_table = {
+            "headers": slide.get("headers") or slide.get("columns") or [],
+            "rows": slide.get("rows") or [],
+            "highlight_rows": slide.get("highlight_rows") or [],
+        }
     if isinstance(raw_table, dict):
-        headers = [str(h).strip() for h in (raw_table.get("headers") or []) if str(h).strip()]
-        rows_raw = raw_table.get("rows") or []
+        headers = [str(h).strip() for h in (raw_table.get("headers") or raw_table.get("columns") or raw_table.get("cols") or []) if str(h).strip()]
+        rows_raw = raw_table.get("rows") or raw_table.get("data") or raw_table.get("items") or []
         norm_rows: list[list[str]] = []
+        if not headers and rows_raw and isinstance(rows_raw[0], dict):
+            headers = [str(k).strip() for k in list(rows_raw[0].keys())[:8]]
         col_count = len(headers)
         for row in rows_raw:
-            if not isinstance(row, list):
+            if isinstance(row, dict) and headers:
+                vals = [str(row.get(h) if row.get(h) is not None else "").strip() for h in headers]
+            elif isinstance(row, list):
+                vals = [str(c if c is not None else "").strip() for c in row]
+            else:
                 continue
-            vals = [str(c if c is not None else "").strip() for c in row]
             if col_count == 0 and vals:
                 col_count = len(vals)
                 headers = [f"Cột {i + 1}" for i in range(col_count)]
@@ -388,17 +457,34 @@ def normalize_slide(slide: dict[str, Any], index: int = 0) -> dict[str, Any]:
                 table_norm["highlight_cols"] = [int(i) for i in raw_table["highlight_cols"] if isinstance(i, int) and i >= 0]
 
     chart_norm: Optional[dict[str, Any]] = None
-    raw_chart = slide.get("chart")
+    raw_chart = slide.get("chart") if isinstance(slide.get("chart"), dict) else (
+        slide.get("chart_data") if isinstance(slide.get("chart_data"), dict) else None
+    )
     if isinstance(raw_chart, dict):
-        ctype = str(raw_chart.get("type") or "column").strip().lower()
-        if ctype not in ("column", "line", "pie"):
-            ctype = "column"
-        categories = [str(c).strip() for c in (raw_chart.get("categories") or []) if str(c).strip()]
+        raw_ctype = str(raw_chart.get("type") or "column").strip().lower()
+        ctype_map = {
+            "column": "column", "vertical_bar": "column", "col": "column",
+            "bar": "bar", "horizontal_bar": "bar", "ranked_bar": "bar",
+            "line": "line", "area": "line", "trend": "line",
+            "pie": "pie", "donut": "pie", "doughnut": "pie",
+        }
+        ctype = ctype_map.get(raw_ctype, "column")
+        categories = [str(c).strip() for c in (raw_chart.get("categories") or raw_chart.get("labels") or raw_chart.get("x_labels") or raw_chart.get("x") or []) if str(c).strip()]
         series_list: list[dict[str, Any]] = []
-        for s in raw_chart.get("series") or []:
+        raw_series = raw_chart.get("series") or raw_chart.get("datasets") or []
+        if not raw_series and isinstance(raw_chart.get("data"), list) and raw_chart["data"]:
+            if isinstance(raw_chart["data"][0], dict):
+                categories = categories or [str(it.get("label") or it.get("name") or it.get("category") or f"M{i+1}").strip()
+                                            for i, it in enumerate(raw_chart["data"]) if isinstance(it, dict)]
+                raw_series = [{"name": str(raw_chart.get("unit") or raw_chart.get("title") or "Giá trị"),
+                               "values": [it.get("value") if it.get("value") is not None else it.get("y", 0)
+                                          for it in raw_chart["data"] if isinstance(it, dict)]}]
+            else:
+                raw_series = [{"name": str(raw_chart.get("title") or "Giá trị"), "values": raw_chart["data"]}]
+        for s in raw_series:
             if not isinstance(s, dict):
                 continue
-            raw_vals = s.get("values") or []
+            raw_vals = s.get("values") if s.get("values") is not None else (s.get("data") if s.get("data") is not None else s.get("y"))
             if not isinstance(raw_vals, list):
                 continue
             vals = [_normalize_float(v) for v in raw_vals]
@@ -406,7 +492,7 @@ def normalize_slide(slide: dict[str, Any], index: int = 0) -> dict[str, Any]:
                 vals = [abs(v) for v in vals]
             series_list.append(
                 {
-                    "name": str(s.get("name") or "Chuỗi").strip(),
+                    "name": str(s.get("name") or s.get("label") or "Chuỗi").strip(),
                     "values": vals,
                 }
             )
@@ -429,25 +515,42 @@ def normalize_slide(slide: dict[str, Any], index: int = 0) -> dict[str, Any]:
                 chart_norm["unit"] = str(raw_chart["unit"]).strip()
             if raw_chart.get("annotation"):
                 chart_norm["annotation"] = str(raw_chart["annotation"]).strip()
-            if raw_chart.get("target_value") is not None:
-                chart_norm["target_value"] = _normalize_float(raw_chart["target_value"])
+            raw_target = raw_chart.get("target_value") if raw_chart.get("target_value") is not None else raw_chart.get("target")
+            if raw_target is not None:
+                chart_norm["target_value"] = _normalize_float(raw_target)
             if raw_chart.get("target_label"):
                 chart_norm["target_label"] = str(raw_chart["target_label"]).strip()
 
     risks: list[dict[str, str]] = []
-    for r in (slide.get("risks") or [])[:7]:
+    for r in (slide.get("risks") or slide.get("mitigations") or [])[:7]:
         if not isinstance(r, dict):
             continue
         risks.append(
             {
-                "risk": str(r.get("risk") or "").strip(),
-                "impact": str(r.get("impact") or "").strip(),
-                "rag": _normalize_rag(r.get("rag")),
-                "action": str(r.get("action") or "").strip(),
+                "risk": str(r.get("risk") or r.get("title") or r.get("issue") or "").strip(),
+                "impact": str(r.get("impact") or r.get("effect") or "").strip(),
+                "rag": _normalize_rag(r.get("rag") or r.get("severity") or r.get("level")),
+                "action": str(r.get("action") or r.get("mitigation") or "").strip(),
                 "owner": str(r.get("owner") or "chưa có dữ liệu").strip(),
-                "deadline": str(r.get("deadline") or "chưa có dữ liệu").strip(),
+                "deadline": str(r.get("deadline") or r.get("due") or "chưa có dữ liệu").strip(),
             }
         )
+    if not risks and layout == "risk-action" and isinstance(table_norm, dict) and table_norm.get("rows"):
+        for row in table_norm["rows"][:6]:
+            padded = list(row) + [""] * max(0, 6 - len(row))
+            risks.append({
+                "risk": padded[0], "impact": padded[1], "rag": _normalize_rag(padded[2]),
+                "action": padded[3], "owner": padded[4] or "chưa có dữ liệu",
+                "deadline": padded[5] or "chưa có dữ liệu",
+            })
+
+    if layout == "conclusion" and not bullets:
+        alt_recs = slide.get("recommendations") or slide.get("actions") or slide.get("decisions") or []
+        bullets = [str(x).strip() for x in alt_recs if str(x).strip()][:5]
+
+    concl_val = str(slide.get("conclusion") or "").strip()
+    if layout == "conclusion" and not concl_val and bullets:
+        concl_val = bullets[0]
 
     code_block_norm: Optional[dict[str, Any]] = None
     raw_cb = slide.get("code_block")
@@ -479,11 +582,11 @@ def normalize_slide(slide: dict[str, Any], index: int = 0) -> dict[str, Any]:
         "layout": layout,
         "variant": str(slide.get("variant") or "").strip(),
         "title": str(slide.get("title") or f"Slide {index + 1}").strip(),
-        "conclusion": str(slide.get("conclusion") or "").strip(),
+        "conclusion": concl_val,
         "bullets": bullets,
-        "left_title": str(slide.get("left_title") or "").strip(),
+        "left_title": left_title,
         "left_bullets": left_bullets,
-        "right_title": str(slide.get("right_title") or "").strip(),
+        "right_title": right_title,
         "right_bullets": right_bullets,
         "kpis": kpis,
         "steps": steps_norm,
@@ -511,9 +614,23 @@ def normalize_slide(slide: dict[str, Any], index: int = 0) -> dict[str, Any]:
         result["images_count"] = int(slide.get("images_count") or 0)
     if isinstance(slide.get("boxes"), list):
         result["boxes"] = copy.deepcopy(slide["boxes"])
-    # Đồ họa nâng cao: giữ nguyên bản vẽ cấu trúc + hiệu ứng qua mọi bước chuẩn hóa.
+    # Đồ họa nâng cao: giữ nguyên bản vẽ cấu trúc + chịu biến thể key Qwen (blocks/links/stages).
     if isinstance(slide.get("graphic_spec"), dict):
-        result["graphic_spec"] = copy.deepcopy(slide["graphic_spec"])
+        gs = copy.deepcopy(slide["graphic_spec"])
+        kind_s = str(gs.get("kind") or "").lower()
+        if kind_s != "optical_system" and not gs.get("nodes"):
+            for alt_nk in ("blocks", "items", "components"):
+                if isinstance(gs.get(alt_nk), list) and gs[alt_nk] and kind_s not in ("donut_infographic", "bar_infographic", "timeline_graphic"):
+                    gs["nodes"] = gs[alt_nk]
+                    break
+        if not gs.get("edges"):
+            for alt_ek in ("links", "connections", "flows"):
+                if isinstance(gs.get(alt_ek), list) and gs[alt_ek]:
+                    gs["edges"] = gs[alt_ek]
+                    break
+        if not gs.get("steps") and isinstance(gs.get("stages"), list):
+            gs["steps"] = gs["stages"]
+        result["graphic_spec"] = gs
     # Template-first: đóng băng freeform — primitive `graphics` từ model bị
     # loại; khối người dùng tự thêm (scene_added/overrides) giữ nguyên.
     for _k in ("icon_id", "asset_id", "role"):
@@ -1511,19 +1628,56 @@ async def run_pipeline(
             if combined_user_prompt
             else ""
         )
+        # Chống nhiễm dữ liệu mẫu mặc định: khi user đã nhập prompt riêng và title/objective
+        # vẫn là chuỗi khởi tạo mặc định ("Xưởng A / Tổng hợp OEE"), tuyệt đối không bơm vào prompt!
+        _stale_titles = {
+            "báo cáo hiệu suất vận hành xưởng a",
+            "báo cáo sản xuất — khung mẫu",
+        }
+        _stale_objs = {
+            "tổng hợp oee, phân tích nguyên nhân dừng máy và đề xuất kế hoạch cải tiến dây chuyền",
+        }
+        eff_title = title
+        eff_objective = objective
+        if combined_user_prompt:
+            if (eff_title or "").strip().lower() in _stale_titles:
+                eff_title = brief.get("topic") or ""
+            if (eff_objective or "").strip().lower() in _stale_objs:
+                eff_objective = ""
+        prompt_domain = detect_domain(combined_user_prompt) if combined_user_prompt else ""
+        _tpl_domain_match = (
+            not combined_user_prompt
+            or (template_id == "production" and prompt_domain == "production")
+            or (template_id == "quality" and prompt_domain == "quality")
+            or (template_id == "maintenance" and prompt_domain == "maintenance")
+            or (template_id == "progress" and prompt_domain == "project")
+            or (template_id == "architecture_review" and prompt_domain in ("code", "ai"))
+            or (template_id == "technical" and prompt_domain in ("optical", "quality", "maintenance", "code", "ai"))
+            or (template_id in ("executive", "audit_incident", "feasibility") and prompt_domain == "generic")
+        )
+        if _tpl_domain_match:
+            tpl_block = (
+                f"Loại mẫu: {tpl['name']} ({tpl['id']})\n"
+                f"Hướng dẫn mẫu: {tpl['prompt_guidance']}\n"
+                f"KPI gợi ý: {', '.join(tpl['suggested_kpis'])}\n"
+            )
+        else:
+            tpl_block = (
+                "Chế độ tự thích ứng theo BRIEF TỐI CAO: tự chọn cấu trúc, chỉ số và sơ đồ đúng lĩnh vực "
+                "của prompt người dùng (KHÔNG dùng khung OEE/nhà máy mặc định).\n"
+            )
+        eff_audience = brief.get("audience") or audience or "Ban Giám đốc & Quản lý vận hành"
         mode_header = (
             (brief_text + "\n\n" if brief_text else "")
             + f"=== {mode_label} (Tối ưu: {opt_mode} | Sáng tạo: {crea['label']}) ===\n"
-            f"Loại mẫu: {tpl['name']} ({tpl['id']})\n"
-            f"Hướng dẫn mẫu: {tpl['prompt_guidance']}\n"
-            f"KPI gợi ý: {', '.join(tpl['suggested_kpis'])}\n"
-            f"Tiêu đề mong muốn: {title or '(đề xuất tiêu đề công nghiệp phù hợp)'}\n"
-            f"Mục tiêu báo cáo: {objective or 'Trình bày hiện trạng, phân tích số liệu và kế hoạch hành động'}\n"
-            f"Đối tượng đọc: {audience or 'Ban Giám đốc & Quản lý vận hành'}{tone_line}\n"
-            f"Số slide mục tiêu: {slide_count}\n"
-            f"Theme mục tiêu: {resolved_theme['id']}\n"
-            f"Bố cục hợp lệ: {', '.join(ALL_LAYOUTS)}"
-            f"{source_roles_summary}{mode_rule}{user_directive_block}\n"
+            + tpl_block
+            + f"Tiêu đề mong muốn: {eff_title or '(đề xuất tiêu đề đúng trọng tâm prompt)'}\n"
+            + f"Mục tiêu báo cáo: {eff_objective or 'Bám đúng yêu cầu và mục tiêu trong BRIEF TỐI CAO'}\n"
+            + f"Đối tượng đọc: {eff_audience}{tone_line}\n"
+            + f"Số slide mục tiêu: {slide_count}\n"
+            + f"Theme mục tiêu: {resolved_theme['id']}\n"
+            + f"Bố cục hợp lệ: {', '.join(ALL_LAYOUTS)}"
+            + f"{source_roles_summary}{mode_rule}{user_directive_block}\n"
         )
 
     before_initial_plan = copy.deepcopy(existing_slide_plan) if is_edit_mode else None
@@ -1783,14 +1937,32 @@ async def run_pipeline(
         def _on_step_retry(info: dict[str, Any]) -> None:
             retry_notes.append(str(info.get("message") or ""))
 
-        # --- Live view realtime: phát từng slide/khối ngay khi stream về ---
+        # --- Live view realtime: phát từng slide/khối + suy luận ngay khi stream về ---
         _live_extractor = SlideStreamExtractor()
-        _live_state = {"slides": 0, "chars": 0, "last_partial": 0.0, "prev": {}}
+        _live_state: dict[str, Any] = {
+            "slides": 0, "chars": 0, "reasoning_chars": 0, "last_partial": 0.0,
+            "prev": {}, "prev_layouts": [], "section_no": 0, "text_buf": "",
+        }
         _loop = asyncio.get_running_loop()
 
         def _schedule(event_type: str, payload: dict[str, Any]) -> None:
             if emit_cb is not None:
                 _loop.create_task(_emit(emit_cb, event_type, payload))
+
+        def _on_reasoning_live(piece: str) -> None:
+            _live_state["reasoning_chars"] += len(piece or "")
+            now = _loop.time()
+            if now - _live_state["last_partial"] >= 0.25:
+                _live_state["last_partial"] = now
+                _schedule("live_partial", {
+                    "step": step,
+                    "slide_index": _live_state["slides"] if step == "designer" else -1,
+                    "total_slides": target_slides_n,
+                    "thinking": True,
+                    "reasoning_chars": _live_state["reasoning_chars"],
+                    "chars": _live_state["chars"],
+                    "blocks": [],
+                })
 
         def _on_live_chunk(chunk: str) -> None:
             _live_state["chars"] += len(chunk or "")
@@ -1800,8 +1972,16 @@ async def run_pipeline(
                     idx = _live_state["slides"]
                     _live_state["slides"] += 1
                     norm = normalize_slide(raw_slide, idx)
-                    norm, _tf = apply_template_first([norm])
-                    slide_obj = norm[0]
+                    if str(norm.get("layout") or "").lower() == "section":
+                        _live_state["section_no"] += 1
+                    slide_obj, _tf = apply_template_first_single(
+                        norm,
+                        index=idx,
+                        total=max(target_slides_n, idx + 1),
+                        prev_layouts=_live_state["prev_layouts"],
+                        section_no=_live_state["section_no"] or 1,
+                    )
+                    _live_state["prev_layouts"].append(str(slide_obj.get("layout") or ""))
                     blocks = changed_blocks(_live_state["prev"].get(idx), slide_obj)
                     _live_state["prev"][idx] = slide_obj
                     _schedule("slide_progress", {
@@ -1814,18 +1994,26 @@ async def run_pipeline(
                     })
                 partial = got.get("partial") or {}
                 now = _loop.time()
-                if partial.get("blocks") and now - _live_state["last_partial"] >= 0.15:
+                if (partial.get("blocks") or partial.get("title")) and now - _live_state["last_partial"] >= 0.14:
                     _live_state["last_partial"] = now
                     _schedule("live_partial", {
                         "step": step, "total_slides": target_slides_n, **partial})
             else:
+                _live_state["text_buf"] += (chunk or "")
                 now = _loop.time()
-                if now - _live_state["last_partial"] >= 0.25:
+                if now - _live_state["last_partial"] >= 0.22:
                     _live_state["last_partial"] = now
+                    headlines = extract_stream_headlines(_live_state["text_buf"], limit=8)
+                    tail_preview = re.sub(r"\s+", " ", _live_state["text_buf"][-220:]).strip()
                     _schedule("live_partial", {
                         "step": step, "slide_index": -1,
                         "total_slides": target_slides_n,
-                        "chars": _live_state["chars"], "blocks": []})
+                        "chars": _live_state["chars"],
+                        "reasoning_chars": _live_state["reasoning_chars"],
+                        "draft_titles": headlines,
+                        "stage_preview": tail_preview,
+                        "blocks": [],
+                    })
 
         try:
             if step == "writer" and target_slides_n > 4:
@@ -1851,6 +2039,7 @@ async def run_pipeline(
                             max_tokens=max(4096, step_max_tokens * (_b - _a + 1) // max(1, target_slides_n)),
                             response_format=response_format, stream=True,
                             on_chunk=_on_live_chunk,
+                            on_reasoning_chunk=_on_reasoning_live,
                             on_retry=_on_step_retry, cancel_event=cancel_event,
                             budget_guard=tracker.make_guard(step, extra_spent_fn=lambda: int(_usage.get("total_tokens") or 0)),
                             log_feature=feature_key, log_step=step)
@@ -1886,6 +2075,7 @@ async def run_pipeline(
                     response_format=response_format,
                     stream=True if step in ("designer", "writer", "planner") else use_streaming,
                     on_chunk=_on_live_chunk,
+                    on_reasoning_chunk=_on_reasoning_live,
                     on_retry=_on_step_retry,
                     budget_guard=tracker.make_guard(step),
                     cancel_event=cancel_event,
@@ -2009,7 +2199,7 @@ async def run_pipeline(
             before_plan = copy.deepcopy(slide_plan)
             normalized = normalize_slide_plan(
                 parsed_plan,
-                default_title=title or tpl["name"],
+                default_title=(brief.get("topic") if combined_user_prompt else "") or title or tpl["name"],
                 default_theme=resolved_theme,
                 creativity=creativity_level,
             )
@@ -2139,6 +2329,7 @@ async def run_pipeline(
                 await _emit(emit_cb, "log", {"step": "code_qc", "message": code_qc_report["summary"]})
 
             total_built = len(normalized.get("slides") or [])
+            streamed_prev = _live_state.get("prev") or {}
             for idx, s in enumerate(normalized.get("slides") or []):
                 _check_cancel(cancel_event)
                 slide_sk = resolve_skills_for_slide(
@@ -2148,20 +2339,32 @@ async def run_pipeline(
                     user_skills_dir=user_skills_dir,
                 )
                 slide_summary = _summarize_slide_for_live_log(s, idx, total_built)
-                await _emit(
-                    emit_cb,
-                    "slide_progress",
-                    {
-                        "step": "designer",
-                        "slide_index": idx,
-                        "total_slides": total_built,
-                        "slide": s,
-                        "edited": bool(s.get("edited", True)),
-                        "skill_id": slide_sk["content_skill_id"],
-                        "skill_label": slide_sk["display_label"],
-                        "summary": slide_summary,
-                    },
+                prev_emitted = streamed_prev.get(idx)
+                # Tránh phát lại hàng loạt slide đã lên live realtime nếu nội dung không đổi sau QC
+                should_emit_live = (
+                    not streamed_prev
+                    or prev_emitted is None
+                    or prev_emitted.get("layout") != s.get("layout")
+                    or prev_emitted.get("title") != s.get("title")
+                    or prev_emitted.get("conclusion") != s.get("conclusion")
+                    or prev_emitted.get("variant") != s.get("variant")
                 )
+                if should_emit_live:
+                    await _emit(
+                        emit_cb,
+                        "slide_progress",
+                        {
+                            "step": "designer",
+                            "slide_index": idx,
+                            "total_slides": total_built,
+                            "slide": s,
+                            "edited": bool(s.get("edited", True)),
+                            "skill_id": slide_sk["content_skill_id"],
+                            "skill_label": slide_sk["display_label"],
+                            "summary": slide_summary,
+                        },
+                    )
+                    await asyncio.sleep(max(0.0, float(slide_progress_delay or 0.0)))
                 await _emit(
                     emit_cb,
                     "log",
@@ -2180,7 +2383,6 @@ async def run_pipeline(
                     proxy_url=client.proxy_url,
                     extra_headers=client.extra_headers,
                 )
-                await asyncio.sleep(max(0.0, float(slide_progress_delay or 0.0)))
 
             diff_items = compute_plan_diff(before_plan, normalized)
             slide_plan = normalized
@@ -2316,21 +2518,37 @@ async def run_pipeline(
                 },
             )
 
-    # --- Vòng tự phản biện bù model yếu: chấm tất định từng slide (0 token),
-    # chỉ slide yếu mới gọi AI viết lại đúng slide đó, tối đa 2 vòng; ứng viên
-    # chỉ được nhận khi điểm cải thiện thật.
+    # --- Vòng tự phản biện + phản hồi hình học thực tế (cầu nối sáng tạo Qwen):
+    # app biên dịch scene thật (0 token), chấm cả nội dung lẫn hình học/thẩm mỹ;
+    # chỉ slide yếu mới gọi AI viết lại đúng slide đó kèm bản đồ scene để Qwen "nhìn thấy" bố cục.
     critique_rounds: list[dict[str, Any]] = []
     if isinstance(slide_plan, dict) and slide_plan.get("slides") and "designer" in requested_steps and opt_mode != "economy":
+        from app.graphics import compile_scene as _compile_scene_qc
         _domain = detect_domain((brief.get("topic") or "") + " " + combined_user_prompt)
         _rounds_cap = MAX_CRITIQUE_ROUNDS
         for _round in range(1, _rounds_cap + 1):
+            _slides_cur = slide_plan.get("slides") or []
+            _scenes_cur = [
+                _compile_scene_qc(s, resolved_theme, number=i + 1, total=len(_slides_cur))
+                for i, s in enumerate(_slides_cur)
+            ]
             _verdicts = score_deck(slide_plan, brief)
+            for _v, _sc in zip(_verdicts, _scenes_cur):
+                _sc_issues = (_sc.get("qc") or {}).get("issues") or []
+                _aes_score = int((_sc.get("aesthetic") or {}).get("score", 100))
+                if _sc_issues:
+                    _v["issues"].append("hình học scene: " + "; ".join(_sc_issues[:2]))
+                    _v["score"] = max(0, _v["score"] - min(18, 6 * len(_sc_issues)))
+                elif _aes_score < 78:
+                    _v["issues"].append(f"thẩm mỹ scene thấp ({_aes_score}/100)")
+                    _v["score"] = max(0, _v["score"] - 8)
+                _v["weak"] = bool(_v.get("hard_issues")) or _v["score"] < 75
             _weak = [v for v in _verdicts if v["weak"]
                      and (not is_edit_mode or v["index"] in selected_indices)]
             _scores = ", ".join(f"S{v['index'] + 1}:{v['score']}" for v in _verdicts)
             await _emit(emit_cb, "log", {"step": "self_critique",
-                        "message": f"Chấm từng slide vòng {_round}: {_scores}"
-                                   + (f" — {len(_weak)} slide yếu cần viết lại." if _weak else " — đạt, không gọi AI sửa.")})
+                        "message": f"Chấm từng slide + hình học vòng {_round}: {_scores}"
+                                   + (f" — {len(_weak)} slide yếu cần tinh chỉnh." if _weak else " — đạt, không gọi AI sửa.")})
             log_ai_event(feature=feature_key, step=f"self_critique_r{_round}", model=model,
                          status="ok", summary=f"Điểm từng slide vòng {_round}: {_scores}",
                          api_key=client.api_key, proxy_url=client.proxy_url,
@@ -2351,12 +2569,17 @@ async def run_pipeline(
                     continue
                 _neighbors = [str(_slides_now[j].get("title") or "")
                               for j in (_idx - 1, _idx + 1) if 0 <= j < len(_slides_now)]
+                _scene_fb = scene_feedback_for_model(
+                    [_slides_now[_idx]],
+                    [_scenes_cur[_idx]] if _idx < len(_scenes_cur) else None,
+                )
                 _prompt = build_slide_repair_prompt(
                     slide=_slides_now[_idx], verdict=_v, brief_text=brief_text,
                     domain=_domain, neighbor_titles=_neighbors,
                     source_excerpt=source_block if prepared_reference_text else "",
                     facts=extract_atomic_facts(source_block) if prepared_reference_text else None,
-                    must_missing=_must_missing)
+                    must_missing=_must_missing,
+                    scene_feedback=_scene_fb)
                 try:
                     _est = tracker.check_before_call(
                         f"critique_r{_round}", _prompt,
@@ -2364,7 +2587,7 @@ async def run_pipeline(
                             "repair", count=1, user_cap=effective_max_tokens,
                             reasoning_effort=client.reasoning_effort))
                     _res = await client.chat_completion(
-                        messages=[{"role": "system", "content": "Bạn viết lại đúng một slide theo schema chặt. Chỉ trả JSON."},
+                        messages=[{"role": "system", "content": "Bạn viết lại đúng một slide theo schema chặt và phản hồi hình học. Chỉ trả JSON."},
                                   {"role": "user", "content": _prompt}],
                         model=model, temperature=0.15,
                         max_tokens=compute_artifact_max_tokens(
@@ -2393,6 +2616,10 @@ async def run_pipeline(
                     for _slot in ("archetype", "density", "accent_role", "evidence_ids"):
                         if isinstance(_cand_raw, dict) and _cand_raw.get(_slot):
                             _cand[_slot] = _cand_raw[_slot]
+                    _cand, _ = apply_template_first_single(
+                        _cand, index=_idx, total=len(_slides_now),
+                        prev_layouts=[str(x.get("layout") or "") for x in _slides_now[:_idx]],
+                    )
                 except Exception:
                     await _emit(emit_cb, "log", {"step": "self_critique",
                                 "message": f"Slide {_idx + 1} vòng {_round}: ứng viên không đúng schema, giữ bản gốc."})
@@ -2404,6 +2631,11 @@ async def run_pipeline(
                     continue
                 _cand_verdict = score_slide(_cand, brief=brief,
                                             deck_slides=_slides_now, index=_idx)
+                _cand_sc = _compile_scene_qc(_cand, resolved_theme, number=_idx + 1, total=len(_slides_now))
+                _cand_sc_issues = (_cand_sc.get("qc") or {}).get("issues") or []
+                if _cand_sc_issues:
+                    _cand_verdict["issues"].append("hình học scene: " + "; ".join(_cand_sc_issues[:2]))
+                    _cand_verdict["score"] = max(0, _cand_verdict["score"] - min(18, 6 * len(_cand_sc_issues)))
                 if candidate_is_better(_v, _cand_verdict):
                     if "original_slide_index" in _slides_now[_idx]:
                         _cand["original_slide_index"] = _slides_now[_idx]["original_slide_index"]

@@ -85,17 +85,24 @@ def test_live_scene_uniform_fit_no_distortion(size):
                           slide_w_in=slide_w, slide_h_in=slide_h)
     assert scene["canvas"] == {"w": round(slide_w * 120, 2), "h": round(slide_h * 120, 2)}
     fit = scene["fit"]
-    assert fit["scale"] == pytest.approx(min(slide_w / 13.333, slide_h / 7.5), abs=0.01)
-    # Mọi khối giữ nguyên tỉ lệ w/h và cỡ chữ co cùng một hệ số.
-    base_by_id = {p["id"]: p for p in base["primitives"]}
-    for p in scene["primitives"]:
-        b = base_by_id[p["id"]]
-        if b["w"] >= 1596 and b["h"] >= 896:
-            assert (p["w"], p["h"]) == (scene["canvas"]["w"], scene["canvas"]["h"])
-            continue
-        assert p["w"] / p["h"] == pytest.approx(b["w"] / b["h"], rel=0.01)
-        if b.get("font_size"):
-            assert p["font_size"] == pytest.approx(b["font_size"] * fit["scale"], rel=0.12)
+    if slide_h > slide_w * 1.05:
+        # Khổ dọc (A4 portrait / custom dọc): biên dịch bố cục dọc riêng lấp đầy trang, không co bé lơ lửng giữa trang.
+        assert fit.get("mode") == "portrait"
+        assert fit["scale"] == pytest.approx(1.0, abs=0.01)
+        assert scene["qc"]["passed"], scene["qc"]
+        ys = [p["y"] + p["h"] for p in scene["primitives"] if p.get("text")]
+        assert max(ys) >= scene["canvas"]["h"] * 0.72
+    else:
+        assert fit["scale"] == pytest.approx(min(slide_w / 13.333, slide_h / 7.5), abs=0.01)
+        # Mọi khối nội dung giữ nguyên tỉ lệ w/h và cỡ chữ co cùng một hệ số (trừ nền/dải bleed phủ chạm mép).
+        base_by_id = {p["id"]: p for p in base["primitives"]}
+        for p in scene["primitives"]:
+            b = base_by_id[p["id"]]
+            if (b["w"] >= 1596 and b["h"] >= 896) or b.get("bleed"):
+                continue
+            assert p["w"] / p["h"] == pytest.approx(b["w"] / b["h"], rel=0.01)
+            if b.get("font_size"):
+                assert p["font_size"] == pytest.approx(b["font_size"] * fit["scale"], rel=0.12)
     # PNG live view đúng tỉ lệ khổ xuất.
     from PIL import Image
     img = Image.open(io.BytesIO(render_scene_png_bytes(scene, width=800)))

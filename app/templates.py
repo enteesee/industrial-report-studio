@@ -82,7 +82,7 @@ THEME_PRESETS: dict[str, dict[str, Any]] = {
         "accent_secondary": "#1E4D5C",
         "chart_palette": ["#B5381A", "#1E4D5C", "#8A6216", "#2E6B4E", "#6B645C"],
         "font_family": "Calibri",
-        "title_font_family": "Noto Serif",
+        "title_font_family": "Segoe UI",
         "mono_font": "Consolas",
         "base_font_size": 13,
         "title_font_size": 23,

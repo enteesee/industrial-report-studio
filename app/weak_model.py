@@ -314,17 +314,20 @@ def build_slide_repair_prompt(*, slide: dict[str, Any], verdict: dict[str, Any],
                               brief_text: str, domain: str,
                               neighbor_titles: list[str],
                               source_excerpt: str = "", facts: list[dict[str, str]] | None = None,
-                              must_missing: list[str] | None = None) -> str:
-    """Một lượt = một slide = một quyết định. Schema chặt, lựa chọn giới hạn."""
+                              must_missing: list[str] | None = None,
+                              scene_feedback: str = "") -> str:
+    """Một lượt = một slide = một quyết định. Schema chặt + phản hồi hình học thực tế."""
     problems = verdict.get("hard_issues", []) + verdict.get("issues", [])
     lines = [
-        "NHIỆM VỤ DUY NHẤT: viết lại đúng MỘT slide dưới đây cho hết các lỗi đã chấm. "
+        "NHIỆM VỤ DUY NHẤT: viết lại đúng MỘT slide dưới đây cho hết các lỗi nội dung và hình học đã chấm. "
         "Không đổi số slide, không viết slide khác.",
         brief_text,
         few_shot_block(domain),
         f"ĐIỂM HIỆN TẠI: {verdict.get('score')}/100. LỖI PHẢI SỬA: "
         + ("; ".join(problems) if problems else "nội dung còn chung chung"),
     ]
+    if scene_feedback:
+        lines.append(scene_feedback)
     if must_missing:
         lines.append("Yêu cầu brief còn thiếu trong deck (đưa vào slide này nếu hợp nội dung): "
                      + "; ".join(must_missing))
@@ -337,16 +340,17 @@ def build_slide_repair_prompt(*, slide: dict[str, Any], verdict: dict[str, Any],
                      + source_excerpt.strip()[:1600])
     lines.append(
         "SCHEMA BẮT BUỘC — trả DUY NHẤT JSON Patch {\"patch\": {...}} CHỈ chứa "
-        "field cần sửa trong: layout, archetype, density, accent_role, title, "
-        "conclusion, bullets (tối đa 5), notes, evidence_ids; thêm kpis/rows/chart/"
-        "graphic_spec/steps/code CHỈ khi layout cần. "
+        "field cần sửa trong: layout, archetype, density, accent_role, visual_intent, "
+        "icon_id, asset_id, title, conclusion, bullets (tối đa 5), left_title, left_bullets, "
+        "right_title, right_bullets, notes, evidence_ids; thêm kpis/table/chart/"
+        "graphic_spec/steps/milestones/code_block CHỈ khi layout cần. "
         f"archetype chỉ chọn: {', '.join(ARCHETYPES)} (không lặp slide kề); "
         f"density: {', '.join(DENSITIES)}; accent_role: {', '.join(ACCENT_ROLES)}. "
         f"layout chỉ được chọn trong: {', '.join(allowed_layouts_for(slide))}. "
         "title là kết luận cụ thể có đối tượng/số; conclusion một câu có số hoặc "
         "đối tượng cụ thể + nguyên nhân/hệ quả; cấm chữ mẫu chung chung. "
         "TUYỆT ĐỐI không tọa độ/kích thước/màu/font, không `graphics` primitive — "
-        "bạn chỉ quyết nội dung và dạng, app lo bố cục/hình học.")
+        "bạn quyết nội dung và ý đồ bố cục (`visual_intent`), app lo hình học.")
     import json as _json
     lines.append("SLIDE HIỆN TẠI:\n" + _json.dumps(slide, ensure_ascii=False)[:3000])
     return "\n\n".join(x for x in lines if x)

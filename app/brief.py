@@ -21,6 +21,34 @@ _STYLE_WORDS = ("tối giản", "hiện đại", "kỹ thuật", "điều hành"
                 "phá cách", "ấn tượng", "trang trọng", "thực tế", "chi tiết",
                 "ít chữ", "nhiều hình", "sơ đồ", "biểu đồ", "số liệu")
 
+_VISUAL_HINTS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("chart", ("biểu đồ", "đồ thị", "chart", "bar chart", "line chart", "xu hướng theo")),
+    ("table", ("bảng số liệu", "bảng so sánh", "bảng tổng hợp", "table", "ma trận")),
+    ("diagram", ("sơ đồ", "kiến trúc", "luồng xử lý", "diagram", "flowchart", "sequence", "erd")),
+    ("timeline", ("lộ trình", "timeline", "gantt", "các mốc", "tiến độ theo tuần", "tiến độ theo tháng")),
+    ("process", ("quy trình", "các bước", "workflow", "process")),
+    ("kpi", ("kpi", "chỉ số cốt lõi", "chỉ số chính", "scorecard")),
+    ("comparison", ("so sánh", "trước và sau", "trước/sau", "phương án a", "vs ")),
+    ("code", ("mã nguồn", "đoạn code", "hàm ", "api ", "plc")),
+)
+
+_THEME_HINTS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("technical-blueprint", ("blueprint", "bản vẽ cad", "bản vẽ kỹ thuật")),
+    ("swiss-industrial", ("swiss", "tối giản trắng đen", "lưới swiss")),
+    ("modern-glass", ("glass", "kính mờ", "hiện đại tối")),
+    ("duotone-manufacturing", ("duotone", "in ấn xưởng")),
+    ("data-journalism-dark", ("nền tối", "chủ đề tối", "dark theme", "dark mode", "bloomberg")),
+    ("editorial-executive", ("editorial", "tạp chí", "nền sáng", "light theme")),
+)
+
+_PRESERVED_VARIANTS = frozenset({
+    "editorial", "cards", "symmetric", "asymmetric_60_40", "asymmetric_40_60",
+    "hero_split", "hero_stat_3", "cards_4", "strip_compact",
+    "focus_chart", "evidence_rail", "split_right_notes", "full_width_bottom_notes",
+    "numbered_rows", "decision_block", "horizon_7_14_30",
+    "compact_dense", "highlighted_status", "breathing", "bold_panel",
+})
+
 
 def _clean(s: str) -> str:
     return re.sub(r"\s+", " ", (s or "")).strip(" .;,-\"“”«»")
@@ -60,6 +88,31 @@ def extract_brief(prompt: str, *, title: str = "", objective: str = "",
     styles = [w for w in _STYLE_WORDS if w in low]
     if tone and tone.strip().lower() not in styles:
         styles.append(tone.strip().lower())
+    language = "vi"
+    if re.search(r"song ngữ|bilingual|việt\s*[-–/]\s*anh|anh\s*[-–/]\s*việt", low):
+        language = "bilingual"
+    elif re.search(r"bằng tiếng anh|viết tiếng anh|in english|english deck|english report", low):
+        language = "en"
+    requested_visuals: list[str] = []
+    for vkey, kws in _VISUAL_HINTS:
+        if any(kw in low for kw in kws):
+            # Không đưa vào yêu cầu nếu ngay trước nó là phủ định ("không dùng bảng")
+            neg = any(re.search(rf"(?:không|đừng|cấm|tránh)\s+(?:dùng\s+|vẽ\s+|tạo\s+|có\s+)?{re.escape(kw)}", low) for kw in kws)
+            if not neg and vkey not in requested_visuals:
+                requested_visuals.append(vkey)
+    theme_hint = ""
+    for tid, kws in _THEME_HINTS:
+        if any(kw in low for kw in kws):
+            theme_hint = tid
+            break
+    inferred_audience = _clean(audience)
+    m_aud = re.search(
+        r"(?:trình bày\s+cho|gửi|dành cho|báo cáo\s+cho|cho)\s+"
+        r"(ban giám đốc|lãnh đạo|khách hàng|đội kỹ thuật|kỹ sư|nhà đầu tư|hội đồng quản trị|quản lý vận hành|nhân sự mới)",
+        low,
+    )
+    if m_aud:
+        inferred_audience = m_aud.group(1).strip()
     # Chủ đề: câu đầu prompt hoặc tiêu đề/mục tiêu cấu hình.
     topic = _clean(re.split(r"[.;\n]", text)[0]) if text else ""
     if len(topic) > 140:
@@ -68,8 +121,11 @@ def extract_brief(prompt: str, *, title: str = "", objective: str = "",
         "raw_prompt": text,
         "topic": topic or _clean(title) or _clean(objective),
         "objective": _clean(objective),
-        "audience": _clean(audience),
+        "audience": inferred_audience,
         "slide_count": slide_count,
+        "language": language,
+        "requested_visuals": requested_visuals[:6],
+        "theme_hint": theme_hint,
         "style": styles[:6],
         "must_include": must[:10],
         "forbidden": forbidden[:10],
@@ -84,11 +140,17 @@ def brief_block(brief: dict[str, Any]) -> str:
     if brief.get("raw_prompt"):
         lines.append(f"Prompt gốc nguyên văn: {brief['raw_prompt']}")
     if brief.get("topic"):
-        lines.append(f"Chủ đề phải bám: {brief['topic']}")
+        lines.append(f"Chủ đề phải bám 100%: {brief['topic']}")
     if brief.get("audience"):
         lines.append(f"Đối tượng đọc: {brief['audience']} — chọn độ sâu/ngôn ngữ cho đúng người này.")
     if brief.get("slide_count"):
-        lines.append(f"Số slide bắt buộc: {brief['slide_count']}.")
+        lines.append(f"Số slide bắt buộc: ĐÚNG {brief['slide_count']} slide.")
+    if brief.get("language") == "en":
+        lines.append("Ngôn ngữ bắt buộc: TIẾNG ANH toàn bộ nội dung slide.")
+    elif brief.get("language") == "bilingual":
+        lines.append("Ngôn ngữ bắt buộc: SONG NGỮ Việt – Anh rõ ràng.")
+    if brief.get("requested_visuals"):
+        lines.append("Dạng trực quan người dùng yêu cầu có trong deck: " + ", ".join(brief["requested_visuals"]) + ".")
     if brief.get("style"):
         lines.append(f"Phong cách yêu cầu: {', '.join(brief['style'])}.")
     if brief.get("must_include"):
@@ -96,6 +158,7 @@ def brief_block(brief: dict[str, Any]) -> str:
     if brief.get("forbidden"):
         lines.append("Cấm kỵ — tuyệt đối không đưa vào: " + "; ".join(brief["forbidden"]) + ".")
     lines.append(
+        "TUYỆT ĐỐI bám đúng lĩnh vực/chủ đề của prompt trên — KHÔNG tự chèn ví dụ OEE/xưởng/CNC-04 mặc định nếu prompt nói về lĩnh vực khác. "
         "Mỗi slide: một câu hỏi riêng → một kết luận riêng có danh từ/số cụ thể từ dữ kiện "
         "→ bằng chứng → hình chính giải thích đúng kết luận đó → hệ quả/quyết định. "
         "Cấm chữ mẫu chung chung ('nâng cao hiệu quả', 'tổng quan chung'...) không gắn dữ kiện. "
@@ -194,16 +257,19 @@ def repair_deck_brief(plan: dict[str, Any], brief: dict[str, Any]) -> list[str]:
             if isinstance(s.get(k), list):
                 s[k] = [b for b in s[k]
                         if not any(f.lower() in str(b).lower() for f in forbidden)]
-    # Nhịp thị giác: slide cùng layout liên tiếp nhận variant khác nhau.
+    # Nhịp thị giác: slide cùng layout lặp lại nhận variant khác nhau,
+    # NHƯNG bảo toàn variant có nghĩa đã biên dịch từ visual_intent!
     seen: dict[str, int] = {}
     for s in plan.get("slides") or []:
         if not isinstance(s, dict):
             continue
         lay = str(s.get("layout") or "")
+        cur_var = str(s.get("variant") or "").strip().lower()
         seen[lay] = seen.get(lay, 0) + 1
         if seen[lay] > 1:
-            s["variant"] = "alt" if seen[lay] % 2 == 0 else "std"
-            actions.append(f"đổi nhịp thị giác slide '{s.get('title','')}' ({lay})")
-        elif not s.get("variant"):
+            if not cur_var or cur_var in ("std", "alt", "standard"):
+                s["variant"] = "alt" if seen[lay] % 2 == 0 else "std"
+                actions.append(f"đổi nhịp thị giác slide '{s.get('title','')}' ({lay})")
+        elif not cur_var:
             s["variant"] = "std"
     return actions

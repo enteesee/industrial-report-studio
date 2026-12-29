@@ -24,6 +24,8 @@ Item {
     }
     onSlideDataChanged: sceneCanvas.requestPaint()
     onSlideThemeChanged: sceneCanvas.requestPaint()
+    onSlideSizeKeyChanged: sceneCanvas.requestPaint()
+    onSlideAspectRatioChanged: sceneCanvas.requestPaint()
 
     function aspectRatio() {
         if (slideAspectRatio > 0) return slideAspectRatio
@@ -3330,96 +3332,232 @@ Item {
                     } else if (p.type === "chart" && p.chart) {
                         var cats = p.chart.categories || [], sers = p.chart.series || []
                         var pal = p.chart.palette || ["#B5381A"]
-                        var vmax = 1
-                        for (var vi = 0; vi < sers.length; vi++)
-                            for (var vj = 0; vj < (sers[vi].values || []).length; vj++)
-                                vmax = Math.max(vmax, sers[vi].values[vj])
-                        vmax *= 1.12
-                        var px = p.x + 70 * fitScale, py = p.y + 26 * fitScale, pw = p.w - 110 * fitScale, ph = p.h - 110 * fitScale
-                        ctx.font = '400 ' + Math.round((p.chart.font_size || 11) * ptPx * sx * 10) / 10 + 'px "' + root.canvasFamily(p.chart.font || "Calibri") + '"'
-                        ctx.textBaseline = "top"
-                        for (var g = 0; g < 5; g++) {
-                            var gy = py + ph - g * ph / 4
-                            ctx.strokeStyle = col("#CCCCCC", 1); ctx.lineWidth = 1
-                            ctx.beginPath(); ctx.moveTo(px * sx, gy * sy); ctx.lineTo((px + pw) * sx, gy * sy); ctx.stroke()
-                            ctx.fillStyle = col(p.chart.muted_color, 1)
-                            var lab = Math.round(vmax * g / 4).toString()
-                            ctx.fillText(lab, (px - 10 * fitScale) * sx - ctx.measureText(lab).width, gy * sy - 10 * fitScale * sy)
+                        var ctype = String(p.chart.type || "column").toLowerCase()
+                        var vmax = Number(p.chart.axis_max || 0)
+                        if (vmax <= 0) {
+                            vmax = 1
+                            for (var vi = 0; vi < sers.length; vi++)
+                                for (var vj = 0; vj < (sers[vi].values || []).length; vj++)
+                                    vmax = Math.max(vmax, Number(sers[vi].values[vj] || 0))
+                            if (p.chart.target_value !== null && p.chart.target_value !== undefined)
+                                vmax = Math.max(vmax, Number(p.chart.target_value))
+                            vmax *= 1.15
                         }
-                        if (cats.length && sers.length) {
-                            var gw = pw / cats.length
-                            for (var si = 0; si < sers.length; si++) {
-                                var color = col(pal[si % pal.length], 1), pts2 = []
-                                for (var ci = 0; ci < cats.length; ci++) {
-                                    var v = (sers[si].values || [])[ci] || 0
-                                    var cx2 = px + ci * gw + gw / 2, vy = py + ph - ph * v / vmax
-                                    if (p.chart.type === "line") {
-                                        pts2.push([cx2, vy])
-                                        ctx.fillStyle = color; ctx.beginPath()
-                                        ctx.ellipse((cx2 - 7 * fitScale) * sx, (vy - 7 * fitScale) * sy, 14 * fitScale * sx, 14 * fitScale * sy); ctx.fill()
-                                    } else if (p.chart.type !== "pie") {
-                                        var bw = Math.min(64 * fitScale, gw * 0.62 / sers.length)
-                                        var bx = cx2 - bw * sers.length / 2 + si * bw
-                                        ctx.fillStyle = color
-                                        ctx.fillRect(bx * sx, vy * sy, (bw - 6 * fitScale) * sx, (py + ph - vy) * sy)
-                                    }
-                                    ctx.font = '700 ' + Math.round((p.chart.font_size || 11) * ptPx * sx * 10) / 10 + 'px "' + root.canvasFamily(p.chart.font || "Calibri") + '"'
-                                    ctx.fillStyle = color
-                                    var vlab = v.toString()
-                                    ctx.fillText(vlab, cx2 * sx - ctx.measureText(vlab).width / 2, (vy - (34 + si * 28) * fitScale) * sy)
-                                }
-                                if (p.chart.type === "line" && pts2.length >= 2) {
-                                    ctx.strokeStyle = color; ctx.lineWidth = 3 * fitScale * sx; pathPts(pts2, false); ctx.stroke()
-                                }
+                        function fmtN(v) {
+                            var n = Number(v || 0)
+                            if (Math.abs(n - Math.round(n)) < 0.005) return String(Math.round(n))
+                            return n.toFixed(1)
+                        }
+                        var cfPx = Math.round((p.chart.font_size || 11) * ptPx * sx * 10) / 10
+                        var cfFam = root.canvasFamily(p.chart.font || "Calibri")
+                        var showLeg = sers.length > 1 || ctype === "pie"
+                        var botPad = (showLeg ? 86 : 52) * fitScale
+                        var gridCol = col(p.chart.grid_color || "#CBD5E1", 0.55)
+                        ctx.textBaseline = "top"
+
+                        if (ctype === "bar" && cats.length && sers.length) {
+                            var maxCatLen = 6
+                            for (var mci = 0; mci < cats.length; mci++) maxCatLen = Math.max(maxCatLen, String(cats[mci]).length)
+                            var lblW = Math.min(p.w * 0.30, Math.max(120 * fitScale, maxCatLen * 11 * fitScale))
+                            var bpx = p.x + lblW + 14 * fitScale, bpy = p.y + 20 * fitScale
+                            var bpw = p.w - lblW - 78 * fitScale, bph = p.h - botPad - 20 * fitScale
+                            ctx.font = '400 ' + cfPx + 'px "' + cfFam + '"'
+                            for (var bg = 0; bg < 5; bg++) {
+                                var bgx = bpx + bg * bpw / 4
+                                ctx.strokeStyle = gridCol; ctx.lineWidth = 1
+                                ctx.beginPath(); ctx.moveTo(bgx * sx, bpy * sy); ctx.lineTo(bgx * sx, (bpy + bph) * sy); ctx.stroke()
+                                ctx.fillStyle = col(p.chart.muted_color, 1)
+                                var blab = fmtN(vmax * bg / 4)
+                                ctx.fillText(blab, bgx * sx - ctx.measureText(blab).width / 2, (bpy + bph + 8 * fitScale) * sy)
                             }
-                            if (p.chart.type === "pie") {
-                                var total = 0
-                                for (var ti = 0; ti < cats.length; ti++) total += Math.max(0, (sers[0].values || [])[ti] || 0)
-                                total = total || 1
-                                var ang = -Math.PI / 2, size = Math.min(pw, ph + 60 * fitScale)
-                                for (var pi2 = 0; pi2 < cats.length; pi2++) {
-                                    var sweep = 2 * Math.PI * Math.max(0, (sers[0].values || [])[pi2] || 0) / total
-                                    ctx.fillStyle = col(pal[pi2 % pal.length], 1)
-                                    ctx.beginPath(); ctx.moveTo((px + 60 * fitScale + size / 2) * sx, (py + size / 2) * sy)
-                                    ctx.arc((px + 60 * fitScale + size / 2) * sx, (py + size / 2) * sy, size / 2 * sx, ang, ang + Math.max(0.03, sweep - 0.02))
-                                    ctx.closePath(); ctx.fill(); ang += sweep
-                                }
-                            }
-                            ctx.font = '700 ' + Math.round((p.chart.font_size || 11) * ptPx * sx * 10) / 10 + 'px "' + root.canvasFamily(p.chart.font || "Calibri") + '"'
-                            ctx.fillStyle = col(p.chart.muted_color, 1)
-                            for (var cj = 0; cj < cats.length; cj++)
-                                ctx.fillText(cats[cj], (px + cj * gw + gw / 2) * sx - ctx.measureText(cats[cj]).width / 2, (py + ph + 12 * fitScale) * sy)
-                            var lx = px
-                            for (var sj = 0; sj < sers.length; sj++) {
-                                ctx.fillStyle = col(pal[sj % pal.length], 1)
-                                ctx.fillRect(lx * sx, (p.y + p.h - 34 * fitScale) * sy, 26 * fitScale * sx, 16 * fitScale * sy)
+                            var bgh = bph / cats.length
+                            ctx.font = '700 ' + cfPx + 'px "' + cfFam + '"'
+                            for (var bci = 0; bci < cats.length; bci++) {
+                                var cyCat = bpy + bci * bgh + bgh / 2
+                                var catS = String(cats[bci])
+                                if (catS.length > 26) catS = catS.slice(0, 26) + "…"
                                 ctx.fillStyle = col(p.chart.text_color, 1)
-                                ctx.fillText(sers[sj].name || "", (lx + 36 * fitScale) * sx, (p.y + p.h - 38 * fitScale) * sy)
-                                lx += 290 * fitScale
+                                ctx.fillText(catS, (bpx - 10 * fitScale) * sx - ctx.measureText(catS).width, (cyCat - 9 * fitScale) * sy)
+                                var bbh = Math.min(34 * fitScale, bgh * 0.66 / sers.length)
+                                for (var bsi = 0; bsi < sers.length; bsi++) {
+                                    var bv = Number((sers[bsi].values || [])[bci] || 0)
+                                    var bcol = col(pal[bsi % pal.length], 1)
+                                    var bby = cyCat - bbh * sers.length / 2 + bsi * bbh
+                                    var bbw = Math.max(4 * fitScale, bpw * bv / vmax)
+                                    ctx.fillStyle = bcol
+                                    ctx.fillRect(bpx * sx, bby * sy, bbw * sx, Math.max(2, (bbh - 4 * fitScale) * sy))
+                                    ctx.fillText(fmtN(bv), (bpx + bbw + 8 * fitScale) * sx, (bby + bbh / 2 - 9 * fitScale) * sy)
+                                }
+                            }
+                            if (p.chart.target_value !== null && p.chart.target_value !== undefined) {
+                                var btv = Number(p.chart.target_value)
+                                if (btv >= 0 && btv <= vmax) {
+                                    var btx = bpx + bpw * btv / vmax
+                                    ctx.save(); ctx.setLineDash([7 * sx, 5 * sx])
+                                    ctx.strokeStyle = col(p.chart.accent_color || "#B5381A", 1); ctx.lineWidth = Math.max(1.5, 2.2 * sx)
+                                    ctx.beginPath(); ctx.moveTo(btx * sx, bpy * sy); ctx.lineTo(btx * sx, (bpy + bph) * sy); ctx.stroke()
+                                    ctx.restore()
+                                }
+                            }
+                        } else if (ctype === "pie" && cats.length && sers.length) {
+                            var ppx = p.x + 24 * fitScale, ppy = p.y + 20 * fitScale
+                            var ppw = p.w - 48 * fitScale, pph = p.h - 40 * fitScale
+                            var total = 0
+                            for (var ti = 0; ti < cats.length; ti++) total += Math.max(0, Number((sers[0].values || [])[ti] || 0))
+                            total = total || 1
+                            var ang = -Math.PI / 2, psize = Math.min(ppw * 0.56, pph)
+                            ctx.font = '700 ' + cfPx + 'px "' + cfFam + '"'
+                            for (var pi2 = 0; pi2 < cats.length; pi2++) {
+                                var pv = Math.max(0, Number((sers[0].values || [])[pi2] || 0))
+                                var sweep = 2 * Math.PI * pv / total
+                                ctx.fillStyle = col(pal[pi2 % pal.length], 1)
+                                ctx.beginPath(); ctx.moveTo((ppx + psize / 2) * sx, (ppy + pph / 2) * sy)
+                                ctx.arc((ppx + psize / 2) * sx, (ppy + pph / 2) * sy, (psize / 2) * sx, ang, ang + Math.max(0.03, sweep - 0.015))
+                                ctx.closePath(); ctx.fill(); ang += sweep
+                                var ply = ppy + 24 * fitScale + pi2 * 42 * fitScale
+                                ctx.fillRect((ppx + psize + 36 * fitScale) * sx, (ply + 4 * fitScale) * sy, 20 * fitScale * sx, 20 * fitScale * sy)
+                                ctx.fillStyle = col(p.chart.text_color, 1)
+                                ctx.fillText(String(cats[pi2]) + " (" + (100 * pv / total).toFixed(1) + "%)", (ppx + psize + 68 * fitScale) * sx, (ply + 2 * fitScale) * sy)
+                            }
+                        } else {
+                            var px = p.x + 68 * fitScale, py = p.y + 34 * fitScale, pw = p.w - 98 * fitScale, ph = p.h - botPad - 34 * fitScale
+                            ctx.font = '400 ' + cfPx + 'px "' + cfFam + '"'
+                            for (var g = 0; g < 5; g++) {
+                                var gy = py + ph - g * ph / 4
+                                ctx.strokeStyle = gridCol; ctx.lineWidth = 1
+                                ctx.beginPath(); ctx.moveTo(px * sx, gy * sy); ctx.lineTo((px + pw) * sx, gy * sy); ctx.stroke()
+                                ctx.fillStyle = col(p.chart.muted_color, 1)
+                                var lab = fmtN(vmax * g / 4)
+                                ctx.fillText(lab, (px - 10 * fitScale) * sx - ctx.measureText(lab).width, (gy - 9 * fitScale) * sy)
+                            }
+                            if (cats.length && sers.length) {
+                                var gw = pw / cats.length
+                                ctx.font = '700 ' + cfPx + 'px "' + cfFam + '"'
+                                for (var si = 0; si < sers.length; si++) {
+                                    var color = col(pal[si % pal.length], 1), pts2 = []
+                                    for (var ci = 0; ci < cats.length; ci++) {
+                                        var v = Number((sers[si].values || [])[ci] || 0)
+                                        var cx2 = px + ci * gw + gw / 2, vy = py + ph - ph * v / vmax
+                                        var lxVal = cx2
+                                        if (ctype === "line") {
+                                            pts2.push([cx2, vy])
+                                            ctx.fillStyle = color; ctx.beginPath()
+                                            ctx.ellipse((cx2 - 7 * fitScale) * sx, (vy - 7 * fitScale) * sy, 14 * fitScale * sx, 14 * fitScale * sy); ctx.fill()
+                                        } else {
+                                            var bw = Math.min(64 * fitScale, gw * 0.68 / sers.length)
+                                            var bx = cx2 - bw * sers.length / 2 + si * bw
+                                            ctx.fillStyle = color
+                                            ctx.fillRect(bx * sx, vy * sy, Math.max(2, (bw - 6 * fitScale) * sx), Math.max(1, (py + ph - vy) * sy))
+                                            lxVal = bx + (bw - 6 * fitScale) / 2
+                                        }
+                                        ctx.fillStyle = color
+                                        var vlab = fmtN(v)
+                                        ctx.fillText(vlab, lxVal * sx - ctx.measureText(vlab).width / 2, (vy - 26 * fitScale) * sy)
+                                    }
+                                    if (ctype === "line" && pts2.length >= 2) {
+                                        ctx.strokeStyle = color; ctx.lineWidth = Math.max(2, 3 * fitScale * sx); pathPts(pts2, false); ctx.stroke()
+                                    }
+                                }
+                                // Đường mục tiêu chuẩn trục 0..vmax + pill nhãn gọn góc phải (không đè cột 1)
+                                if (p.chart.target_value !== null && p.chart.target_value !== undefined) {
+                                    var tv = Number(p.chart.target_value)
+                                    if (tv >= 0 && tv <= vmax) {
+                                        var ty2 = py + ph - ph * tv / vmax
+                                        var accCol = col(p.chart.accent_color || "#B5381A", 1)
+                                        ctx.save(); ctx.setLineDash([8 * sx, 6 * sx])
+                                        ctx.strokeStyle = accCol; ctx.lineWidth = Math.max(1.5, 2.2 * sx)
+                                        ctx.beginPath(); ctx.moveTo(px * sx, ty2 * sy); ctx.lineTo((px + pw) * sx, ty2 * sy); ctx.stroke()
+                                        ctx.restore()
+                                        var tLbl = String(p.chart.target_label || ("Mục tiêu " + fmtN(tv)))
+                                        var twP = ctx.measureText(tLbl).width / sx + 20 * fitScale
+                                        var rxP = px + pw - twP - 4 * fitScale
+                                        var ryP = Math.max(py + 2 * fitScale, ty2 - 30 * fitScale)
+                                        ctx.fillStyle = col(p.chart.surface_color || "#FFFFFF", 0.94)
+                                        ctx.strokeStyle = accCol; ctx.lineWidth = Math.max(1, 1.2 * sx)
+                                        ctx.beginPath(); ctx.roundedRect(rxP * sx, ryP * sy, twP * sx, 24 * fitScale * sy, 6 * fitScale * sx, 6 * fitScale * sy)
+                                        ctx.fill(); ctx.stroke()
+                                        ctx.fillStyle = accCol
+                                        ctx.fillText(tLbl, (rxP + 10 * fitScale) * sx, (ryP + 3 * fitScale) * sy)
+                                    }
+                                }
+                                ctx.fillStyle = col(p.chart.muted_color, 1)
+                                for (var cj = 0; cj < cats.length; cj++)
+                                    ctx.fillText(String(cats[cj]), (px + cj * gw + gw / 2) * sx - ctx.measureText(String(cats[cj])).width / 2, (py + ph + 12 * fitScale) * sy)
+                                if (showLeg) {
+                                    var lx = px
+                                    for (var sj = 0; sj < sers.length; sj++) {
+                                        ctx.fillStyle = col(pal[sj % pal.length], 1)
+                                        ctx.fillRect(lx * sx, (p.y + p.h - 32 * fitScale) * sy, 22 * fitScale * sx, 14 * fitScale * sy)
+                                        ctx.fillStyle = col(p.chart.text_color, 1)
+                                        var sn = String(sers[sj].name || "")
+                                        ctx.fillText(sn, (lx + 30 * fitScale) * sx, (p.y + p.h - 36 * fitScale) * sy)
+                                        lx += Math.max(170 * fitScale, ctx.measureText(sn).width / sx + 64 * fitScale)
+                                    }
+                                }
                             }
                         }
                     } else if (p.type === "table" && p.headers) {
                         var cols = p.headers.length, rows = p.rows || []
-                        var cw2 = p.w / cols, rh = p.h / (rows.length + 1)
+                        var colW = (p.col_widths && p.col_widths.length === cols) ? p.col_widths : null
+                        var colA = (p.col_aligns && p.col_aligns.length === cols) ? p.col_aligns : null
+                        var rowH = (p.row_heights && p.row_heights.length === rows.length + 1) ? p.row_heights : null
+                        var hLines = p._header_lines || null
+                        var cLines = p._cell_lines || null
+                        var tfPx = Math.round((p.font_size || 12.5) * ptPx * sx * 10) / 10
+                        var tfFam = root.canvasFamily(p.font || "Calibri")
+                        var tLineH = tfPx * 1.24
+                        var hTxtCol = col(p.header_text_color || "#FFFFFF", 1)
+                        var hlFillCol = col(p.highlight_fill || "#FDF0EE", 1)
+                        var hlTxtCol = col(p.highlight_text_color || p.text_color || "#8F1D1D", 1)
                         ctx.textBaseline = "top"
-                        ctx.font = '700 ' + Math.round((p.font_size || 13) * ptPx * sx * 10) / 10 + 'px "' + root.canvasFamily(p.font || "Calibri") + '"'
+                        var curX = p.x
+                        var rh0 = rowH ? Number(rowH[0]) : (p.h / (rows.length + 1))
+                        ctx.font = '700 ' + tfPx + 'px "' + tfFam + '"'
                         for (var hi = 0; hi < cols; hi++) {
+                            var cwC = colW ? Number(colW[hi]) : (p.w / cols)
                             ctx.fillStyle = col(p.header_fill, 1)
-                            ctx.fillRect((p.x + hi * cw2) * sx, p.y * sy, cw2 * sx, rh * sy)
-                            ctx.fillStyle = "#FFFFFF"
-                            ctx.fillText(p.headers[hi], (p.x + hi * cw2 + 12 * fitScale) * sx, (p.y + rh / 2 - 11 * fitScale) * sy)
+                            ctx.fillRect(curX * sx, p.y * sy, cwC * sx, rh0 * sy)
+                            ctx.fillStyle = hTxtCol
+                            var lnsH = (hLines && hLines[hi]) ? hLines[hi] : [String(p.headers[hi] || "")]
+                            var hty = p.y * sy + (rh0 * sy - tLineH * lnsH.length) / 2
+                            var hal = colA ? colA[hi] : (hi === 0 ? "left" : "center")
+                            for (var hli = 0; hli < lnsH.length; hli++) {
+                                var htw = ctx.measureText(lnsH[hli]).width
+                                var htx = (curX + 10 * fitScale) * sx
+                                if (hal === "right") htx = (curX + cwC - 10 * fitScale) * sx - htw
+                                else if (hal === "center") htx = curX * sx + (cwC * sx - htw) / 2
+                                ctx.fillText(lnsH[hli], htx, hty)
+                                hty += tLineH
+                            }
+                            curX += cwC
                         }
+                        var curY = p.y + rh0
                         for (var ri = 0; ri < rows.length; ri++) {
                             var hl = (p.highlight_rows || []).indexOf(ri) >= 0
+                            var rhR = rowH ? Number(rowH[ri + 1]) : (p.h / (rows.length + 1))
+                            curX = p.x
                             for (var ci2 = 0; ci2 < cols; ci2++) {
-                                ctx.fillStyle = col(hl ? "#FDE7E7" : (ri % 2 === 0 ? p.surface : p.surface_alt), 1)
-                                ctx.fillRect((p.x + ci2 * cw2) * sx, (p.y + (ri + 1) * rh) * sy, cw2 * sx, rh * sy)
+                                var cwC2 = colW ? Number(colW[ci2]) : (p.w / cols)
+                                ctx.fillStyle = hl ? hlFillCol : col(ri % 2 === 0 ? p.surface : p.surface_alt, 1)
+                                ctx.fillRect(curX * sx, curY * sy, cwC2 * sx, rhR * sy)
                                 ctx.strokeStyle = col(p.border_color, 1); ctx.lineWidth = 1
-                                ctx.strokeRect((p.x + ci2 * cw2) * sx, (p.y + (ri + 1) * rh) * sy, cw2 * sx, rh * sy)
-                                ctx.font = (ci2 === 0 ? "700 " : "400 ") + Math.round((p.font_size || 13) * ptPx * sx * 10) / 10 + 'px "' + root.canvasFamily(p.font || "Calibri") + '"'
-                                ctx.fillStyle = col(p.text_color, 1)
-                                ctx.fillText((rows[ri] || [])[ci2] || "", (p.x + ci2 * cw2 + 12 * fitScale) * sx, (p.y + (ri + 1) * rh + rh / 2 - 11 * fitScale) * sy)
+                                ctx.strokeRect(curX * sx, curY * sy, cwC2 * sx, rhR * sy)
+                                ctx.font = ((ci2 === 0 || hl) ? "700 " : "400 ") + tfPx + 'px "' + tfFam + '"'
+                                ctx.fillStyle = hl ? hlTxtCol : col(p.text_color, 1)
+                                var lnsC = (cLines && cLines[ri] && cLines[ri][ci2]) ? cLines[ri][ci2] : [String((rows[ri] || [])[ci2] || "")]
+                                var cty = curY * sy + (rhR * sy - tLineH * lnsC.length) / 2
+                                var cal = colA ? colA[ci2] : (ci2 === 0 ? "left" : "center")
+                                for (var cli = 0; cli < lnsC.length; cli++) {
+                                    var ctw = ctx.measureText(lnsC[cli]).width
+                                    var ctxX = (curX + 10 * fitScale) * sx
+                                    if (cal === "right") ctxX = (curX + cwC2 - 10 * fitScale) * sx - ctw
+                                    else if (cal === "center") ctxX = curX * sx + (cwC2 * sx - ctw) / 2
+                                    ctx.fillText(lnsC[cli], ctxX, cty)
+                                    cty += tLineH
+                                }
+                                curX += cwC2
                             }
+                            curY += rhR
                         }
                     } else if (p.type === "icon") {
                         var sc = Math.min(p.w, p.h) / 24.0
@@ -3434,16 +3572,82 @@ Item {
                             }
                             ctx.stroke()
                         }
-                    } else if (["triangle","diamond","hexagon","pentagon","chevron","arrow"].indexOf(p.type) >= 0) {
+                    } else if (p.type === "ring") {
+                        ctx.beginPath(); ctx.ellipse(x, y, w, h)
+                        if (p.fill) ctx.fill(); if (p.line) ctx.stroke()
+                        var rhr = Number(p.hole_ratio || 0.78)
+                        var rix = w * (1 - rhr) / 2, riy = h * (1 - rhr) / 2
+                        ctx.fillStyle = scene.background
+                        ctx.beginPath(); ctx.ellipse(x + rix, y + riy, w - 2 * rix, h - 2 * riy)
+                        ctx.fill(); if (p.line) ctx.stroke()
+                    } else if (p.type === "can") {
+                        var cap = Math.min(h * 0.24, w * 0.28)
+                        if (p.fill) ctx.fillRect(x, y + cap / 2, w, h - cap)
+                        ctx.beginPath(); ctx.ellipse(x, y + h - cap, w, cap)
+                        if (p.fill) ctx.fill(); if (p.line) ctx.stroke()
+                        ctx.beginPath(); ctx.ellipse(x, y, w, cap)
+                        if (p.fill) ctx.fill(); if (p.line) ctx.stroke()
+                        if (p.line) {
+                            ctx.beginPath()
+                            ctx.moveTo(x, y + cap / 2); ctx.lineTo(x, y + h - cap / 2)
+                            ctx.moveTo(x + w, y + cap / 2); ctx.lineTo(x + w, y + h - cap / 2)
+                            ctx.stroke()
+                        }
+                    } else if (p.type === "cube") {
+                        var dp = Math.min(w, h) * 0.20
+                        if (p.fill) ctx.fillRect(x, y + dp, w - dp, h - dp)
+                        if (p.line) ctx.strokeRect(x, y + dp, w - dp, h - dp)
+                        ctx.beginPath()
+                        ctx.moveTo(x, y + dp); ctx.lineTo(x + dp, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w - dp, y + dp); ctx.closePath()
+                        if (p.fill) ctx.fill(); if (p.line) ctx.stroke()
+                        ctx.beginPath()
+                        ctx.moveTo(x + w - dp, y + dp); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + h - dp); ctx.lineTo(x + w - dp, y + h); ctx.closePath()
+                        if (p.fill) ctx.fill(); if (p.line) ctx.stroke()
+                    } else if (p.type === "cloud") {
+                        var puffs = [
+                            [x + w * 0.04, y + h * 0.34, w * 0.40, h * 0.60],
+                            [x + w * 0.22, y + h * 0.06, w * 0.46, h * 0.74],
+                            [x + w * 0.50, y + h * 0.22, w * 0.46, h * 0.70]
+                        ]
+                        for (var pfi = 0; pfi < puffs.length; pfi++) {
+                            ctx.beginPath(); ctx.ellipse(puffs[pfi][0], puffs[pfi][1], puffs[pfi][2], puffs[pfi][3])
+                            if (p.fill) ctx.fill(); if (p.line) ctx.stroke()
+                        }
+                        if (p.fill) ctx.fillRect(x + w * 0.20, y + h * 0.44, w * 0.60, h * 0.48)
+                    } else if (p.type === "callout") {
+                        var cbh = h * 0.82
+                        ctx.beginPath(); ctx.roundedRect(x, y, w, cbh, 10 * sx, 10 * sy)
+                        if (p.fill) ctx.fill(); if (p.line) ctx.stroke()
+                        ctx.beginPath()
+                        ctx.moveTo(x + w * 0.18, y + cbh); ctx.lineTo(x + w * 0.30, y + cbh); ctx.lineTo(x + w * 0.14, y + h); ctx.closePath()
+                        if (p.fill) ctx.fill(); if (p.line) ctx.stroke()
+                    } else if (["triangle","diamond","hexagon","pentagon","home_plate","chevron","arrow","trapezoid","inv_trapezoid","parallelogram","folded_corner","snip_rect","octagon"].indexOf(p.type) >= 0) {
+                        var tip = Math.min(p.w * 0.22, p.h * 0.30)
+                        var ins = p.w * Number(p.inset_ratio || 0.14)
+                        var sk = Math.min(p.w * 0.18, p.h * 0.40)
+                        var chm = Math.min(p.w, p.h) * 0.14
+                        var oct = Math.min(p.w, p.h) * 0.26
+                        var fcr = Math.min(p.w, p.h) * 0.22
                         var shapes = {
                             triangle: [[p.x+p.w/2,p.y],[p.x+p.w,p.y+p.h],[p.x,p.y+p.h]],
                             diamond: [[p.x+p.w/2,p.y],[p.x+p.w,p.y+p.h/2],[p.x+p.w/2,p.y+p.h],[p.x,p.y+p.h/2]],
                             hexagon: [[p.x+p.w*.25,p.y],[p.x+p.w*.75,p.y],[p.x+p.w,p.y+p.h/2],[p.x+p.w*.75,p.y+p.h],[p.x+p.w*.25,p.y+p.h],[p.x,p.y+p.h/2]],
                             pentagon: [[p.x+p.w/2,p.y],[p.x+p.w,p.y+p.h*.38],[p.x+p.w*.81,p.y+p.h],[p.x+p.w*.19,p.y+p.h],[p.x,p.y+p.h*.38]],
-                            chevron: [[p.x,p.y],[p.x+p.w-p.h/2,p.y],[p.x+p.w,p.y+p.h/2],[p.x+p.w-p.h/2,p.y+p.h],[p.x,p.y+p.h],[p.x+p.h/2,p.y+p.h/2]],
-                            arrow: [[p.x,p.y+p.h*.3],[p.x+p.w*.62,p.y+p.h*.3],[p.x+p.w*.62,p.y],[p.x+p.w,p.y+p.h/2],[p.x+p.w*.62,p.y+p.h],[p.x+p.w*.62,p.y+p.h*.7],[p.x,p.y+p.h*.7]]
+                            home_plate: [[p.x,p.y],[p.x+p.w-tip,p.y],[p.x+p.w,p.y+p.h/2],[p.x+p.w-tip,p.y+p.h],[p.x,p.y+p.h]],
+                            chevron: [[p.x,p.y],[p.x+p.w-tip,p.y],[p.x+p.w,p.y+p.h/2],[p.x+p.w-tip,p.y+p.h],[p.x,p.y+p.h],[p.x+tip,p.y+p.h/2]],
+                            arrow: [[p.x,p.y+p.h*.3],[p.x+p.w*.62,p.y+p.h*.3],[p.x+p.w*.62,p.y],[p.x+p.w,p.y+p.h/2],[p.x+p.w*.62,p.y+p.h],[p.x+p.w*.62,p.y+p.h*.7],[p.x,p.y+p.h*.7]],
+                            trapezoid: [[p.x+ins,p.y],[p.x+p.w-ins,p.y],[p.x+p.w,p.y+p.h],[p.x,p.y+p.h]],
+                            inv_trapezoid: [[p.x,p.y],[p.x+p.w,p.y],[p.x+p.w-ins,p.y+p.h],[p.x+ins,p.y+p.h]],
+                            parallelogram: [[p.x+sk,p.y],[p.x+p.w,p.y],[p.x+p.w-sk,p.y+p.h],[p.x,p.y+p.h]],
+                            folded_corner: [[p.x,p.y],[p.x+p.w,p.y],[p.x+p.w,p.y+p.h-fcr],[p.x+p.w-fcr,p.y+p.h],[p.x,p.y+p.h]],
+                            snip_rect: [[p.x+chm,p.y],[p.x+p.w,p.y],[p.x+p.w,p.y+p.h-chm],[p.x+p.w-chm,p.y+p.h],[p.x,p.y+p.h],[p.x,p.y+chm]],
+                            octagon: [[p.x+oct,p.y],[p.x+p.w-oct,p.y],[p.x+p.w,p.y+oct],[p.x+p.w,p.y+p.h-oct],[p.x+p.w-oct,p.y+p.h],[p.x+oct,p.y+p.h],[p.x,p.y+p.h-oct],[p.x,p.y+oct]]
                         }
                         pathPts(shapes[p.type], true); if (p.fill) ctx.fill(); if (p.line) ctx.stroke()
+                        if (p.type === "folded_corner" && p.line) {
+                            pathPts([[p.x+p.w-fcr,p.y+p.h-fcr],[p.x+p.w,p.y+p.h-fcr],[p.x+p.w-fcr,p.y+p.h]], true)
+                            ctx.stroke()
+                        }
                     }
                     if (p.text) {
                         var fontPx = p.font_size * ptPx * sx
@@ -3588,12 +3792,13 @@ Item {
         Rectangle {
             id: editToggle
             z: 70
-            anchors.left: parent.left; anchors.top: parent.top
-            anchors.leftMargin: 10; anchors.topMargin: 10
-            width: editToggleLabel.implicitWidth + 22; height: 30; radius: 15
+            anchors.left: parent.left; anchors.bottom: parent.bottom
+            anchors.leftMargin: 10; anchors.bottomMargin: 8
+            width: editToggleLabel.implicitWidth + 18; height: 24; radius: 12
+            opacity: sceneOverlay.editMode ? 1.0 : 0.72
             color: sceneOverlay.editMode ? "#2563EB" : Qt.rgba(0, 0, 0, 0.55)
             Text { id: editToggleLabel; anchors.centerIn: parent; color: "#FFFFFF"
-                   font.pixelSize: 12; font.weight: Font.Bold
+                   font.pixelSize: 11; font.weight: Font.Bold
                    text: sceneOverlay.editMode ? "Đang sửa khối — bấm để xong" : "✎ Sửa khối" }
             MouseArea { anchors.fill: parent; onClicked: sceneOverlay.editMode = !sceneOverlay.editMode }
         }

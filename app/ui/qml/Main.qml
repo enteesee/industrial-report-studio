@@ -1031,6 +1031,34 @@ ApplicationWindow {
                                         font.pixelSize: 11
                                         elide: Text.ElideRight
                                     }
+
+                                    Text {
+                                        visible: studio.liveStagePreview.length > 0
+                                        Layout.fillWidth: true
+                                        text: studio.liveStagePreview
+                                        color: studio.palette.textSecondary
+                                        font.family: studio.monoFont
+                                        font.pixelSize: 11
+                                        wrapMode: Text.WordWrap
+                                    }
+
+                                    ColumnLayout {
+                                        visible: studio.liveDraftTitles.length > 0
+                                        Layout.fillWidth: true
+                                        Layout.topMargin: 4
+                                        spacing: 3
+                                        Repeater {
+                                            model: studio.liveDraftTitles.slice(0, 6)
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: (index + 1) + ". " + String(modelData)
+                                                color: studio.palette.text
+                                                font.family: studio.sansFont
+                                                font.pixelSize: 11
+                                                elide: Text.ElideRight
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
