@@ -16,10 +16,11 @@ AI (Designer) có 2 cách ra đồ họa:
    data_flow / architecture_diagram).
 2. `graphics`: danh sách primitive tự do AI tự vẽ (schema validate chặt).
 
-Font: chỉ dùng font đóng gói trong app (Be Vietnam Pro / Inter /
-JetBrains Mono). Font theme ngoài danh sách đóng gói bị thay bằng
-Be Vietnam Pro ở CẢ preview lẫn PPTX và ghi rõ `font_substituted`,
-để hai phía không bao giờ lệch mặt chữ.
+Font: chỉ dùng font cơ bản Windows có sẵn (Calibri/Arial/Times New
+Roman/Consolas/Courier New/Segoe UI/Tahoma/Verdana), KHÔNG nhúng font
+vào PPTX (nhúng gây lỗi 'Cannot be installed' trên máy công ty). Font lạ
+được ánh xạ về font Windows an toàn ở CẢ preview lẫn PPTX và ghi rõ
+`font_substituted`, để hai phía không bao giờ lệch mặt chữ.
 """
 
 from __future__ import annotations
@@ -37,8 +38,11 @@ CANVAS_H = 900.0
 PX_PER_INCH = 120.0
 PT_TO_PX = CANVAS_W / (13.333 * 72.0)  # ~1.6667
 
-BUNDLED_FONTS = ("Be Vietnam Pro", "Inter", "JetBrains Mono")
-DEFAULT_FONT = "Be Vietnam Pro"
+from app.fonts import WINDOWS_SAFE_FONTS, safe_font
+
+BUNDLED_FONTS = WINDOWS_SAFE_FONTS  # tên cũ giữ tương thích; nay là font Windows an toàn
+DEFAULT_FONT = "Calibri"
+DEFAULT_MONO_FONT = "Consolas"
 
 PRIMITIVE_TYPES = (
     "rect", "round_rect", "ellipse", "triangle", "diamond", "hexagon",
@@ -155,11 +159,10 @@ def _color(v: Any, theme: dict[str, Any], default: str = "#000000") -> str:
     return s.upper() if _HEX_RE.match(s) else default
 
 
-def _font(v: Any) -> tuple[str, bool]:
-    # Giữ nguyên tên font theme (vd font trích từ PPTX mẫu) ở cả live view
-    # lẫn PPTX; font đóng gói được nhúng vào file, font ngoài dùng font máy.
-    name = str(v or DEFAULT_FONT).strip() or DEFAULT_FONT
-    return name, name not in BUNDLED_FONTS
+def _font(v: Any, role: str = "sans") -> tuple[str, bool]:
+    # Chỉ font Windows an toàn, không nhúng font: font lạ ánh xạ về font
+    # an toàn gần nhất ở cả live view lẫn PPTX.
+    return safe_font(v or (DEFAULT_MONO_FONT if role == "mono" else DEFAULT_FONT), role)
 
 
 def normalize_primitive(raw: Any, theme: dict[str, Any], idx: int) -> Optional[dict[str, Any]]:
@@ -236,8 +239,8 @@ def normalize_primitive(raw: Any, theme: dict[str, Any], idx: int) -> Optional[d
         p["font_size"] = 13.0
     if ptype == "text" or str(raw.get("text") or "").strip():
         raw_font = str(raw.get("font") or "").strip()
-        if raw_font in ("JetBrains Mono", "$mono"):
-            raw_font = str(theme.get("mono_font") or "JetBrains Mono")
+        if raw_font in ("JetBrains Mono", "Consolas", "$mono"):
+            raw_font = str(theme.get("mono_font") or "Consolas")
         elif raw_font == "$title":
             raw_font = str(theme.get("title_font_family") or theme.get("font_family") or "")
         elif raw_font == "$body":
@@ -275,13 +278,24 @@ def validate_graphics(raw: Any, theme: dict[str, Any]) -> tuple[list[dict[str, A
 
 
 # ---------------------------------------------------------------- QC đồ họa
+# Đo chữ nội bộ bằng font đóng gói gần nhất (chỉ đo, không ghi vào file xuất).
 _FONT_FILES = {
-    ("Be Vietnam Pro", False): "BeVietnamPro-Regular.ttf",
-    ("Be Vietnam Pro", True): "BeVietnamPro-Bold.ttf",
-    ("Inter", False): "Inter-Regular.ttf",
-    ("Inter", True): "Inter-Bold.ttf",
-    ("JetBrains Mono", False): "JetBrainsMono-Regular.ttf",
-    ("JetBrains Mono", True): "JetBrainsMono-Bold.ttf",
+    ("Calibri", False): "BeVietnamPro-Regular.ttf",
+    ("Calibri", True): "BeVietnamPro-Bold.ttf",
+    ("Segoe UI", False): "Inter-Regular.ttf",
+    ("Segoe UI", True): "Inter-Bold.ttf",
+    ("Arial", False): "Inter-Regular.ttf",
+    ("Arial", True): "Inter-Bold.ttf",
+    ("Tahoma", False): "Inter-Regular.ttf",
+    ("Tahoma", True): "Inter-Bold.ttf",
+    ("Verdana", False): "Inter-Regular.ttf",
+    ("Verdana", True): "Inter-Bold.ttf",
+    ("Times New Roman", False): "BeVietnamPro-Regular.ttf",
+    ("Times New Roman", True): "BeVietnamPro-Bold.ttf",
+    ("Consolas", False): "JetBrainsMono-Regular.ttf",
+    ("Consolas", True): "JetBrainsMono-Bold.ttf",
+    ("Courier New", False): "JetBrainsMono-Regular.ttf",
+    ("Courier New", True): "JetBrainsMono-Bold.ttf",
 }
 _font_cache: dict[tuple[str, bool, int], Any] = {}
 
@@ -512,7 +526,7 @@ def _gen_system(slide: dict, theme: dict, spec: dict) -> list[dict]:
         prims.append(_p("rect", x, y, 12, box_h, fill=color))
         prims.append(_p("ellipse", x + 30, y + 24, 62, 62, fill=color, alpha=0.16))
         prims.append(_p("icon", x + 44, y + 38, 34, 34, name=str(n.get("icon") or "gear"), line=color, line_width=2.0))
-        prims.append(_p("text", x + 112, y + 20, box_w - 132, 40, text=str(n.get("code") or f"BLK-{i+1:02d}"), font="JetBrains Mono", font_size=12, bold=True, color=color))
+        prims.append(_p("text", x + 112, y + 20, box_w - 132, 40, text=str(n.get("code") or f"BLK-{i+1:02d}"), font="Consolas", font_size=12, bold=True, color=color))
         prims.append(_p("text", x + 112, y + 52, box_w - 132, 66, text=str(n.get("label") or ""), font_size=19, bold=True, color="$text", line_spacing=1.08))
         if n.get("sub"):
             prims.append(_p("text", x + 32, y + box_h - 52, box_w - 64, 40, text=str(n["sub"]), font_size=13, color="$muted"))
@@ -567,7 +581,7 @@ def _gen_process(slide: dict, theme: dict, spec: dict) -> list[dict]:
         meta = " · ".join(([str(s["duration"])] if s.get("duration") else []) +
                           ([f"CHỦ TRÌ: {s['owner']}"] if s.get("owner") else []))
         if meta:
-            prims.append(_p("text", x + 24, 702, w - 48, 34, text=meta, font="JetBrains Mono", font_size=11.5, bold=True, color=color))
+            prims.append(_p("text", x + 24, 702, w - 48, 34, text=meta, font="Consolas", font_size=11.5, bold=True, color=color))
     bullets = slide.get("bullets") or spec.get("bullets") or []
     if bullets:
         prims.append(_p("round_rect", 72, 762, 1456, 72, fill="$surface_alt", line="$border", line_width=1.2, radius=14))
@@ -654,9 +668,9 @@ def _gen_cross_section(slide: dict, theme: dict, spec: dict) -> list[dict]:
     prims.append(_p("icon", 784, 464, 26, 26, name="sensor", line="$accent", line_width=2.0))
     # Đường kích thước.
     prims.append(_p("connector", 0, 0, 0, 0, points=[[250, 812], [810, 812]], line="$muted", line_width=1.6, arrow_start=True, arrow_end=True))
-    prims.append(_p("text", 430, 778, 200, 30, text=str(spec.get("width_label") or "1.250 mm"), font="JetBrains Mono", font_size=13, bold=True, color="$muted", align="center"))
+    prims.append(_p("text", 430, 778, 200, 30, text=str(spec.get("width_label") or "1.250 mm"), font="Consolas", font_size=13, bold=True, color="$muted", align="center"))
     prims.append(_p("connector", 0, 0, 0, 0, points=[[120, 330], [120, 770]], line="$muted", line_width=1.6, arrow_start=True, arrow_end=True))
-    prims.append(_p("text", 28, 520, 84, 30, text=str(spec.get("height_label") or "2.400"), font="JetBrains Mono", font_size=13, bold=True, color="$muted", align="center", rotation=270))
+    prims.append(_p("text", 28, 520, 84, 30, text=str(spec.get("height_label") or "2.400"), font="Consolas", font_size=13, bold=True, color="$muted", align="center", rotation=270))
     anchors = [(530, 367), (530, 464), (530, 560), (530, 642), (797, 477), (285, 735)]
     y = 300.0
     for i, part in enumerate(parts):
@@ -691,7 +705,7 @@ def _gen_timeline(slide: dict, theme: dict, spec: dict) -> list[dict]:
         prims.append(_p("ellipse", cx - 30, 530, 60, 60, fill=color))
         prims.append(_p("text", cx - 30, 546, 60, 32, text=str(i + 1), font_size=19, bold=True, color="#FFFFFF", align="center"))
         prims.append(_p("round_rect", cx - 150, card_y, 300, 150, fill="$surface", line="$border", line_width=1.2, radius=14))
-        prims.append(_p("text", cx - 126, card_y + 16, 252, 30, text=str(it.get("date") or ""), font="JetBrains Mono", font_size=12.5, bold=True, color=color, align="center"))
+        prims.append(_p("text", cx - 126, card_y + 16, 252, 30, text=str(it.get("date") or ""), font="Consolas", font_size=12.5, bold=True, color=color, align="center"))
         prims.append(_p("text", cx - 126, card_y + 48, 252, 44, text=str(it.get("title") or ""), font_size=16, bold=True, color="$text", align="center"))
         prims.append(_p("text", cx - 126, card_y + 94, 252, 48, text=str(it.get("detail") or ""), font_size=12.5, color="$muted", align="center"))
     return prims
@@ -935,7 +949,7 @@ def _node_card(prims: list, n: dict, x: float, y: float, w: float, h: float, col
     prims.append(_p("icon", x + 37, y + 31, 28, 28, name=str(n.get("icon") or "gear"),
                     line=color, line_width=2.0))
     prims.append(_p("text", x + 92, y + 14, w - 110, 26, text=str(n.get("code") or ""),
-                    font="JetBrains Mono", font_size=11.5, bold=True, color=color))
+                    font="Consolas", font_size=11.5, bold=True, color=color))
     prims.append(_p("text", x + 92, y + 40, w - 110, max(30.0, h - 92), text=str(n.get("label") or ""),
                     font_size=17, bold=True, color="$text", line_spacing=1.06))
     if n.get("sub") and h >= 108:
@@ -1095,7 +1109,7 @@ def _gen_optical(slide: dict, theme: dict, spec: dict) -> list[dict]:
         prims.append(_p("rect", cx - 7, axis_y + 118, 14, 74, fill="$muted"))
         prims.append(_p("rect", cx - 44, axis_y + 192, 88, 12, fill="$muted"))
         prims.append(_p("text", cx - 104, 742, 208, 26, text=str(c.get("code") or ""),
-                        font="JetBrains Mono", font_size=12, bold=True, color=color, align="center"))
+                        font="Consolas", font_size=12, bold=True, color=color, align="center"))
         prims.append(_p("text", cx - 104, 766, 208, 46, text=str(c.get("label") or ""),
                         font_size=15.5, bold=True, color="$text", align="center", line_spacing=1.05))
         if c.get("sub"):
@@ -1108,7 +1122,7 @@ def _gen_optical(slide: dict, theme: dict, spec: dict) -> list[dict]:
                         line_width=1.3, arrow_start=(i == 0), arrow_end=True))
     if spec.get("distance_label"):
         prims.append(_p("text", 650, 300, 300, 28, text=str(spec["distance_label"]),
-                        font="JetBrains Mono", font_size=12.5, bold=True, color="$muted", align="center"))
+                        font="Consolas", font_size=12.5, bold=True, color="$muted", align="center"))
     _legend(prims, {"light"})
     return prims
 
@@ -1262,7 +1276,7 @@ def _gen_sequence(slide: dict, theme: dict, spec: dict) -> list[dict]:
         prims.append(_p("text", cx - 60, 278, 168, 30, text=str(a.get("label") or ""),
                         font_size=16, bold=True, color="$text"))
         prims.append(_p("text", cx - 60, 308, 168, 26, text=str(a.get("sub") or a.get("id") or ""),
-                        font="JetBrains Mono", font_size=11.5, color="$muted"))
+                        font="Consolas", font_size=11.5, color="$muted"))
         prims.append(_p("line", cx, 346, 2, 452, points=[[cx, 346], [cx, 798]],
                         line="$muted", line_width=1.6, dash="dash"))
     step = 452 / max(1, len(msgs))
@@ -1328,7 +1342,7 @@ def _gen_class_like(slide: dict, theme: dict, spec: dict, kind: str) -> list[dic
         if c.get("stereotype"):
             title = f"«{c['stereotype']}» {title}"
         prims.append(_p("text", x + 22, y + 12, bw - 44, 36, text=title,
-                        font="JetBrains Mono", font_size=17, bold=True, color="$text"))
+                        font="Consolas", font_size=17, bold=True, color="$text"))
         lines: list[str] = []
         if is_erd:
             for f in (c.get("fields") or [])[:7]:
@@ -1344,7 +1358,7 @@ def _gen_class_like(slide: dict, theme: dict, spec: dict, kind: str) -> list[dic
                 lines.append("—" * 18)
                 lines += methods
         prims.append(_p("text", x + 24, y + 72, bw - 48, bh - 88, text="\n".join(lines),
-                        font="JetBrains Mono", font_size=13.5, color="$text", line_spacing=1.35))
+                        font="Consolas", font_size=13.5, color="$text", line_spacing=1.35))
         cid = str(c.get("id") or c.get("name") or f"C{i+1}")
         pos[cid] = (x + bw / 2, y + bh / 2); sizes[cid] = (bw, bh)
     rels = [e for e in (spec.get("relations") or spec.get("edges") or []) if isinstance(e, dict)
@@ -1398,7 +1412,7 @@ def _gen_state(slide: dict, theme: dict, spec: dict) -> list[dict]:
                         color="$text", align="center"))
         if s.get("sub"):
             prims.append(_p("text", x + 40, y + bh / 2 + 6, bw - 80, 30, text=str(s["sub"]),
-                            font="JetBrains Mono", font_size=12.5, color="$muted", align="center"))
+                            font="Consolas", font_size=12.5, color="$muted", align="center"))
         sid = str(s.get("id") or f"S{i+1}")
         pos[sid] = (x + bw / 2, y + bh / 2); sizes[sid] = (bw, bh)
     trans = [e for e in (spec.get("transitions") or spec.get("edges") or []) if isinstance(e, dict)
@@ -1438,7 +1452,7 @@ def _gen_folder_tree(slide: dict, theme: dict, spec: dict) -> list[dict]:
                     line_width=1.4, radius=16))
     prims.append(_p("rect", 72, 258, 860, 52, fill="$accent", alpha=0.12))
     prims.append(_p("text", 100, 270, 800, 30, text=str(spec.get("root") or "project/"),
-                    font="JetBrains Mono", font_size=15, bold=True, color="$accent"))
+                    font="Consolas", font_size=15, bold=True, color="$accent"))
     lines = []
     for e in entries:
         if isinstance(e, str):
@@ -1447,7 +1461,7 @@ def _gen_folder_tree(slide: dict, theme: dict, spec: dict) -> list[dict]:
             depth = int(_num(e.get("depth"), 0))
             lines.append(("    " * depth + "|-- " if depth else "") + str(e.get("path") or e.get("name") or "").strip())
     prims.append(_p("text", 104, 330, 800, 440, text="\n".join(lines),
-                    font="JetBrains Mono", font_size=16, color="$text", line_spacing=1.45))
+                    font="Consolas", font_size=16, color="$text", line_spacing=1.45))
     notes = [e for e in entries if isinstance(e, dict) and e.get("note")][:5]
     if spec.get("notes"):
         notes = [{"path": "", "note": str(n)} for n in list(spec["notes"])[:5]]
@@ -1459,7 +1473,7 @@ def _gen_folder_tree(slide: dict, theme: dict, spec: dict) -> list[dict]:
         prims.append(_p("rect", 972, y + 12, 10, 68, fill=color))
         prims.append(_p("text", 1006, y + 14, 500, 28,
                         text=str(e.get("path") or f"Ghi chú {i+1}").strip(),
-                        font="JetBrains Mono", font_size=13, bold=True, color=color))
+                        font="Consolas", font_size=13, bold=True, color=color))
         prims.append(_p("text", 1006, y + 44, 500, 40, text=str(e.get("note") or ""),
                         font_size=14.5, color="$text"))
         y += 108

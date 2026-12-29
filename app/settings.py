@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from app.config import get_config_dir
+from app.fonts import safe_font_name
 
 SLIDE_SIZE_PRESETS: dict[str, dict[str, Any]] = {
     "16:9": {"label": "16:9 Màn hình rộng (13.33 × 7.5 in)", "width": 13.333, "height": 7.5},
@@ -68,6 +69,15 @@ class ReportSettings:
     speaker_notes_enabled: bool = True
     filename_pattern: str = "{title}_{date}"
     export_format: str = "zip"       # mặc định ZIP: máy công ty có thể chặn ghi .pptx trực tiếp
+
+    def __post_init__(self) -> None:
+        # Chỉ font Windows an toàn, kể cả khi khởi tạo trực tiếp bằng tên cũ.
+        if self.font_family:
+            self.font_family = safe_font_name(self.font_family)
+        if self.title_font_family:
+            self.title_font_family = safe_font_name(self.title_font_family)
+        if self.mono_font:
+            self.mono_font = safe_font_name(self.mono_font, "mono")
 
     def get_slide_dimensions_inches(self) -> tuple[float, float]:
         """Trả (width_inches, height_inches) thực tế cho python-pptx."""
@@ -171,9 +181,14 @@ class ReportSettings:
         d.bg_color = str(data.get("bg_color") or "").strip()
         def _font_name(v: Any) -> str:
             return re.sub(r"[\x00-\x1f\x7f]", "", str(v or "")).strip()[:80]
-        d.font_family = _font_name(data.get("font_family"))
-        d.title_font_family = _font_name(data.get("title_font_family"))
-        d.mono_font = _font_name(data.get("mono_font"))
+        # Chỉ font Windows an toàn; lựa chọn cũ (font đóng gói/hệ thống lạ)
+        # tự ánh xạ về font an toàn gần nhất, trống = theo theme.
+        _ff, _tf, _mf = (_font_name(data.get("font_family")),
+                         _font_name(data.get("title_font_family")),
+                         _font_name(data.get("mono_font")))
+        d.font_family = safe_font_name(_ff) if _ff else ""
+        d.title_font_family = safe_font_name(_tf) if _tf else ""
+        d.mono_font = safe_font_name(_mf, "mono") if _mf else ""
         try:
             bf = int(data.get("base_font_size", 0) or 0)
             d.base_font_size = 0 if bf <= 0 else max(10, min(18, bf))

@@ -96,7 +96,7 @@ def _kpi(slide, theme):
         val = f"{k.get('value', '—')} {k.get('unit', '')}".strip()
         _txt(prims, x + 26, TOP + 104, cw - 52, 92, val, 40 if len(val) <= 10 else 32, bold=True, color="$text", valign="middle")
         if k.get("delta"):
-            _txt(prims, x + 26, TOP + 208, cw - 52, 40, str(k["delta"]), 14, bold=True, color=RAG[r], font="JetBrains Mono")
+            _txt(prims, x + 26, TOP + 208, cw - 52, 40, str(k["delta"]), 14, bold=True, color=RAG[r], font="Consolas")
         if k.get("target"):
             _txt(prims, x + 26, TOP + 250, cw - 52, 40, str(k["target"]), 13.5, color="$muted")
         spark = [float(v) for v in (k.get("sparkline") or []) if isinstance(v, (int, float))]
@@ -231,9 +231,9 @@ def _code(slide, theme):
     _card(prims, X, TOP, cw, BOT - TOP, fill="#111827", line="#111827")
     _txt(prims, X + 28, TOP + 20, cw - 56, 36,
          f"{block.get('filename') or 'code'}  //  {str(block.get('language') or '').upper()}",
-         13, bold=True, color="#FBBF24", font="JetBrains Mono")
+         13, bold=True, color="#FBBF24", font="Consolas")
     _txt(prims, X + 28, TOP + 72, cw - 56, BOT - TOP - 96, "\n".join(lines), 14.5,
-         color="#E5E7EB", font="JetBrains Mono", line_spacing=1.28)
+         color="#E5E7EB", font="Consolas", line_spacing=1.28)
     bx = X + cw + 28
     _card(prims, bx, TOP, W - cw - 28, BOT - TOP, fill="$surface_alt")
     _txt(prims, bx + 28, TOP + 24, W - cw - 84, 70, str(slide.get("right_title") or "Tham số & luồng xử lý"),
@@ -352,7 +352,7 @@ def _measurement(slide, theme):
         vx = bx + bw * (val - lo) / span
         prims.append(_p("ellipse", vx - 17, y + row / 2 - 17, 34, 34, fill=RAG[r], line="#FFFFFF", line_width=2.5))
         _txt(prims, bx, y + row - 42, bw, 28, f"LSL {lsl:g}        {val:g} {m.get('unit','')}        USL {usl:g}",
-             12, bold=True, color="$muted", align="center", font="JetBrains Mono")
+             12, bold=True, color="$muted", align="center", font="Consolas")
         _chip(prims, X + W - 330, y + 18, r, str(m.get("status") or ""))
         if m.get("note"):
             _txt(prims, X + W - 330, y + 62, 300, row - 76, str(m["note"]), 12.5, color="$muted", line_spacing=1.15)
@@ -399,7 +399,7 @@ def _tech_conclusion(slide, theme):
     _txt(prims, X + 30, TOP + 350, W - 60, 40, "GIỚI HẠN ÁP DỤNG", 18, bold=True, color="$text")
     _bullets(prims, slide.get("limitations"), X + 30, TOP + 404, W - 60, BOT - TOP - 440, 15, max_items=4)
     if verdict.get("signoff"):
-        _txt(prims, X + 30, BOT - 44, W - 60, 32, str(verdict["signoff"]), 12, bold=True, color="$muted", font="JetBrains Mono")
+        _txt(prims, X + 30, BOT - 44, W - 60, 32, str(verdict["signoff"]), 12, bold=True, color="$muted", font="Consolas")
     return prims
 
 

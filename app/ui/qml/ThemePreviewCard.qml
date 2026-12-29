@@ -24,7 +24,7 @@ Rectangle {
                            ? themeData.chart_palette
                            : [tAccent, tAccent2, "#8A6216", "#2E6B4E"]
     property int tRadius: Math.min(10, Math.max(0, Number(themeData.corner_radius !== undefined ? themeData.corner_radius : 4)))
-    property string tTitleFont: studio.resolvePreviewFont(String(themeData.title_font_family || themeData.font_family || "Be Vietnam Pro"))
+    property string tTitleFont: studio.resolvePreviewFont(String(themeData.title_font_family || themeData.font_family || "Calibri"))
 
     radius: DesignTokens.rMd
     color: selected

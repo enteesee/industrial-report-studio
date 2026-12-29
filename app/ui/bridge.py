@@ -116,6 +116,7 @@ from app.skills_loader import (
     set_skill_enabled,
     set_skill_priority,
 )
+from app.fonts import WINDOWS_SAFE_FONTS, safe_font_name
 from app.slide_ir import apply_slide_diff_decisions, normalize_locks, normalize_permission, parse_slide_scope
 from app.source_registry import SOURCE_ROLES, get_mode_role_label, normalize_source_entry
 from app.templates import (
@@ -408,6 +409,7 @@ class StudioBridge(QObject):
         self._slide_progress_delay: float = 0.02
         self._live_logs: list[dict[str, str]] = []
         self._scene_cache: dict[str, Any] = {}
+        self._scene_revision: int = 0  # tăng mỗi lần đổi font/theme: ép live view vẽ lại
         self._live_diff: list[dict[str, Any]] = []
         self._pending_before_plan: Optional[dict[str, Any]] = None
         self._pending_proposed_plan: Optional[dict[str, Any]] = None
@@ -656,18 +658,41 @@ class StudioBridge(QObject):
 
     @Property("QVariantList", constant=True)
     def fontFamilies(self) -> list[dict[str, Any]]:
-        """Font chọn được: đóng gói (nhúng vào PPTX) trước, rồi font hệ thống."""
-        bundled = ["Be Vietnam Pro", "Inter", "JetBrains Mono"]
+        """Chỉ font cơ bản Windows có sẵn — không nhúng font vào PPTX
+        (nhúng gây lỗi 'Cannot be installed' trên máy công ty)."""
         out = [{"id": "", "label": "Theo theme", "source": "theme"}]
-        out += [{"id": f, "label": f + " · đóng gói", "source": "bundled"} for f in bundled]
-        try:
-            system = sorted({f.strip() for f in QFontDatabase.families() if f and f.strip()},
-                            key=str.casefold)
-        except Exception:
-            system = []
-        out += [{"id": f, "label": f, "source": "system"}
-                for f in system if f not in bundled and not f.startswith(".")]
-        return out[:600]
+        out += [{"id": f, "label": f + " · Windows có sẵn", "source": "windows"}
+                for f in WINDOWS_SAFE_FONTS]
+        return out
+
+    @Property("QVariantList", constant=True)
+    def installedFontFamilies(self) -> list[str]:
+        """Font máy đang có (gồm font đóng gói đã nạp) cho canvas live view:
+        Qt Canvas từ chối cả chuỗi font nếu family chưa cài, chữ rơi về
+        mặc định 10px — QML phải thay bằng font gần nhất đã có."""
+        cached = getattr(self, "_installed_font_families", None)
+        if cached is None:
+            try:
+                cached = sorted({f.strip() for f in QFontDatabase.families()
+                                 if f and f.strip()})
+            except Exception:
+                cached = []
+            self._installed_font_families = cached
+        return cached
+
+    @Slot(str, result=str)
+    def previewCanvasFamily(self, font_name: str) -> str:
+        """Family canvas live view vẽ được: font thật nếu máy có (Windows
+        có đủ font an toàn), thiếu thì font đóng gói gần nhất. Qt Canvas
+        từ chối cả chuỗi font nếu family chưa cài, chữ rơi về 10px."""
+        name = safe_font_name(font_name)
+        if name in self.installedFontFamilies:
+            return name
+        return {"Calibri": "Be Vietnam Pro", "Arial": "Inter",
+                "Segoe UI": "Inter", "Tahoma": "Inter", "Verdana": "Inter",
+                "Times New Roman": "Be Vietnam Pro",
+                "Consolas": "JetBrains Mono",
+                "Courier New": "JetBrains Mono"}.get(name, "Be Vietnam Pro")
 
     @Slot()
     def resetFontSettings(self) -> None:
@@ -678,17 +703,8 @@ class StudioBridge(QObject):
 
     @Slot(str, result=str)
     def resolvePreviewFont(self, font_name: str) -> str:
-        """Trả tên font nếu đã cài trên hệ thống, nếu chưa có thì fallback về Be Vietnam Pro để preview sạch lỗi Canvas."""
-        clean = (font_name or "").strip()
-        if not clean:
-            return self._ui_sans_font
-        try:
-            families = set(QFontDatabase.families())
-            if clean in families:
-                return clean
-        except Exception:
-            pass
-        return self._ui_sans_font
+        """Font preview = đúng font Windows an toàn sẽ ghi vào PPTX."""
+        return safe_font_name(font_name)
 
     def setResolvedFonts(self, sans: str, mono: str) -> None:
         self._ui_sans_font = sans or self._ui_sans_font
@@ -998,6 +1014,7 @@ class StudioBridge(QObject):
                 scene = self._scene_for(s, i, len(slides), theme, slide_w, slide_h, logo)
                 if scene is not None:
                     s["scene"] = scene
+                    s["scene_revision"] = self._scene_revision
         return slides
 
     @Property("QVariantList", notify=slidesChanged)
@@ -1027,6 +1044,7 @@ class StudioBridge(QObject):
             scene = self._scene_for(slide, i, len(raw), theme, slide_w, slide_h, logo)
             if scene is not None:
                 slide["scene"] = scene
+                slide["scene_revision"] = self._scene_revision
             return slide
         return {}
 
@@ -2077,6 +2095,10 @@ class StudioBridge(QObject):
                 self._project["slide_plan"]["theme"] = self._project["theme"]
         # Ghi nhớ lựa chọn export_format & setting làm mặc định toàn app
         self._config = save_config(default_report_settings=normalized)
+        # Đổi font/cỡ/theme phải thấy ngay trên live view: xóa cache scene
+        # và tăng revision để canvas QML vẽ lại, không giữ bản cũ.
+        self._scene_cache.clear()
+        self._scene_revision += 1
         self._autosave()
         self.settingsChanged.emit()
         self.slidesChanged.emit()
@@ -2097,6 +2119,8 @@ class StudioBridge(QObject):
         settings["bg_color"] = ""
         # Giữ nguyên lựa chọn font/cỡ chữ user đã chốt trong Cài đặt.
         self._project["report_settings"] = ReportSettings.from_dict(settings).to_dict()
+        self._scene_cache.clear()
+        self._scene_revision += 1
         self._autosave()
         self.settingsChanged.emit()
         self.slidesChanged.emit()
@@ -3245,6 +3269,8 @@ class StudioBridge(QObject):
         settings["bg_color"] = ""
         settings["accent_color"] = ""
         self._project["report_settings"] = ReportSettings.from_dict(settings).to_dict()
+        self._scene_cache.clear()
+        self._scene_revision += 1
         self._autosave()
         self.settingsChanged.emit()
         self.slidesChanged.emit()

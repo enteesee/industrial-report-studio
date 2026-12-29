@@ -23,6 +23,7 @@ from PIL import Image
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE, PP_PLACEHOLDER
 
+from app.fonts import safe_font_name
 from app.ai_client import AIClientError, OpenAICompatibleClient
 from app.ai_log import log_ai_event
 from app.cache import get_cached_analysis, set_cached_analysis
@@ -828,7 +829,7 @@ def extract_pptx_theme_details(pptx_bytes: bytes, filename: str = "reference.ppt
     body_font = (
         body_font_counter.most_common(1)[0][0]
         if body_font_counter
-        else (minor_font or (title_font_counter.most_common(1)[0][0] if title_font_counter else "") or major_font or "Be Vietnam Pro")
+        else (minor_font or (title_font_counter.most_common(1)[0][0] if title_font_counter else "") or major_font or "Calibri")
     )
     title_font = (
         title_font_counter.most_common(1)[0][0]
@@ -839,13 +840,21 @@ def extract_pptx_theme_details(pptx_bytes: bytes, filename: str = "reference.ppt
         mono_font = mono_font_counter.most_common(1)[0][0]
         extracted_items.append(f"Font monospace: {mono_font}")
     else:
-        mono_font = "JetBrains Mono"
-        missing_items.append("Không có font monospace trong PPTX — dùng JetBrains Mono")
+        mono_font = "Consolas"
+        missing_items.append("Không có font monospace trong PPTX — dùng Consolas (Windows có sẵn)")
 
     if body_font_counter or title_font_counter:
         extracted_items.append(
             f"Font thực dùng: tiêu đề '{title_font}', nội dung '{body_font}'"
         )
+    # Chỉ font Windows an toàn, không nhúng font: font mẫu lạ ánh xạ gần nhất.
+    _mapped = (safe_font_name(body_font), safe_font_name(title_font),
+               safe_font_name(mono_font, "mono"))
+    if _mapped != (body_font, title_font, mono_font):
+        extracted_items.append(
+            f"Font ánh xạ về Windows an toàn: tiêu đề '{_mapped[1]}', "
+            f"nội dung '{_mapped[0]}', mono '{_mapped[2]}'")
+    body_font, title_font, mono_font = _mapped
 
     all_body_sz = body_sizes or master_body_sizes
     if all_body_sz:
@@ -1410,9 +1419,9 @@ async def analyze_style_reference(
             "muted_color": palette["muted_color"],
             "accent_color": palette["accent_color"],
             "chart_palette": [palette["accent_color"], "#5B8DEF", "#2EB872", "#E5B43B", "#8B9CB3"],
-            "font_family": "Be Vietnam Pro",
-            "title_font_family": "Be Vietnam Pro",
-            "mono_font": "JetBrains Mono",
+            "font_family": "Calibri",
+            "title_font_family": "Calibri",
+            "mono_font": "Consolas",
             "base_font_size": 13,
             "title_font_size": 21,
             "corner_radius": 6,

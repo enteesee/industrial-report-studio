@@ -226,8 +226,8 @@ def test_pptx_unusual_theme_extract_save_restart_apply_and_export(tmp_path: Path
     assert theme["surface_color"] == "#143127"
     assert theme["accent_color"] == "#14B8A6"
     assert theme["is_light"] is False
-    assert theme["font_family"] == "Source Sans 3"
-    assert theme["title_font_family"] == "IBM Plex Sans"
+    assert theme["font_family"] == "Calibri"  # Source Sans 3 ánh xạ Windows an toàn
+    assert theme["title_font_family"] == "Calibri"  # IBM Plex Sans ánh xạ Windows an toàn
     assert theme["base_font_size"] == 14
     assert theme["title_font_size"] == 24
     assert theme["corner_radius"] >= 4
@@ -248,8 +248,8 @@ def test_pptx_unusual_theme_extract_save_restart_apply_and_export(tmp_path: Path
     assert reloaded["id"] == saved["id"]
     assert reloaded["bg_color"] == "#0D221B"
     assert reloaded["accent_color"] == "#14B8A6"
-    assert reloaded["font_family"] == "Source Sans 3"
-    assert reloaded["title_font_family"] == "IBM Plex Sans"
+    assert reloaded["font_family"] == "Calibri"
+    assert reloaded["title_font_family"] == "Calibri"
     assert reloaded["corner_radius"] == saved["corner_radius"]
 
     # 3. Áp dụng vào deck & xuất PPTX -> mở lại kiểm màu nền, màu nhấn, font & bo góc
@@ -281,8 +281,8 @@ def test_pptx_unusual_theme_extract_save_restart_apply_and_export(tmp_path: Path
 
     assert "#14B8A6" in found_fills
     assert "#143127" in found_fills
-    assert "Source Sans 3" in found_fonts
-    assert "IBM Plex Sans" in found_fonts
+    assert "Calibri" in found_fonts  # font mẫu lạ ánh xạ Windows an toàn, không nhúng
+    assert found_fonts <= {"Calibri", "Consolas", "Segoe UI"}
     assert found_rounded is True
 
 
@@ -492,7 +492,7 @@ def test_custom_theme_crud_duplicate_delete_and_json_export_import(tmp_path: Pat
     assert reimported["accent_color"] == "#38BDF8"
     assert reimported["corner_radius"] == 10
     assert reimported["title_font_size"] == 23
-    assert reimported["title_font_family"] == "Inter"
+    assert reimported["title_font_family"] == "Segoe UI"  # Inter ánh xạ font Windows an toàn
     assert reimported["footer_position"] == "bottom-center"
     assert reimported["logo_position"] == "top-left"
 

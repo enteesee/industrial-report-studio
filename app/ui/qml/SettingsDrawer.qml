@@ -663,7 +663,7 @@ Dialog {
                             }
                             StudioHelpTip {
                                 title: "Font & cỡ chữ slide"
-                                text: "Áp dụng đồng nhất live view và file PPTX xuất ra. Font đóng gói được nhúng vào file; font hệ thống ghi đúng tên, máy đích cần có font đó. Để 'Theo theme' nếu không muốn ghi đè."
+                                text: "Áp dụng đồng nhất live view và file PPTX xuất ra, đổi là thấy ngay. Chỉ dùng font cơ bản Windows có sẵn (Calibri/Arial/Times New Roman/Consolas/Courier New/Segoe UI/Tahoma/Verdana), không nhúng font vào file để tránh lỗi Cannot be installed. Để 'Theo theme' nếu không muốn ghi đè."
                             }
                             Item { Layout.fillWidth: true }
                             StudioButton {
@@ -1143,7 +1143,7 @@ Dialog {
                                             StudioTextField {
                                                 Layout.fillWidth: true; implicitHeight: 28; fontSize: 11
                                                 text: (studio.extractedStyle.theme && studio.extractedStyle.theme.font_family) || ""
-                                                placeholderText: "Be Vietnam Pro"
+                                                placeholderText: "Calibri"
                                                 onEditingFinished: studio.updateExtractedStyleField("font_family", text)
                                             }
                                         }

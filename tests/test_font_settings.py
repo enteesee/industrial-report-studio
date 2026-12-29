@@ -20,9 +20,9 @@ def _theme(settings):
 
 def test_settings_roundtrip_and_clamp():
     s = ReportSettings.from_dict({
-        "font_family": "Inter", "title_font_family": "Arial",
+        "font_family": "Verdana", "title_font_family": "Arial",
         "mono_font": "Consolas", "base_font_size": 16, "slide_font_scale": 9})
-    assert (s.font_family, s.title_font_family, s.mono_font) == ("Inter", "Arial", "Consolas")
+    assert (s.font_family, s.title_font_family, s.mono_font) == ("Verdana", "Arial", "Consolas")
     assert s.base_font_size == 16 and s.slide_font_scale == 1.4
     d = ReportSettings.from_dict(s.to_dict())
     assert d.to_dict() == s.to_dict()
@@ -32,10 +32,10 @@ def test_settings_roundtrip_and_clamp():
 
 def test_font_overrides_and_scale_in_scene():
     base = compile_scene(SLIDE, _theme({}))
-    theme = _theme({"font_family": "Inter", "title_font_family": "Arial",
+    theme = _theme({"font_family": "Verdana", "title_font_family": "Arial",
                     "mono_font": "Consolas", "base_font_size": 16,
                     "slide_font_scale": 1.2})
-    assert theme["font_family"] == "Inter"
+    assert theme["font_family"] == "Verdana"
     assert theme["title_font_family"] == "Arial"
     assert theme["mono_font"] == "Consolas"
     assert theme["base_font_size"] == 16
@@ -43,7 +43,7 @@ def test_font_overrides_and_scale_in_scene():
     assert abs(theme["font_size_factor"] - (16 / 13) * 1.2) < 0.001
     scene = compile_scene(SLIDE, theme)
     fonts = {p.get("font") for p in scene["primitives"] if p.get("text")}
-    assert "Inter" in fonts and "Arial" in fonts and "Consolas" in fonts
+    assert "Verdana" in fonts and "Arial" in fonts and "Consolas" in fonts
     assert "JetBrains Mono" not in fonts
     pairs = [(a["font_size"], b["font_size"]) for a, b in
              zip(base["primitives"], scene["primitives"]) if a.get("text")]
@@ -52,7 +52,7 @@ def test_font_overrides_and_scale_in_scene():
 
 
 def test_export_pptx_uses_chosen_fonts_and_sizes():
-    settings = ReportSettings(font_family="Inter", title_font_family="Arial",
+    settings = ReportSettings(font_family="Verdana", title_font_family="Arial",
                               mono_font="Consolas", base_font_size=16,
                               slide_font_scale=1.2)
     plan = {"title": "Báo cáo", "theme": "editorial-executive", "slides": [SLIDE]}
@@ -62,10 +62,12 @@ def test_export_pptx_uses_chosen_fonts_and_sizes():
             for sh in prs.slides[0].shapes if sh.has_text_frame
             for para in sh.text_frame.paragraphs for r in para.runs if r.text.strip()]
     names = {n for _, n, _ in runs}
-    assert {"Inter", "Arial", "Consolas"} <= names
-    # font đóng gói Inter được nhúng; font hệ thống ghi đúng tên
+    assert {"Verdana", "Arial", "Consolas"} <= names
+    # KHÔNG nhúng font (lỗi Cannot be installed): không có ppt/fonts/
     with zipfile.ZipFile(io.BytesIO(data)) as z:
-        assert any(n.startswith("ppt/fonts/") for n in z.namelist())
+        assert not any(n.startswith("ppt/fonts/") for n in z.namelist())
+        pres = z.read("ppt/presentation.xml").decode("utf-8")
+        assert "embeddedFontLst" not in pres and "embedTrueTypeFonts" not in pres
     scene = compile_scene(SLIDE, _theme(settings.to_dict()))
     scene_sizes = sorted(round(p["font_size"], 1) for p in scene["primitives"] if p.get("text"))
     pptx_sizes = sorted(round(sz, 1) for _, _, sz in runs if sz)

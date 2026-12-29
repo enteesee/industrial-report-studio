@@ -22,6 +22,7 @@ from pptx.util import Inches, Pt
 from app.code_context import format_code_block_for_slide
 from app.graphics import compile_scene, render_scene_pptx
 from app.design_system import Grid12
+from app.fonts import strip_embedded_fonts
 from app.settings import ReportSettings
 from app.source_registry import build_source_manifest_entries
 from app.templates import apply_settings_to_theme, resolve_theme
@@ -41,50 +42,6 @@ RAG_COLORS_LIGHT = {
     "red": ("#B91C1C", "NGUY CƠ"),
 }
 
-
-
-_BUNDLED_FONT_FILES = {
-    "Be Vietnam Pro": ("BeVietnamPro-Regular.ttf", "BeVietnamPro-Bold.ttf"),
-    "Inter": ("Inter-Regular.ttf", "Inter-Bold.ttf"),
-    "JetBrains Mono": ("JetBrainsMono-Regular.ttf", "JetBrainsMono-Bold.ttf"),
-}
-
-
-def _embed_bundled_fonts(prs: Presentation) -> None:
-    """Nhúng font đóng gói vào PPTX để máy đích thiếu font vẫn khớp live view."""
-    try:
-        from pptx.opc.package import Part
-        from pptx.opc.packuri import PackURI
-        from pptx.oxml.ns import qn
-        from lxml import etree
-        pres_el = prs.part._element
-        if pres_el.find(qn("p:embeddedFontLst")) is not None:
-            return
-        font_dir = Path(__file__).parent / "ui" / "assets" / "fonts"
-        lst = etree.SubElement(pres_el, qn("p:embeddedFontLst"))
-        # embeddedFontLst phải đứng trước defaultTextStyle/extLst theo schema.
-        for tag in ("p:defaultTextStyle", "p:extLst"):
-            ref = pres_el.find(qn(tag))
-            if ref is not None:
-                pres_el.remove(lst); ref.addprevious(lst); break
-        idx = 1
-        for typeface, (regular, bold) in _BUNDLED_FONT_FILES.items():
-            entry = etree.SubElement(lst, qn("p:embeddedFont"))
-            font_el = etree.SubElement(entry, qn("p:font"))
-            font_el.set("typeface", typeface)
-            for tag, fname in (("p:regular", regular), ("p:bold", bold)):
-                fpath = font_dir / fname
-                if not fpath.exists():
-                    continue
-                partname = PackURI(f"/ppt/fonts/font{idx}.fntdata"); idx += 1
-                part = Part(partname, "application/x-fontdata", prs.part.package, fpath.read_bytes())
-                r_id = prs.part.relate_to(
-                    part, "http://schemas.openxmlformats.org/officeDocument/2006/relationships/font")
-                el = etree.SubElement(entry, qn(tag))
-                el.set(qn("r:id"), r_id)
-        pres_el.set("embedTrueTypeFonts", "1")
-    except Exception:
-        pass  # nhúng font thất bại không được chặn xuất file
 
 
 def _rag_style(rag: Any, is_light: bool = False) -> tuple[str, str]:
@@ -3201,7 +3158,7 @@ def export_pptx_bytes(
         if slides_data:
             _reorder_and_prune_slides(prs, keep_plan)
 
-        _embed_bundled_fonts(prs)
+        strip_embedded_fonts(prs)
         buf = io.BytesIO()
         prs.save(buf)
         return buf.getvalue()
@@ -3220,7 +3177,7 @@ def export_pptx_bytes(
             report_title, report_subtitle, slide_w, slide_h, cfg,
         )
 
-    _embed_bundled_fonts(prs)
+    strip_embedded_fonts(prs)
     buf = io.BytesIO()
     prs.save(buf)
     return buf.getvalue()

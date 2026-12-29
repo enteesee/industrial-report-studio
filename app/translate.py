@@ -16,6 +16,7 @@ from pptx.util import Pt
 
 from app.ai_client import AIClientError, OpenAICompatibleClient
 from app.ai_log import log_ai_event
+from app.fonts import strip_embedded_fonts
 from app.cache import compute_sha256_text, get_cached_analysis, set_cached_analysis
 from app.ingest import parse_pptx_to_slide_plan
 from app.settings import ReportSettings
@@ -327,6 +328,7 @@ def _apply_translations_to_pptx(
                 except Exception:
                     pass
 
+    strip_embedded_fonts(prs)  # không nhúng font: tránh lỗi Cannot be installed
     out_buf = io.BytesIO()
     prs.save(out_buf)
     return out_buf.getvalue(), overflow_warnings

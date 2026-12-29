@@ -781,7 +781,7 @@ def test_enterprise_themes_light_dominant_best_for_wcag_and_pptx_parity() -> Non
         for tok in required_tokens:
             assert tok in theme and theme[tok] not in (None, ""), f"Theme {tid} thiếu token {tok}"
         assert len(theme["best_for"]) >= 15, f"Theme {tid} thiếu mô tả best_for"
-        assert theme["font_family"] == "Be Vietnam Pro"
+        assert theme["font_family"] == "Calibri"
         assert theme["base_font_size"] >= 13
         assert theme["title_font_size"] >= 20
         assert contrast_ratio(theme["text_color"], theme["bg_color"]) >= 7.0

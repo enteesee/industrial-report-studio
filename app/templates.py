@@ -5,6 +5,8 @@ from __future__ import annotations
 import copy
 from typing import Any, Optional
 
+from app.fonts import sanitize_theme_fonts
+
 VALID_LAYOUTS = (
     "cover",
     "agenda",
@@ -78,9 +80,9 @@ THEME_PRESETS: dict[str, dict[str, Any]] = {
         "accent_color": "#B5381A",
         "accent_secondary": "#1E4D5C",
         "chart_palette": ["#B5381A", "#1E4D5C", "#8A6216", "#2E6B4E", "#6B645C"],
-        "font_family": "Be Vietnam Pro",
+        "font_family": "Calibri",
         "title_font_family": "Noto Serif",
-        "mono_font": "JetBrains Mono",
+        "mono_font": "Consolas",
         "base_font_size": 13,
         "title_font_size": 23,
         "corner_radius": 2,
@@ -122,9 +124,9 @@ THEME_PRESETS: dict[str, dict[str, Any]] = {
         "accent_color": "#F5B027",
         "accent_secondary": "#22D3EE",
         "chart_palette": ["#F5B027", "#22D3EE", "#34D399", "#F87171", "#94A3B8"],
-        "font_family": "Be Vietnam Pro",
-        "title_font_family": "Be Vietnam Pro",
-        "mono_font": "JetBrains Mono",
+        "font_family": "Calibri",
+        "title_font_family": "Calibri",
+        "mono_font": "Consolas",
         "base_font_size": 13,
         "title_font_size": 22,
         "corner_radius": 3,
@@ -166,9 +168,9 @@ THEME_PRESETS: dict[str, dict[str, Any]] = {
         "accent_color": "#C21B1B",
         "accent_secondary": "#111317",
         "chart_palette": ["#C21B1B", "#111317", "#4B5563", "#0F766E", "#9CA3AF"],
-        "font_family": "Be Vietnam Pro",
-        "title_font_family": "Be Vietnam Pro",
-        "mono_font": "JetBrains Mono",
+        "font_family": "Calibri",
+        "title_font_family": "Calibri",
+        "mono_font": "Consolas",
         "base_font_size": 13,
         "title_font_size": 24,
         "corner_radius": 0,
@@ -210,9 +212,9 @@ THEME_PRESETS: dict[str, dict[str, Any]] = {
         "accent_color": "#4DD8FF",
         "accent_secondary": "#FBBF24",
         "chart_palette": ["#4DD8FF", "#FBBF24", "#4ADE80", "#FB7185", "#93C5FD"],
-        "font_family": "Be Vietnam Pro",
-        "title_font_family": "Be Vietnam Pro",
-        "mono_font": "JetBrains Mono",
+        "font_family": "Calibri",
+        "title_font_family": "Calibri",
+        "mono_font": "Consolas",
         "base_font_size": 13,
         "title_font_size": 21,
         "corner_radius": 2,
@@ -254,9 +256,9 @@ THEME_PRESETS: dict[str, dict[str, Any]] = {
         "accent_color": "#3EE0BE",
         "accent_secondary": "#38BDF8",
         "chart_palette": ["#3EE0BE", "#38BDF8", "#FBBF24", "#FB923C", "#CBD5E1"],
-        "font_family": "Be Vietnam Pro",
-        "title_font_family": "Be Vietnam Pro",
-        "mono_font": "JetBrains Mono",
+        "font_family": "Calibri",
+        "title_font_family": "Calibri",
+        "mono_font": "Consolas",
         "base_font_size": 13,
         "title_font_size": 22,
         "corner_radius": 14,
@@ -298,9 +300,9 @@ THEME_PRESETS: dict[str, dict[str, Any]] = {
         "accent_color": "#B83B0B",
         "accent_secondary": "#0E4D5C",
         "chart_palette": ["#0E4D5C", "#B83B0B", "#1F7A6E", "#C67D08", "#55727A"],
-        "font_family": "Be Vietnam Pro",
-        "title_font_family": "Be Vietnam Pro",
-        "mono_font": "JetBrains Mono",
+        "font_family": "Calibri",
+        "title_font_family": "Calibri",
+        "mono_font": "Consolas",
         "base_font_size": 14,
         "title_font_size": 23,
         "corner_radius": 4,
@@ -389,7 +391,7 @@ def _ensure_extended_theme_defaults(theme: dict[str, Any]) -> dict[str, Any]:
     theme.setdefault("slide_font_scale", 1.0)
     theme.setdefault("font_size_factor", 1.0)
     theme.setdefault("title_font_size", 22)
-    theme.setdefault("title_font_family", theme.get("font_family", "Be Vietnam Pro"))
+    theme.setdefault("title_font_family", theme.get("font_family", "Calibri"))
     theme.setdefault("footer_position", "")
     theme.setdefault("logo_position", "")
     theme.setdefault("best_for", theme.get("tagline", "Báo cáo doanh nghiệp & công nghiệp"))
@@ -411,7 +413,7 @@ def _ensure_extended_theme_defaults(theme: dict[str, Any]) -> dict[str, Any]:
     theme.setdefault("process_style", "editorial_numbered_flow" if theme.get("is_light") else "terminal_pipeline")
     theme.setdefault("conclusion_style", "editorial_manifesto" if theme.get("is_light") else "dark_decision_desk")
     theme.setdefault("motif", "editorial_rules" if theme.get("is_light") else "data_ticks")
-    return theme
+    return sanitize_theme_fonts(theme)
 
 
 def resolve_theme(theme_input: Any) -> dict[str, Any]:

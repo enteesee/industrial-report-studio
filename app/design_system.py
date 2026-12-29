@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from app.config import get_config_dir
+from app.fonts import safe_font_name
 from app.templates import DEFAULT_THEME_ID, THEME_PRESETS, _THEME_ALIASES, resolve_theme
 
 DESIGN_SYSTEM_VERSION = "2.0"
@@ -735,10 +736,9 @@ def import_theme_json(raw_json: str) -> dict[str, Any]:
         is_light = relative_luminance(bg) > 0.42
 
     theme_id = str(data.get("id") or "custom-theme").strip() or "custom-theme"
-    font_family = str(typo.get("font_family") or data.get("font_family") or "Be Vietnam Pro").strip() or "Be Vietnam Pro"
-    title_font_family = (
-        str(typo.get("title_font_family") or data.get("title_font_family") or font_family).strip() or font_family
-    )
+    font_family = safe_font_name(str(typo.get("font_family") or data.get("font_family") or "Calibri").strip())
+    title_font_family = safe_font_name(
+        str(typo.get("title_font_family") or data.get("title_font_family") or font_family).strip())
 
     try:
         base_font_size = max(10, min(18, int(typo.get("base_font_size") or data.get("base_font_size") or 13)))
@@ -802,7 +802,7 @@ def import_theme_json(raw_json: str) -> dict[str, Any]:
         "chart_palette": clean_palette,
         "font_family": font_family,
         "title_font_family": title_font_family,
-        "mono_font": str(typo.get("mono_font") or data.get("mono_font") or "JetBrains Mono").strip() or "JetBrains Mono",
+        "mono_font": safe_font_name(str(typo.get("mono_font") or data.get("mono_font") or "Consolas").strip(), "mono"),
         "base_font_size": base_font_size,
         "title_font_size": title_font_size,
         "corner_radius": corner_radius,

@@ -11,6 +11,19 @@ Item {
     property bool isProcessing: false
     property string slideSizeKey: "16:9"
 
+    // Đổi font/cỡ/theme: slideData mới phải vẽ lại canvas ngay, không chờ
+    // onSceneChanged (var lồng nhau có thể không phát tín hiệu đổi).
+    // Canvas: family chưa cài trên máy -> Qt bỏ cả cỡ chữ (rơi về 10px).
+    // Máy Windows có đủ font an toàn nên dùng đúng mặt chữ; máy thiếu thì
+    // dùng font đóng gói gần nhất để cỡ/mặt chữ vẫn thay đổi đúng.
+    function canvasFamily(f) {
+        if (typeof studio !== "undefined" && studio && studio.previewCanvasFamily)
+            return studio.previewCanvasFamily(String(f || "Calibri"))
+        return "Be Vietnam Pro"
+    }
+    onSlideDataChanged: sceneCanvas.requestPaint()
+    onSlideThemeChanged: sceneCanvas.requestPaint()
+
     function aspectRatio() {
         if (slideSizeKey === "4:3") return 4.0 / 3.0
         if (slideSizeKey === "16:10") return 16.0 / 10.0
@@ -119,13 +132,13 @@ Item {
     property string themeAccent: slideTheme.accent_color || "#B5381A"
     property string themeAccent2: slideTheme.accent_secondary || themeAccent
     property string themeFont: (slideTheme && slideTheme.font_family)
-                               ? studio.resolvePreviewFont(String(slideTheme.font_family))
+                               ? root.canvasFamily(studio.resolvePreviewFont(String(slideTheme.font_family)))
                                : studio.sansFont
     property string themeTitleFont: (slideTheme && slideTheme.title_font_family)
-                                    ? studio.resolvePreviewFont(String(slideTheme.title_font_family))
+                                    ? root.canvasFamily(studio.resolvePreviewFont(String(slideTheme.title_font_family)))
                                     : themeFont
     property string themeMonoFont: (slideTheme && slideTheme.mono_font)
-                                   ? studio.resolvePreviewFont(String(slideTheme.mono_font))
+                                   ? root.canvasFamily(studio.resolvePreviewFont(String(slideTheme.mono_font)))
                                    : studio.monoFont
     property int themeCornerRadius: (slideTheme && slideTheme.corner_radius !== undefined)
                                     ? Math.max(0, Math.min(16, Math.round(Number(slideTheme.corner_radius))))
@@ -3234,9 +3247,12 @@ Item {
         z: 50
         Canvas {
             id: sceneCanvas
+            objectName: "sceneCanvas"
             anchors.fill: parent
             property var scene: (slideData && slideData.scene) ? slideData.scene : null
+            property int sceneRevision: (slideData && slideData.scene_revision) ? slideData.scene_revision : 0
             onSceneChanged: requestPaint()
+            onSceneRevisionChanged: requestPaint()
             onWidthChanged: requestPaint()
             onHeightChanged: requestPaint()
             onPaint: {
@@ -3313,7 +3329,7 @@ Item {
                                 vmax = Math.max(vmax, sers[vi].values[vj])
                         vmax *= 1.12
                         var px = p.x + 70, py = p.y + 26, pw = p.w - 110, ph = p.h - 110
-                        ctx.font = "400 " + (11 * ptPx * sx) + "px '" + (p.chart.font || "Be Vietnam Pro") + "'"
+                        ctx.font = '400 ' + Math.round(11 * ptPx * sx * 10) / 10 + 'px "' + root.canvasFamily(p.chart.font || "Calibri") + '"'
                         ctx.textBaseline = "top"
                         for (var g = 0; g < 5; g++) {
                             var gy = py + ph - g * ph / 4
@@ -3340,7 +3356,7 @@ Item {
                                         ctx.fillStyle = color
                                         ctx.fillRect(bx * sx, vy * sy, (bw - 6) * sx, (py + ph - vy) * sy)
                                     }
-                                    ctx.font = "700 " + (11 * ptPx * sx) + "px '" + (p.chart.font || "Be Vietnam Pro") + "'"
+                                    ctx.font = '700 ' + Math.round(11 * ptPx * sx * 10) / 10 + 'px "' + root.canvasFamily(p.chart.font || "Calibri") + '"'
                                     ctx.fillStyle = color
                                     var vlab = v.toString()
                                     ctx.fillText(vlab, cx2 * sx - ctx.measureText(vlab).width / 2, (vy - 34 - si * 28) * sy)
@@ -3362,7 +3378,7 @@ Item {
                                     ctx.closePath(); ctx.fill(); ang += sweep
                                 }
                             }
-                            ctx.font = "700 " + (11 * ptPx * sx) + "px '" + (p.chart.font || "Be Vietnam Pro") + "'"
+                            ctx.font = '700 ' + Math.round(11 * ptPx * sx * 10) / 10 + 'px "' + root.canvasFamily(p.chart.font || "Calibri") + '"'
                             ctx.fillStyle = col(p.chart.muted_color, 1)
                             for (var cj = 0; cj < cats.length; cj++)
                                 ctx.fillText(cats[cj], (px + cj * gw + gw / 2) * sx - ctx.measureText(cats[cj]).width / 2, (py + ph + 12) * sy)
@@ -3379,7 +3395,7 @@ Item {
                         var cols = p.headers.length, rows = p.rows || []
                         var cw2 = p.w / cols, rh = p.h / (rows.length + 1)
                         ctx.textBaseline = "top"
-                        ctx.font = "700 " + (13 * ptPx * sx) + "px '" + (p.font || "Be Vietnam Pro") + "'"
+                        ctx.font = '700 ' + Math.round(13 * ptPx * sx * 10) / 10 + 'px "' + root.canvasFamily(p.font || "Calibri") + '"'
                         for (var hi = 0; hi < cols; hi++) {
                             ctx.fillStyle = col(p.header_fill, 1)
                             ctx.fillRect((p.x + hi * cw2) * sx, p.y * sy, cw2 * sx, rh * sy)
@@ -3393,7 +3409,7 @@ Item {
                                 ctx.fillRect((p.x + ci2 * cw2) * sx, (p.y + (ri + 1) * rh) * sy, cw2 * sx, rh * sy)
                                 ctx.strokeStyle = col(p.border_color, 1); ctx.lineWidth = 1
                                 ctx.strokeRect((p.x + ci2 * cw2) * sx, (p.y + (ri + 1) * rh) * sy, cw2 * sx, rh * sy)
-                                ctx.font = (ci2 === 0 ? "700 " : "400 ") + (13 * ptPx * sx) + "px '" + (p.font || "Be Vietnam Pro") + "'"
+                                ctx.font = (ci2 === 0 ? "700 " : "400 ") + Math.round(13 * ptPx * sx * 10) / 10 + 'px "' + root.canvasFamily(p.font || "Calibri") + '"'
                                 ctx.fillStyle = col(p.text_color, 1)
                                 ctx.fillText((rows[ri] || [])[ci2] || "", (p.x + ci2 * cw2 + 12) * sx, (p.y + (ri + 1) * rh + rh / 2 - 11) * sy)
                             }
@@ -3424,7 +3440,7 @@ Item {
                     }
                     if (p.text) {
                         var fontPx = p.font_size * ptPx * sx
-                        ctx.font = (p.italic ? "italic " : "") + (p.bold ? "700 " : "400 ") + fontPx + "px '" + p.font + "'"
+                        ctx.font = (p.italic ? "italic " : "") + (p.bold ? "700 " : "400 ") + Math.round(fontPx * 10) / 10 + 'px "' + root.canvasFamily(p.font) + '"'
                         ctx.fillStyle = col(p.color, 1)
                         ctx.textBaseline = "top"
                         var lines = p._lines || [p.text]

@@ -58,11 +58,11 @@ def test_scene_canvas_follows_slide_size():
     assert abs(prs.slide_width / 914400 - 10.0) < 0.01
 
 
-def test_bundled_fonts_embedded_in_pptx():
+def test_no_embedded_fonts_in_pptx():
+    # Nhúng font gây 'Cannot be installed' trên máy công ty: cấm tuyệt đối.
     deck = _decks()[0]
     z = zipfile.ZipFile(io.BytesIO(export_pptx_bytes(deck)))
-    fonts = [n for n in z.namelist() if n.startswith("ppt/fonts/")]
-    assert len(fonts) == 6
+    assert not [n for n in z.namelist() if n.startswith("ppt/fonts/")]
     pres = z.read("ppt/presentation.xml").decode()
-    assert "embeddedFontLst" in pres and "Be Vietnam Pro" in pres
-    assert "fntdata" in z.read("[Content_Types].xml").decode()
+    assert "embeddedFontLst" not in pres and "embedTrueTypeFonts" not in pres
+    assert "fntdata" not in z.read("[Content_Types].xml").decode()

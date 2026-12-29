@@ -111,8 +111,8 @@ def test_six_themes_wcag_contrast_chart_palettes_and_bundled_fonts() -> None:
         palette = theme.get("chart_palette") or []
         assert len(palette) >= 5, f"Theme {tid} thiếu chart_palette ≥ 5 màu"
         assert len(set(palette)) == len(palette), f"Theme {tid} có màu trùng trong chart_palette"
-        assert theme["font_family"] == "Be Vietnam Pro"
-        assert theme["mono_font"] == "JetBrains Mono"
+        assert theme["font_family"] == "Calibri"
+        assert theme["mono_font"] == "Consolas"
 
 
 def test_ui_palettes_wcag_aa_contrast_all_states_light_and_dark() -> None:
