@@ -178,8 +178,8 @@ Dialog {
         }
     }
 
-    function extractFileName(rawUrl) {
-        var s = String(rawUrl || "").replace(/\\/g, "/")
+    function extractFileName(localPath) {
+        var s = String(localPath || "").replace(/\\/g, "/").replace(/\/+$/, "")
         var idx = s.lastIndexOf("/")
         return idx >= 0 ? s.slice(idx + 1) : s
     }
@@ -246,8 +246,8 @@ Dialog {
         fileMode: FileDialog.OpenFile
         nameFilters: studio.pptxOrZipFileFilters
         onAccepted: {
-            dlg.selectedPptxPath = String(selectedFile)
-            dlg.selectedPptxName = dlg.extractFileName(selectedFile)
+            dlg.selectedPptxPath = studio.normalizeLocalFilePath(selectedFile)
+            dlg.selectedPptxName = dlg.extractFileName(dlg.selectedPptxPath)
             dlg.showBeforeTheme = false
         }
     }
@@ -283,7 +283,7 @@ Dialog {
         fileMode: FileDialog.OpenFile
         nameFilters: ["Chứng chỉ CA (*.pem *.crt *.cer)", "Tất cả tệp (*)"]
         onAccepted: {
-            var localPath = studio.normalizeLocalFilePath(String(selectedFile))
+            var localPath = studio.normalizeLocalFilePath(selectedFile)
             if (localPath && localPath.length > 0) {
                 caBundleIn.text = localPath
             }

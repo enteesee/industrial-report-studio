@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import copy
 import json
-import re
 import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
 import httpx
-from PySide6.QtCore import Property, QObject, QUrl, Signal, Slot
+from PySide6.QtCore import Property, QObject, Signal, Slot
 from PySide6.QtGui import QFontDatabase, QGuiApplication
 
 from app.ai_client import (
@@ -74,6 +73,7 @@ from app.ingest import (
     build_style_ref_file_filters,
     check_source_pptx_status,
     extract_single_pptx_from_bytes,
+    format_os_error_vi,
     normalize_local_path,
     read_file_bytes_safe,
     resolve_source_pptx_bytes,
@@ -252,24 +252,21 @@ UI_PALETTES: dict[str, dict[str, str]] = {
 
 
 def _url_to_local_path(raw: Any) -> str:
-    """Qt6 FileDialog trả QUrl: dùng QUrl.toLocalFile() (đúng Windows/UNC/%20/tiếng Việt/#)."""
-    if raw is None:
-        return ""
-    if isinstance(raw, QUrl):
-        local = raw.toLocalFile()
-        return local or normalize_local_path(raw.toString())
-    txt = str(raw).strip()
-    if not txt:
-        return ""
-    # Phòng trường hợp QUrl bị stringify thành repr: PySide6.QtCore.QUrl('file:///C:/...')
-    m = re.search(r"QUrl\(['\"](file:[^'\"]+)['\"]\)", txt)
-    if m:
-        txt = m.group(1)
-    if txt.lower().startswith("file:"):
-        local = QUrl(txt).toLocalFile()
-        if local:
-            return local
-    return normalize_local_path(txt) or txt
+    """Mọi đường nạp/xuất đi qua MỘT hàm chuẩn hóa ingest.normalize_local_path.
+
+    Nhận QUrl thật từ FileDialog/FolderDialog/kéo thả, repr QUrl do str() hóa,
+    file URL percent-encoded/chưa encode (#, ?, khoảng trắng, nháy đơn, tiếng Việt),
+    file://localhost, UNC/ổ mạng. KHÔNG str() QUrl trước (str cho repr, regex cũ gãy
+    với tên chứa nháy đơn) và KHÔNG QUrl(chuỗi).toLocalFile() (cắt # thành fragment).
+    """
+    return normalize_local_path(raw)
+
+
+def _url_list_to_local_paths(raw_list: Any) -> list[str]:
+    """Chuẩn hóa danh sách QUrl/URL từ QML (selectedFiles, drop.urls) thành đường dẫn sạch."""
+    if not raw_list:
+        return []
+    return [path for path in (_url_to_local_path(item) for item in raw_list) if path]
 
 
 MODE_SPECS: dict[str, dict[str, Any]] = {
@@ -944,9 +941,12 @@ class StudioBridge(QObject):
             slides = [dict(s) if isinstance(s, dict) else s for s in plan["slides"]]
             # WYSIWYG: live view nhận đúng scene sẽ xuất PPTX.
             theme = self.activeSlideTheme
+            slide_w, slide_h = ReportSettings.from_dict(
+                self._project.get("report_settings")).get_slide_dimensions_inches()
             for i, s in enumerate(slides):
                 if isinstance(s, dict):
-                    scene = compile_scene(s, theme, number=i + 1, total=len(slides))
+                    scene = compile_scene(s, theme, number=i + 1, total=len(slides),
+                                          slide_w_in=slide_w, slide_h_in=slide_h, logo_path=str((self._project.get('report_settings') or {}).get('logo_path') or ''))
                     if scene is not None:
                         s["scene"] = scene
             return slides
@@ -1188,9 +1188,9 @@ class StudioBridge(QObject):
     def toggleUiTheme(self) -> None:
         self.setUiTheme("light" if self._ui_theme == "dark" else "dark")
 
-    @Slot(str, result=str)
-    def normalizeLocalFilePath(self, raw_url: str) -> str:
-        """Chuyển file:// URL từ QML FileDialog về đường dẫn hệ thống sạch."""
+    @Slot("QVariant", result=str)
+    def normalizeLocalFilePath(self, raw_url: Any) -> str:
+        """Chuyển QUrl/file URL từ QML FileDialog về đường dẫn hệ thống sạch (QML truyền thẳng QUrl, không String())."""
         return _url_to_local_path(raw_url)
 
     def _resolve_live_api_inputs(
@@ -2079,7 +2079,7 @@ class StudioBridge(QObject):
     def addReferenceFiles(self, raw_paths: list[Any]) -> None:
         if self._guard_not_running("thêm tài liệu tham chiếu"):
             return
-        paths = [_url_to_local_path(str(p)) for p in raw_paths if str(p).strip()]
+        paths = _url_list_to_local_paths(raw_paths)
         if not paths:
             return
         self._set_status(f"Đang đọc {len(paths)} tệp tham chiếu...")
@@ -2104,7 +2104,7 @@ class StudioBridge(QObject):
     @Slot("QVariantList")
     def handleDroppedUrls(self, raw_urls: list[Any]) -> None:
         """Xử lý kéo thả 1 hoặc nhiều tệp (tài liệu, Excel, code, ảnh, PPTX, ZIP) trực tiếp vào cửa sổ."""
-        paths = [_url_to_local_path(str(u)) for u in raw_urls if str(u).strip()]
+        paths = _url_list_to_local_paths(raw_urls)
         if not paths:
             return
         # Nếu đang ở Sửa slide hoặc Dịch tài liệu, chưa có PPTX gốc và thả 1 file .pptx hoặc .zip chứa đúng 1 .pptx -> nạp làm PPTX gốc
@@ -2553,6 +2553,111 @@ class StudioBridge(QObject):
         self.selectedSlideChanged.emit()
         self._set_status("Đã làm lại (Ctrl+Y).")
 
+    # ---- Trình sửa slide trực tiếp trên live view (scene duy nhất) ----
+    def _scene_slide(self, index: int):
+        plan = self._project.get("slide_plan")
+        if not isinstance(plan, dict):
+            return None
+        slides = plan.get("slides") or []
+        return slides[index] if 0 <= index < len(slides) and isinstance(slides[index], dict) else None
+
+    @Slot(int, str, str)
+    def updateScenePrimitive(self, index: int, prim_id: str, patch_json: str) -> None:
+        if self._guard_not_running("sửa khối trên slide"):
+            return
+        slide = self._scene_slide(index)
+        if slide is None or not prim_id:
+            return
+        try:
+            patch = json.loads(patch_json or "{}")
+        except Exception:
+            return
+        if not isinstance(patch, dict):
+            return
+        self._push_undo()
+        if prim_id.startswith("u"):
+            for raw in slide.get("scene_added") or []:
+                if isinstance(raw, dict) and str(raw.get("id")) == prim_id:
+                    raw.update(patch)
+                    break
+        else:
+            ov = dict(slide.get("scene_overrides") or {})
+            cur = dict(ov.get(prim_id) or {})
+            cur.update(patch)
+            ov[prim_id] = cur
+            slide["scene_overrides"] = ov
+        slide["edited"] = True
+        self._autosave()
+        self.slidesChanged.emit()
+        self.selectedSlideChanged.emit()
+
+    @Slot(int, str, result=str)
+    def addScenePrimitive(self, index: int, kind: str) -> str:
+        if self._guard_not_running("thêm khối vào slide"):
+            return ""
+        slide = self._scene_slide(index)
+        if slide is None:
+            return ""
+        import time as _time
+        prim_id = f"u{int(_time.time() * 1000)}"
+        theme = self.activeSlideTheme
+        presets = {
+            "text": {"type": "text", "x": 560, "y": 400, "w": 480, "h": 70,
+                     "text": "Chữ mới — bấm đúp để sửa", "font_size": 24, "bold": True,
+                     "color": theme.get("text_color") or "#111111"},
+            "rect": {"type": "round_rect", "x": 560, "y": 380, "w": 480, "h": 160,
+                     "fill": theme.get("accent_color") or "#B5381A", "radius": 18,
+                     "text": "Khối mới", "color": "#FFFFFF", "font_size": 22, "bold": True},
+            "ellipse": {"type": "ellipse", "x": 700, "y": 360, "w": 200, "h": 200,
+                        "fill": theme.get("accent2_color") or "#1E4D5C",
+                        "text": "●", "color": "#FFFFFF", "font_size": 28, "bold": True},
+            "icon": {"type": "icon", "name": "check", "x": 740, "y": 380, "w": 120, "h": 120,
+                     "line": theme.get("accent_color") or "#B5381A", "line_width": 3},
+            "line": {"type": "line", "x": 480, "y": 470, "w": 640, "h": 2,
+                     "points": [[480, 470], [1120, 470]],
+                     "line": theme.get("accent_color") or "#B5381A", "line_width": 3},
+        }
+        raw = dict(presets.get(kind) or presets["text"])
+        raw["id"] = prim_id
+        raw["z"] = 500 + len(slide.get("scene_added") or [])
+        self._push_undo()
+        slide.setdefault("scene_added", []).append(raw)
+        slide["edited"] = True
+        self._autosave()
+        self.slidesChanged.emit()
+        self.selectedSlideChanged.emit()
+        return prim_id
+
+    @Slot(int, str, str, result=str)
+    def duplicateScenePrimitive(self, index: int, prim_id: str, prim_json: str) -> str:
+        if self._guard_not_running("nhân bản khối"):
+            return ""
+        slide = self._scene_slide(index)
+        if slide is None:
+            return ""
+        try:
+            raw = json.loads(prim_json or "{}")
+        except Exception:
+            return ""
+        if not isinstance(raw, dict) or not raw.get("type"):
+            return ""
+        import time as _time
+        new_id = f"u{int(_time.time() * 1000)}"
+        raw = {k: v for k, v in raw.items() if k not in ("_lines", "font_substituted")}
+        raw["id"] = new_id
+        raw["x"] = float(raw.get("x") or 0) + 36
+        raw["y"] = float(raw.get("y") or 0) + 36
+        if raw.get("points"):
+            raw["points"] = [[q[0] + 36, q[1] + 36] for q in raw["points"]]
+        raw["z"] = float(raw.get("z") or 0) + 1
+        self._push_undo()
+        slide.setdefault("scene_added", []).append(raw)
+        slide["edited"] = True
+        self._autosave()
+        self.slidesChanged.emit()
+        self.selectedSlideChanged.emit()
+        return new_id
+
     @Slot(int)
     def toggleSlideEditSelection(self, index: int) -> None:
         meta = dict(self._project.get("report_meta") or {})
@@ -2827,7 +2932,7 @@ class StudioBridge(QObject):
     def analyzeThemeFromPptx(self, pptx_path_raw: str, custom_prompt: str = "", similarity: str = "strict") -> None:
         """Luồng chính Tạo theme tùy chỉnh từ file PPTX (hoặc ZIP chứa 1 PPTX) + prompt tùy chọn (0 file Office ghi ra đĩa)."""
         try:
-            display_name, raw_bytes, _p = read_file_bytes_safe(str(pptx_path_raw))
+            display_name, raw_bytes, _p = read_file_bytes_safe(_url_to_local_path(pptx_path_raw))
             ext = Path(display_name).suffix.lower()
             if ext == ".zip":
                 pptx_display, pptx_bytes, _meta = extract_single_pptx_from_bytes(display_name, raw_bytes)
@@ -2875,7 +2980,7 @@ class StudioBridge(QObject):
         errors: list[str] = []
         for raw in raw_paths:
             try:
-                dname, raw_bytes, _p = read_file_bytes_safe(str(raw))
+                dname, raw_bytes, _p = read_file_bytes_safe(_url_to_local_path(raw))
                 files.append((dname, raw_bytes))
             except IngestError as exc:
                 errors.append(exc.message)
@@ -3132,18 +3237,39 @@ class StudioBridge(QObject):
         else:
             self.toastEmitted.emit("warn", "Chỉ xóa được theme tùy chỉnh (theme tích hợp luôn được giữ nguyên).")
 
+    def _write_export_text(
+        self, path_raw: Any, text: str, *, encoding: str = "utf-8", label: str = "tệp"
+    ) -> Optional[Path]:
+        """Ghi tệp xuất qua chuẩn hóa chung; lỗi nêu đường dẫn đã hiểu + nguyên nhân thật."""
+        norm = _url_to_local_path(path_raw)
+        if not norm:
+            self.toastEmitted.emit("error", f"Chưa nhận được đường dẫn để xuất {label}.")
+            return None
+        target = Path(norm)
+        try:
+            if target.exists() and target.is_dir():
+                raise IsADirectoryError(21, "Is a directory", norm)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding=encoding)
+        except OSError as exc:
+            msg = format_os_error_vi(exc, target.name or norm, action="ghi", path=norm)
+            self._set_status(msg)
+            self.toastEmitted.emit("error", msg)
+            return None
+        return target
+
     @Slot(str, str)
     def exportThemeByIdTo(self, theme_id: str, path_raw: str) -> None:
-        target = Path(_url_to_local_path(path_raw))
-        target.parent.mkdir(parents=True, exist_ok=True)
         if theme_id == "__extracted__" and isinstance(self._extracted_style_result.get("theme"), dict):
             src_theme = self._extracted_style_result["theme"]
         elif theme_id:
             src_theme = resolve_theme(theme_id)
         else:
             src_theme = self.activeSlideTheme
-        target.write_text(export_theme_json(src_theme), encoding="utf-8")
-        self._set_status(f"Đã xuất theme.json: {target.name}")
+        target = self._write_export_text(path_raw, export_theme_json(src_theme), label="theme.json")
+        if target is None:
+            return
+        self._set_status(f"Đã xuất theme.json: {target}")
         self.toastEmitted.emit("ok", f"Đã xuất {target.name}")
 
     @Slot(str)
@@ -3152,9 +3278,11 @@ class StudioBridge(QObject):
 
     @Slot(str)
     def importThemeJsonFrom(self, path_raw: str) -> None:
+        norm = _url_to_local_path(path_raw)
+        src = Path(norm)
         try:
-            src = Path(_url_to_local_path(path_raw))
-            loaded = import_theme_json(src.read_text(encoding="utf-8"))
+            _dname, raw_bytes, src = read_file_bytes_safe(norm)
+            loaded = import_theme_json(raw_bytes.decode("utf-8-sig"))
             saved = save_custom_theme(loaded)
             self._extracted_style_result = {
                 "ok": True,
@@ -3173,8 +3301,12 @@ class StudioBridge(QObject):
             }
             self.applyExtractedStyle()
             self.styleRefChanged.emit()
+        except IngestError as exc:
+            self.toastEmitted.emit("error", f"Lỗi nhập theme.json: {exc.message}")
         except Exception as exc:
-            self.toastEmitted.emit("error", f"Lỗi nhập theme.json: {exc}")
+            self.toastEmitted.emit(
+                "error", f"Lỗi nhập theme.json từ '{norm or path_raw}': {exc}"
+            )
 
     # ---------------------- SLOTS: PROMPT PRESETS (SPEC 17) ----------------------
 
@@ -3196,7 +3328,7 @@ class StudioBridge(QObject):
 
     @Slot("QVariantList")
     def importSkillPaths(self, raw_paths: list[Any]) -> None:
-        paths = [_url_to_local_path(str(p)) for p in raw_paths if str(p).strip()]
+        paths = _url_list_to_local_paths(raw_paths)
         imported, errors = import_skill_files(paths)
         self.skillsChanged.emit()
         if imported:
@@ -3274,12 +3406,12 @@ class StudioBridge(QObject):
     def exportSkillTo(self, skill_id: str, path_raw: str) -> None:
         try:
             _fname, raw_md = export_skill_markdown(skill_id)
-            target = Path(_url_to_local_path(path_raw))
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(raw_md, encoding="utf-8")
-            self.toastEmitted.emit("ok", f"Đã xuất skill ra {target.name}")
         except Exception as exc:
             self.toastEmitted.emit("error", str(exc))
+            return
+        target = self._write_export_text(path_raw, raw_md, label="skill .md")
+        if target is not None:
+            self.toastEmitted.emit("ok", f"Đã xuất skill ra {target.name}")
 
     @Slot()
     def runLocalCodeQc(self) -> None:
@@ -3771,6 +3903,19 @@ class StudioBridge(QObject):
                 self.currentProjectChanged.emit()
                 return
 
+        out_path_check = Path(out_dir)
+        try:
+            if out_path_check.exists() and not out_path_check.is_dir():
+                raise NotADirectoryError(20, "Not a directory", out_dir)
+            out_path_check.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            msg = format_os_error_vi(
+                exc, out_path_check.name or out_dir, action="ghi vào thư mục xuất", path=out_dir
+            )
+            self._set_status(msg)
+            self.toastEmitted.emit("error", msg)
+            return
+
         manifest = build_export_manifest(
             slide_plan=plan,
             sources=list(self._project.get("references") or []),
@@ -3792,7 +3937,6 @@ class StudioBridge(QObject):
             )
             stem = ReportSettings.from_dict(self.reportSettings).format_output_stem(str(plan.get("title") or "deck"))
             out_path = Path(out_dir)
-            out_path.mkdir(parents=True, exist_ok=True)
             fmt = str(self.reportSettings.get("export_format") or "zip").lower()
             written: list[str] = []
             try:
@@ -3808,7 +3952,10 @@ class StudioBridge(QObject):
                     pp.write_bytes(final_pptx)
                     written.append(str(pp))
             except OSError as exc:
-                msg = f"Không ghi được file xuất ({exc}). Máy công ty có thể chặn ghi đuôi Office — hãy chọn định dạng ZIP hoặc thư mục khác."
+                msg = (
+                    f"Không ghi được file xuất vào thư mục '{out_dir}': {exc}. "
+                    "Máy công ty có thể chặn ghi đuôi Office — hãy chọn định dạng ZIP hoặc thư mục khác."
+                )
                 self._set_status(msg)
                 self.toastEmitted.emit("error", msg)
                 return
@@ -3845,35 +3992,37 @@ class StudioBridge(QObject):
 
     @Slot(str)
     def exportMarkdownTo(self, path_raw: str) -> None:
-        target = Path(_url_to_local_path(path_raw))
         plan = self._project.get("slide_plan")
         if not isinstance(plan, dict):
             return
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(export_markdown(plan), encoding="utf-8")
+        target = self._write_export_text(path_raw, export_markdown(plan), label="Markdown")
+        if target is None:
+            return
         self._set_status(f"Đã xuất Markdown: {target}")
         self.toastEmitted.emit("ok", f"Đã lưu Markdown tại {target.name}")
 
     @Slot(str)
     def exportHtmlTo(self, path_raw: str) -> None:
-        target = Path(_url_to_local_path(path_raw))
         plan = self._project.get("slide_plan")
         if not isinstance(plan, dict):
             return
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(export_html(plan), encoding="utf-8")
+        target = self._write_export_text(path_raw, export_html(plan), label="HTML (in PDF)")
+        if target is None:
+            return
         self._set_status(f"Đã xuất HTML (in PDF): {target}")
         self.toastEmitted.emit("ok", f"Đã lưu HTML in PDF tại {target.name}")
 
     @Slot(str)
     def exportUsageCsvTo(self, path_raw: str) -> None:
-        target = Path(_url_to_local_path(path_raw))
         csv_text = export_usage_history_csv(
             self._project.get("usage_history") or [],
             project_name=str(self._project.get("name") or ""),
         )
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(csv_text, encoding="utf-8-sig")
+        target = self._write_export_text(
+            path_raw, csv_text, encoding="utf-8-sig", label="CSV lịch sử token"
+        )
+        if target is None:
+            return
         self._set_status(f"Đã xuất CSV lịch sử token: {target}")
         self.toastEmitted.emit("ok", f"Đã xuất CSV usage tại {target.name}")
 

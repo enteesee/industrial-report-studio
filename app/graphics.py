@@ -43,7 +43,7 @@ DEFAULT_FONT = "Be Vietnam Pro"
 PRIMITIVE_TYPES = (
     "rect", "round_rect", "ellipse", "triangle", "diamond", "hexagon",
     "pentagon", "chevron", "arrow", "donut", "pie", "line", "connector",
-    "polyline", "polygon", "text", "icon",
+    "polyline", "polygon", "text", "icon", "chart", "table",
 )
 
 GRAPHIC_KINDS = (
@@ -156,10 +156,10 @@ def _color(v: Any, theme: dict[str, Any], default: str = "#000000") -> str:
 
 
 def _font(v: Any) -> tuple[str, bool]:
-    name = str(v or DEFAULT_FONT).strip()
-    if name in BUNDLED_FONTS:
-        return name, False
-    return DEFAULT_FONT, True
+    # Giữ nguyên tên font theme (vd font trích từ PPTX mẫu) ở cả live view
+    # lẫn PPTX; font đóng gói được nhúng vào file, font ngoài dùng font máy.
+    name = str(v or DEFAULT_FONT).strip() or DEFAULT_FONT
+    return name, name not in BUNDLED_FONTS
 
 
 def normalize_primitive(raw: Any, theme: dict[str, Any], idx: int) -> Optional[dict[str, Any]]:
@@ -213,6 +213,26 @@ def normalize_primitive(raw: Any, theme: dict[str, Any], idx: int) -> Optional[d
         p["paths"] = [[list(pt) for pt in path] for path in ICON_PATHS[p["name"]]]
         if not p["line"]:
             p["line"] = _color("$accent", theme)
+    if ptype == "chart":
+        chart = raw.get("chart") if isinstance(raw.get("chart"), dict) else {}
+        p["chart"] = {
+            "type": str(chart.get("type") or "column").lower(),
+            "categories": [str(c) for c in (chart.get("categories") or [])][:8],
+            "series": [{"name": str(sr.get("name") or f"Chuỗi {i+1}"),
+                        "values": [_num(v) for v in (sr.get("values") or [])][:8]}
+                       for i, sr in enumerate(chart.get("series") or []) if isinstance(sr, dict)][:4],
+            "palette": [str(c) for c in (chart.get("palette") or theme.get("chart_palette") or [])][:6],
+            "font": _font(theme.get("font_family"))[0],
+            "text_color": _color("$text", theme), "muted_color": _color("$muted", theme),
+        }
+    if ptype == "table":
+        p["headers"] = [str(v) for v in (raw.get("headers") or [])][:8]
+        p["rows"] = [[str(c) for c in r][:8] for r in (raw.get("rows") or []) if isinstance(r, (list, tuple))][:8]
+        p["highlight_rows"] = [int(i) for i in (raw.get("highlight_rows") or []) if isinstance(i, (int, float))]
+        p["header_fill"] = _color(raw.get("header_fill") or "$accent2", theme)
+        p["surface"] = _color("$surface", theme); p["surface_alt"] = _color("$surface_alt", theme)
+        p["text_color"] = _color("$text", theme); p["border_color"] = _color("$border", theme)
+        p["font"] = _font(theme.get("font_family"))[0]
     if ptype == "text" or str(raw.get("text") or "").strip():
         font, substituted = _font(raw.get("font") or theme.get("font_family"))
         p["text"] = str(raw.get("text") or "")
@@ -276,11 +296,12 @@ def wrap_text_lines(text: str, font: str, bold: bool, font_size_pt: float, width
     f = _pil_font(font, bold, font_size_pt * PT_TO_PX)
     lines: list[str] = []
     for para in str(text or "").split("\n"):
+        indent = para[:len(para) - len(para.lstrip(" "))]
         words = para.split()
         if not words:
             lines.append("")
             continue
-        cur = words[0]
+        cur = indent + words[0]
         for w in words[1:]:
             trial = f"{cur} {w}"
             if f.getlength(trial) <= width_px:
@@ -322,26 +343,29 @@ def qc_scene(scene: dict[str, Any], *, autofix: bool = True) -> dict[str, Any]:
     hạ lớp hình trang trí che chữ xuống dưới chữ. Phần không sửa được ghi issue.
     """
     prims = scene.get("primitives") or []
+    canvas = scene.get("canvas") or {}
+    canvas_w = float(canvas.get("w") or CANVAS_W)
+    canvas_h = float(canvas.get("h") or CANVAS_H)
     bg = scene.get("background") or "#FFFFFF"
     issues: list[str] = []
     fixes: list[str] = []
     for p in prims:
         if p["type"] in ("line", "connector", "polyline", "polygon"):
             for pt in p.get("points") or []:
-                if not (-4 <= pt[0] <= CANVAS_W + 4 and -4 <= pt[1] <= CANVAS_H + 4):
+                if not (-4 <= pt[0] <= canvas_w + 4 and -4 <= pt[1] <= canvas_h + 4):
                     issues.append(f"{p['id']}: điểm ngoài khung slide")
                     if autofix:
-                        pt[0] = max(0.0, min(CANVAS_W, pt[0]))
-                        pt[1] = max(0.0, min(CANVAS_H, pt[1]))
+                        pt[0] = max(0.0, min(canvas_w, pt[0]))
+                        pt[1] = max(0.0, min(canvas_h, pt[1]))
                         fixes.append(f"{p['id']}: kẹp điểm vào khung")
             continue
-        if p["x"] < -4 or p["y"] < -4 or p["x"] + p["w"] > CANVAS_W + 4 or p["y"] + p["h"] > CANVAS_H + 4:
+        if p["x"] < -4 or p["y"] < -4 or p["x"] + p["w"] > canvas_w + 4 or p["y"] + p["h"] > canvas_h + 4:
             # Hình trang trí tràn mép có chủ đích (bleed) được phép nếu là hình không chữ.
             if p.get("text"):
                 issues.append(f"{p['id']}: chữ ngoài khung slide")
                 if autofix:
-                    p["x"] = max(0.0, min(CANVAS_W - p["w"], p["x"]))
-                    p["y"] = max(0.0, min(CANVAS_H - p["h"], p["y"]))
+                    p["x"] = max(0.0, min(canvas_w - p["w"], p["x"]))
+                    p["y"] = max(0.0, min(canvas_h - p["h"], p["y"]))
                     fixes.append(f"{p['id']}: kẹp chữ vào khung")
     texts = [p for p in prims if p.get("text")]
     for p in texts:
@@ -412,7 +436,7 @@ def _header(prims: list, slide: dict, theme: dict, kicker: str = "") -> None:
     _title = str(slide.get("title") or "")
     _tsize = 34 if len(_title) <= 52 else (30 if len(_title) <= 72 else 27)
     _cy = 150 if len(_title) <= 52 else 172
-    prims.append(_p("text", 72, 72, 1240, _cy - 76, text=_title, font_size=_tsize, bold=True, color="$text", line_spacing=1.05))
+    prims.append(_p("text", 72, 72, 1240, _cy - 76, text=_title, font_size=_tsize, bold=True, color="$text", line_spacing=1.05, font=str(theme.get("title_font_family") or theme.get("font_family") or "")))
     if slide.get("conclusion"):
         prims.append(_p("text", 72, _cy, 1240, 48, text=str(slide["conclusion"]), font_size=15.5, color="$muted"))
     prims.append(_p("line", 72, 232, 1456, 2, points=[[72, 232], [1528, 232]], line="$border", line_width=1.2))
@@ -502,8 +526,8 @@ def _gen_system(slide: dict, theme: dict, spec: dict) -> list[dict]:
         prims.append(_p("connector", 0, 0, 0, 0, points=pts, line="$accent", line_width=2.6, arrow_end=True))
         if e.get("label"):
             mx = sum(q[0] for q in pts) / len(pts); my = sum(q[1] for q in pts) / len(pts) if len(pts) == 2 else pts[len(pts) // 2][1]
-            prims.append(_p("round_rect", mx - 62, my - 42, 124, 30, fill="$bg", line="$border", line_width=1.0, radius=15))
-            prims.append(_p("text", mx - 58, my - 37, 116, 22, text=str(e["label"]), font_size=11, bold=True, color="$muted", align="center"))
+            prims.append(_p("round_rect", mx - 72, my - 48, 144, 38, fill="$bg", line="$border", line_width=1.0, radius=15))
+            prims.append(_p("text", mx - 68, my - 42, 136, 30, text=str(e["label"]), font_size=10.5, bold=True, color="$muted", align="center"))
     return prims
 
 
@@ -525,11 +549,24 @@ def _gen_process(slide: dict, theme: dict, spec: dict) -> list[dict]:
         prims.append(_p("text", x + w / 2 - 44, 348, 88, 48, text=f"{i+1:02d}", font_size=26, bold=True, color="#FFFFFF", align="center", valign="middle"))
         prims.append(_p("chevron", x, 452, w, 56, fill=color, alpha=0.92))
         prims.append(_p("text", x + 22, 462, w - 44, 38, text=str(s.get("title") or ""), font_size=17, bold=True, color="#FFFFFF", align="center", valign="middle"))
-        prims.append(_p("round_rect", x, 532, w, 252, fill="$surface", line="$border", line_width=1.2, radius=14))
-        prims.append(_p("text", x + 24, 556, w - 48, 120, text=str(s.get("detail") or ""), font_size=14.5, color="$text", line_spacing=1.25))
-        meta = " · ".join(str(s[k]) for k in ("duration", "owner") if s.get(k))
+        prims.append(_p("round_rect", x, 532, w, 214, fill="$surface", line="$border", line_width=1.2, radius=14))
+        prims.append(_p("text", x + 24, 550, w - 48, 86, text=str(s.get("detail") or ""), font_size=14, color="$text", line_spacing=1.22))
+        io_lines = []
+        if s.get("input"): io_lines.append(f"VÀO: {s['input']}")
+        if s.get("output"): io_lines.append(f"RA: {s['output']}")
+        if io_lines:
+            prims.append(_p("text", x + 24, 640, w - 48, 58, text="\n".join(io_lines), font_size=12.5, bold=True, color="$muted", line_spacing=1.2))
+        meta = " · ".join(([str(s["duration"])] if s.get("duration") else []) +
+                          ([f"CHỦ TRÌ: {s['owner']}"] if s.get("owner") else []))
         if meta:
-            prims.append(_p("text", x + 24, 716, w - 48, 34, text=meta, font="JetBrains Mono", font_size=12, bold=True, color=color))
+            prims.append(_p("text", x + 24, 702, w - 48, 34, text=meta, font="JetBrains Mono", font_size=11.5, bold=True, color=color))
+    bullets = slide.get("bullets") or spec.get("bullets") or []
+    if bullets:
+        prims.append(_p("round_rect", 72, 762, 1456, 72, fill="$surface_alt", line="$border", line_width=1.2, radius=14))
+        prims.append(_p("rect", 72, 762, 10, 72, fill="$accent"))
+        prims.append(_p("text", 102, 776, 250, 44, text="KIỂM SOÁT QUY TRÌNH", font_size=13, bold=True, color="$accent", valign="middle"))
+        prims.append(_p("text", 362, 772, 1140, 52, text=" · ".join(str(b) for b in bullets[:2]),
+                        font_size=13.5, color="$text", valign="middle", line_spacing=1.2))
     return prims
 
 
@@ -1473,34 +1510,89 @@ def normalize_animation(raw: Any) -> dict[str, Any]:
     }
 
 
-def compile_scene(slide: dict[str, Any], theme: dict[str, Any], *, number: int = 1, total: int = 1) -> Optional[dict[str, Any]]:
-    """Biên dịch slide đồ họa thành scene duy nhất; None nếu slide thường."""
+def _scale_prims(prims: list[dict[str, Any]], canvas_w: float, canvas_h: float) -> None:
+    """Co giãn scene thiết kế 1600x900 sang canvas khổ slide thật (120px/inch).
+
+    Cỡ chữ giữ nguyên pt: canvas = inch*120 nên pt->px không đổi, chữ trong
+    live view và PPTX cùng kích thước tương đối ở mọi khổ slide.
+    """
+    kx, ky = canvas_w / CANVAS_W, canvas_h / CANVAS_H
+    if abs(kx - 1) < 1e-9 and abs(ky - 1) < 1e-9:
+        return
+    for p in prims:
+        p["x"] *= kx; p["w"] *= kx; p["y"] *= ky; p["h"] *= ky
+        if p.get("points"):
+            p["points"] = [[q[0] * kx, q[1] * ky] for q in p["points"]]
+        if p.get("radius"):
+            p["radius"] *= min(kx, ky)
+
+
+def compile_scene(slide: dict[str, Any], theme: dict[str, Any], *, number: int = 1, total: int = 1,
+                  slide_w_in: float = 13.333, slide_h_in: float = 7.5, logo_path: str = "") -> dict[str, Any]:
+    """Biên dịch MỌI slide thành một scene duy nhất cho live view + PPTX.
+
+    Slide đồ họa dùng graphic_spec/graphics; slide thường/kỹ thuật dùng
+    generator layout trong app.scene_layouts. Không còn renderer riêng.
+    """
     if not isinstance(slide, dict):
-        return None
+        slide = {}
     spec = slide.get("graphic_spec") if isinstance(slide.get("graphic_spec"), dict) else None
     raw_graphics = slide.get("graphics")
-    layout = str(slide.get("layout") or "").lower()
-    if spec is None and not raw_graphics and layout != "graphic":
-        return None
-    kind = str((spec or {}).get("kind") or "system_diagram").lower()
-    if kind not in GRAPHIC_KINDS:
-        kind = "system_diagram"
+    layout = str(slide.get("layout") or "agenda").lower()
     issues: list[str] = []
     if raw_graphics:
+        kind = "freeform"
         prims, issues = validate_graphics(raw_graphics, theme)
         if not any(p["type"] == "rect" and p["w"] >= CANVAS_W - 4 and p["h"] >= CANVAS_H - 4 for p in prims):
             prims.insert(0, normalize_primitive(_p("rect", 0, 0, CANVAS_W, CANVAS_H, fill="$bg", z=-1), theme, -1))
-    else:
+    elif spec is not None or layout == "graphic":
+        kind = str((spec or {}).get("kind") or "system_diagram").lower()
+        if kind not in GRAPHIC_KINDS:
+            kind = "system_diagram"
         raw_prims = _GENERATORS[kind](slide, theme, spec or {})
         if kind != "cover_art":
             _footer(raw_prims, slide, number, total)
         prims, issues = validate_graphics(raw_prims, theme)
+    else:
+        kind = layout
+        from app.scene_layouts import compile_layout_scene
+        prims, issues = validate_graphics(compile_layout_scene(slide, theme, number, total), theme)
+    # --- Chỉnh sửa trực tiếp trên live view: override + khối thêm tay ---
+    overrides = slide.get("scene_overrides") if isinstance(slide.get("scene_overrides"), dict) else {}
+    if overrides:
+        kept = []
+        for p in prims:
+            ov = overrides.get(p.get("id"))
+            if isinstance(ov, dict):
+                if ov.get("deleted"):
+                    continue
+                merged = dict(p)
+                for k in ("x", "y", "w", "h", "text", "fill", "line", "color",
+                          "font_size", "bold", "z", "radius", "alpha"):
+                    if k in ov:
+                        merged[k] = ov[k]
+                p = normalize_primitive(merged, theme, int(str(p.get("id", "g0"))[1:] or 0)
+                                        if str(p.get("id", "")).startswith("g") else 0)
+                p["id"] = merged.get("id")
+                if "z" in ov:
+                    p["z"] = ov["z"]
+            kept.append(p)
+        prims = kept
+    added = slide.get("scene_added") if isinstance(slide.get("scene_added"), list) else []
+    for raw in added:
+        if isinstance(raw, dict) and not raw.get("deleted"):
+            np_ = normalize_primitive(raw, theme, 900 + len(prims))
+            np_["id"] = str(raw.get("id") or np_["id"])
+            prims.append(np_)
+    prims.sort(key=lambda q: q.get("z", 0))
+    canvas_w = round(max(4.0, float(slide_w_in)) * PX_PER_INCH, 2)
+    canvas_h = round(max(4.0, float(slide_h_in)) * PX_PER_INCH, 2)
+    _scale_prims(prims, canvas_w, canvas_h)
     animation = normalize_animation(slide.get("animation") or (spec or {}).get("animation"))
-    # Gán thứ tự xuất hiện: hình nền/trang trí trước, nội dung sau, chữ cuối nhóm.
     if animation["enabled"] and animation["entrance"] != "none":
         order = 0
         for p in prims:
-            if p["w"] >= CANVAS_W - 4 and p["h"] >= CANVAS_H - 4:
+            if p["w"] >= canvas_w - 4 and p["h"] >= canvas_h - 4:
                 p["animation"] = {"effect": "none", "order": -1, "delay_ms": 0, "duration_ms": 0}
             else:
                 p["animation"] = {"effect": animation["entrance"], "order": order,
@@ -1508,12 +1600,14 @@ def compile_scene(slide: dict[str, Any], theme: dict[str, Any], *, number: int =
                                   "duration_ms": animation["duration_ms"]}
                 order += 1
     scene = {
-        "schema": "irs.scene.v1", "kind": kind if not raw_graphics else "freeform",
-        "canvas": {"w": CANVAS_W, "h": CANVAS_H},
+        "schema": "irs.scene.v2", "kind": kind, "layout": layout,
+        "canvas": {"w": canvas_w, "h": canvas_h},
+        "slide_inches": {"w": float(slide_w_in), "h": float(slide_h_in)},
+        "pt_to_px": PX_PER_INCH / 72.0,
         "background": str(theme.get("bg_color") or "#FFFFFF"),
         "primitives": prims, "animation": animation,
         "validate_issues": issues,
-        "font_substituted": any(p.get("font_substituted") for p in prims),
+        "font_substituted": any(p.get("font_substituted") for p in prims), "logo_path": str(logo_path or ""),
     }
     qc_scene(scene, autofix=True)
     return scene
@@ -1582,7 +1676,9 @@ def render_scene_pptx(slide: Any, scene: dict[str, Any], slide_w_in: float, slid
     from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
     from pptx.util import Inches, Pt
 
-    sx, sy = slide_w_in / CANVAS_W, slide_h_in / CANVAS_H
+    canvas = scene.get('canvas') or {}
+    sx = slide_w_in / float(canvas.get('w') or CANVAS_W)
+    sy = slide_h_in / float(canvas.get('h') or CANVAS_H)
     shape_ids: list[int] = []
     autoshape = {
         "rect": MSO_SHAPE.RECTANGLE, "round_rect": MSO_SHAPE.ROUNDED_RECTANGLE,
@@ -1634,6 +1730,103 @@ def render_scene_pptx(slide: Any, scene: dict[str, Any], slide_w_in: float, slid
                     shape = conn
                 if shape is not None and (p.get("arrow_start") or p.get("arrow_end")):
                     _add_arrowhead(shape, start=bool(p.get("arrow_start")), end=bool(p.get("arrow_end")))
+        elif ptype == "chart":
+            from pptx.chart.data import CategoryChartData
+            from pptx.enum.chart import XL_CHART_TYPE, XL_LABEL_POSITION, XL_LEGEND_POSITION
+            chart = p.get("chart") or {}
+            cats = chart.get("categories") or []
+            series = chart.get("series") or []
+            if cats and series:
+                data = CategoryChartData()
+                data.categories = cats
+                for sr in series:
+                    vals = list(sr.get("values") or [])[:len(cats)]
+                    vals += [0] * (len(cats) - len(vals))
+                    data.add_series(sr.get("name") or "Chuỗi", vals)
+                ctype = {"line": XL_CHART_TYPE.LINE_MARKERS, "pie": XL_CHART_TYPE.PIE}.get(
+                    chart.get("type"), XL_CHART_TYPE.COLUMN_CLUSTERED)
+                gf = slide.shapes.add_chart(ctype, Inches(p["x"] * sx), Inches(p["y"] * sy),
+                                            Inches(p["w"] * sx), Inches(p["h"] * sy), data)
+                ch = gf.chart
+                ch.has_title = False
+                ch.has_legend = len(series) > 1 or chart.get("type") == "pie"
+                if ch.has_legend:
+                    ch.legend.position = XL_LEGEND_POSITION.BOTTOM
+                    ch.legend.include_in_layout = False
+                    ch.legend.font.name = chart.get("font") or DEFAULT_FONT
+                    ch.legend.font.size = Pt(11)
+                    ch.legend.font.color.rgb = _rgb(chart.get("text_color") or "#111111")
+                try:
+                    ch.plots[0].has_data_labels = True
+                except Exception:
+                    pass
+                palette = chart.get("palette") or ["#B5381A", "#1E4D5C", "#8A6216", "#2E6B4E"]
+                for si, sr in enumerate(ch.series):
+                    try:
+                        sr.format.fill.solid()
+                        sr.format.fill.fore_color.rgb = _rgb(palette[si % len(palette)])
+                        sr.format.line.color.rgb = _rgb(palette[si % len(palette)])
+                        sr.format.line.width = Pt(2.5)
+                    except Exception:
+                        pass
+                    try:
+                        sr.has_data_labels = True
+                        dl = sr.data_labels
+                        dl.show_value = True
+                        dl.position = XL_LABEL_POSITION.OUTSIDE_END
+                        dl.font.name = chart.get("font") or DEFAULT_FONT
+                        dl.font.size = Pt(11)
+                        dl.font.bold = True
+                        dl.font.color.rgb = _rgb(palette[si % len(palette)])
+                    except Exception:
+                        pass
+                try:
+                    for axis in (ch.category_axis, ch.value_axis):
+                        axis.tick_labels.font.name = chart.get("font") or DEFAULT_FONT
+                        axis.tick_labels.font.size = Pt(11)
+                        axis.tick_labels.font.color.rgb = _rgb(chart.get("muted_color") or "#555555")
+                    ch.value_axis.has_major_gridlines = True
+                except Exception:
+                    pass
+                shape = gf
+        elif ptype == "table":
+            from pptx.enum.text import MSO_ANCHOR as _ANCHOR, PP_ALIGN as _ALIGN
+            headers = p.get("headers") or []
+            rows = p.get("rows") or []
+            if headers:
+                gf = slide.shapes.add_table(len(rows) + 1, len(headers),
+                                            Inches(p["x"] * sx), Inches(p["y"] * sy),
+                                            Inches(p["w"] * sx), Inches(p["h"] * sy))
+                tbl = gf.table
+                highlight = set(p.get("highlight_rows") or [])
+                for ci, head in enumerate(headers):
+                    cell = tbl.cell(0, ci)
+                    cell.text = head
+                    cell.fill.solid(); cell.fill.fore_color.rgb = _rgb(p.get("header_fill") or "#1E4D5C")
+                    cell.vertical_anchor = _ANCHOR.MIDDLE
+                    for para in cell.text_frame.paragraphs:
+                        para.alignment = _ALIGN.CENTER if ci else _ALIGN.LEFT
+                        for run in para.runs:
+                            run.font.name = p.get("font") or DEFAULT_FONT
+                            run.font.size = Pt(13); run.font.bold = True
+                            run.font.color.rgb = _rgb("#FFFFFF")
+                for ri, row in enumerate(rows):
+                    for ci in range(len(headers)):
+                        cell = tbl.cell(ri + 1, ci)
+                        val = row[ci] if ci < len(row) else ""
+                        cell.text = val
+                        cell.fill.solid()
+                        cell.fill.fore_color.rgb = _rgb(
+                            "#FDE7E7" if ri in highlight else
+                            (p.get("surface") if ri % 2 == 0 else p.get("surface_alt")) or "#FFFFFF")
+                        cell.vertical_anchor = _ANCHOR.MIDDLE
+                        for para in cell.text_frame.paragraphs:
+                            para.alignment = _ALIGN.CENTER if ci else _ALIGN.LEFT
+                            for run in para.runs:
+                                run.font.name = p.get("font") or DEFAULT_FONT
+                                run.font.size = Pt(13); run.font.bold = ci == 0
+                                run.font.color.rgb = _rgb(p.get("text_color") or "#111111")
+                shape = gf
         elif ptype == "icon":
             scale = min(p["w"], p["h"]) / 24.0
             ox = p["x"] + (p["w"] - 24 * scale) / 2
@@ -1789,11 +1982,27 @@ def _rgba(hex_color: str, alpha: float = 1.0) -> tuple[int, int, int, int]:
     return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16), int(255 * alpha))
 
 
+def _add_scene_logo(slide: Any, scene: dict[str, Any], slide_w_in: float, slide_h_in: float) -> None:
+    logo = str(scene.get("logo_path") or "").strip()
+    if not logo:
+        return
+    from pathlib import Path as _P
+    from pptx.util import Inches as _In
+    if _P(logo).is_file():
+        try:
+            slide.shapes.add_picture(logo, _In(0.45), _In(max(0.2, slide_h_in - 0.85)), height=_In(0.42))
+        except Exception:
+            pass
+
+
 def render_scene_png_bytes(scene: dict[str, Any], width: int = 1600) -> bytes:
     """Render scene ra PNG bằng Pillow — cùng primitive/tọa độ/font với PPTX."""
     from PIL import Image, ImageDraw
-    scale = width / CANVAS_W
-    img = Image.new("RGB", (width, int(CANVAS_H * scale)), _rgba(scene["background"])[:3])
+    canvas = scene.get("canvas") or {}
+    canvas_w = float(canvas.get("w") or CANVAS_W)
+    canvas_h = float(canvas.get("h") or CANVAS_H)
+    scale = width / canvas_w
+    img = Image.new("RGB", (width, int(canvas_h * scale)), _rgba(scene["background"])[:3])
     overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(overlay)
 
@@ -1842,6 +2051,82 @@ def render_scene_png_bytes(scene: dict[str, Any], width: int = 1600) -> bytes:
                         for da in (2.65, -2.65):
                             d.line([tip, (tip[0] + 20 * scale * math.cos(ang + da),
                                            tip[1] + 20 * scale * math.sin(ang + da))], fill=line, width=lw)
+        elif t == "chart":
+            chart = p.get("chart") or {}; cats = chart.get("categories") or []
+            series = chart.get("series") or []; palette = chart.get("palette") or ["#B5381A"]
+            vals = [v for sr in series for v in (sr.get("values") or [])]
+            vmax = max(vals + [1.0]) * 1.12
+            px, py = p["x"] + 70, p["y"] + 26
+            pw, ph = p["w"] - 110, p["h"] - 110
+            f = _pil_font(chart.get("font") or DEFAULT_FONT, False, 11 * PT_TO_PX * scale)
+            fb = _pil_font(chart.get("font") or DEFAULT_FONT, True, 11 * PT_TO_PX * scale)
+            for g in range(5):
+                gy = py + ph - g * ph / 4
+                d.line([(X(px), X(gy)), (X(px + pw), X(gy))], fill=_rgba("#CCCCCC"), width=1)
+                lab = f"{vmax * g / 4:.0f}"
+                d.text((X(px - 10) - f.getlength(lab), X(gy) - 10 * scale), lab, font=f,
+                       fill=_rgba(chart.get("muted_color") or "#555555"))
+            if cats and series:
+                gw = pw / len(cats)
+                for si, sr in enumerate(series):
+                    color = _rgba(palette[si % len(palette)]); pts = []
+                    for ci in range(len(cats)):
+                        v = float((sr.get("values") or [0] * len(cats))[ci] or 0)
+                        cx = px + ci * gw + gw / 2; vy = py + ph - ph * v / vmax
+                        if chart.get("type") == "line":
+                            pts.append((X(cx), X(vy)))
+                            d.ellipse([X(cx - 7), X(vy - 7), X(cx + 7), X(vy + 7)], fill=color)
+                        elif chart.get("type") == "pie":
+                            pass
+                        else:
+                            bw = min(64.0, gw * 0.62 / len(series))
+                            bx = cx - bw * len(series) / 2 + si * bw
+                            d.rectangle([X(bx), X(vy), X(bx + bw - 6), X(py + ph)], fill=color)
+                        lab = f"{v:g}"
+                        d.text((X(cx) - fb.getlength(lab) / 2, X(vy - 34 - si * 28)), lab, font=fb, fill=color)
+                    if chart.get("type") == "line" and len(pts) >= 2:
+                        d.line(pts, fill=color, width=max(2, int(3 * scale)))
+                if chart.get("type") == "pie":
+                    total = sum(max(0.0, float(v)) for v in (series[0].get("values") or [])) or 1.0
+                    angle = -90.0; size = min(pw, ph + 60)
+                    for ci, cat in enumerate(cats):
+                        v = max(0.0, float((series[0].get("values") or [0] * len(cats))[ci] or 0))
+                        sweep = 360.0 * v / total
+                        d.pieslice([X(px + 60), X(py), X(px + 60 + size), X(py + size)],
+                                   start=angle, end=angle + max(2.0, sweep - 1),
+                                   fill=_rgba(palette[ci % len(palette)]))
+                        angle += sweep
+                for ci, cat in enumerate(cats):
+                    d.text((X(px + ci * gw + gw / 2) - f.getlength(cat) / 2, X(py + ph + 12)), cat,
+                           font=fb, fill=_rgba(chart.get("muted_color") or "#555555"))
+                lx = px
+                for si, sr in enumerate(series):
+                    d.rectangle([X(lx), X(p["y"] + p["h"] - 34), X(lx + 26), X(p["y"] + p["h"] - 18)],
+                                fill=_rgba(palette[si % len(palette)]))
+                    d.text((X(lx + 36), X(p["y"] + p["h"] - 38)), str(sr.get("name") or ""), font=fb,
+                           fill=_rgba(chart.get("text_color") or "#111111"))
+                    lx += 290
+        elif t == "table":
+            headers = p.get("headers") or []; rows = p.get("rows") or []
+            if headers:
+                cols = len(headers); cw = p["w"] / cols; rh = p["h"] / (len(rows) + 1)
+                fh = _pil_font(p.get("font") or DEFAULT_FONT, True, 13 * PT_TO_PX * scale)
+                fc = _pil_font(p.get("font") or DEFAULT_FONT, False, 13 * PT_TO_PX * scale)
+                fcb = _pil_font(p.get("font") or DEFAULT_FONT, True, 13 * PT_TO_PX * scale)
+                for ci, head in enumerate(headers):
+                    d.rectangle([X(p["x"] + ci * cw), X(p["y"]), X(p["x"] + (ci + 1) * cw), X(p["y"] + rh)],
+                                fill=_rgba(p.get("header_fill") or "#1E4D5C"))
+                    d.text((X(p["x"] + ci * cw + 12), X(p["y"] + rh / 2) - 11 * scale), head, font=fh, fill=(255, 255, 255, 255))
+                highlight = set(p.get("highlight_rows") or [])
+                for ri, row in enumerate(rows):
+                    fillc = "#FDE7E7" if ri in highlight else (p.get("surface") if ri % 2 == 0 else p.get("surface_alt"))
+                    for ci in range(cols):
+                        d.rectangle([X(p["x"] + ci * cw), X(p["y"] + (ri + 1) * rh),
+                                     X(p["x"] + (ci + 1) * cw), X(p["y"] + (ri + 2) * rh)],
+                                    fill=_rgba(fillc or "#FFFFFF"), outline=_rgba(p.get("border_color") or "#CCCCCC"), width=1)
+                        val = row[ci] if ci < len(row) else ""
+                        d.text((X(p["x"] + ci * cw + 12), X(p["y"] + (ri + 1) * rh + rh / 2) - 11 * scale), val,
+                               font=fcb if ci == 0 else fc, fill=_rgba(p.get("text_color") or "#111111"))
         elif t == "icon":
             sc = min(p["w"], p["h"]) / 24.0
             ox = p["x"] + (p["w"] - 24 * sc) / 2; oy = p["y"] + (p["h"] - 24 * sc) / 2

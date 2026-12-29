@@ -42,6 +42,51 @@ RAG_COLORS_LIGHT = {
 }
 
 
+
+_BUNDLED_FONT_FILES = {
+    "Be Vietnam Pro": ("BeVietnamPro-Regular.ttf", "BeVietnamPro-Bold.ttf"),
+    "Inter": ("Inter-Regular.ttf", "Inter-Bold.ttf"),
+    "JetBrains Mono": ("JetBrainsMono-Regular.ttf", "JetBrainsMono-Bold.ttf"),
+}
+
+
+def _embed_bundled_fonts(prs: Presentation) -> None:
+    """Nhúng font đóng gói vào PPTX để máy đích thiếu font vẫn khớp live view."""
+    try:
+        from pptx.opc.package import Part
+        from pptx.opc.packuri import PackURI
+        from pptx.oxml.ns import qn
+        from lxml import etree
+        pres_el = prs.part._element
+        if pres_el.find(qn("p:embeddedFontLst")) is not None:
+            return
+        font_dir = Path(__file__).parent / "ui" / "assets" / "fonts"
+        lst = etree.SubElement(pres_el, qn("p:embeddedFontLst"))
+        # embeddedFontLst phải đứng trước defaultTextStyle/extLst theo schema.
+        for tag in ("p:defaultTextStyle", "p:extLst"):
+            ref = pres_el.find(qn(tag))
+            if ref is not None:
+                pres_el.remove(lst); ref.addprevious(lst); break
+        idx = 1
+        for typeface, (regular, bold) in _BUNDLED_FONT_FILES.items():
+            entry = etree.SubElement(lst, qn("p:embeddedFont"))
+            font_el = etree.SubElement(entry, qn("p:font"))
+            font_el.set("typeface", typeface)
+            for tag, fname in (("p:regular", regular), ("p:bold", bold)):
+                fpath = font_dir / fname
+                if not fpath.exists():
+                    continue
+                partname = PackURI(f"/ppt/fonts/font{idx}.fntdata"); idx += 1
+                part = Part(partname, "application/x-fontdata", prs.part.package, fpath.read_bytes())
+                r_id = prs.part.relate_to(
+                    part, "http://schemas.openxmlformats.org/officeDocument/2006/relationships/font")
+                el = etree.SubElement(entry, qn(tag))
+                el.set(qn("r:id"), r_id)
+        pres_el.set("embedTrueTypeFonts", "1")
+    except Exception:
+        pass  # nhúng font thất bại không được chặn xuất file
+
+
 def _rag_style(rag: Any, is_light: bool = False) -> tuple[str, str]:
     table = RAG_COLORS_LIGHT if is_light else RAG_COLORS
     return table.get(str(rag or "amber").lower(), table["amber"])
@@ -1342,6 +1387,30 @@ def _render_cover_slide(
 
 
 def _render_slide_content(
+    slide: Any,
+    slide_data: dict[str, Any],
+    slide_number: int,
+    total_slides: int,
+    theme: dict[str, Any],
+    report_title: str,
+    report_subtitle: str,
+    slide_w: float,
+    slide_h: float,
+    settings: ReportSettings,
+) -> None:
+    """Xuất PPTX từ ĐÚNG scene live view hiển thị — mọi layout, một nguồn dựng."""
+    scene = compile_scene(slide_data, theme, number=slide_number, total=total_slides,
+                          slide_w_in=slide_w, slide_h_in=slide_h, logo_path=settings.logo_path)
+    _set_slide_background(slide, _hex_to_rgb(scene["background"]))
+    render_scene_pptx(slide, scene, slide_w, slide_h)
+    from app.graphics import _add_scene_logo
+    _add_scene_logo(slide, scene, slide_w, slide_h)
+    notes_txt = str(slide_data.get("notes") or "").strip()
+    if settings.speaker_notes_enabled and notes_txt:
+        slide.notes_slide.notes_text_frame.text = notes_txt
+
+
+def _render_slide_content_legacy(
     slide: Any,
     slide_data: dict[str, Any],
     slide_number: int,
@@ -3132,6 +3201,7 @@ def export_pptx_bytes(
         if slides_data:
             _reorder_and_prune_slides(prs, keep_plan)
 
+        _embed_bundled_fonts(prs)
         buf = io.BytesIO()
         prs.save(buf)
         return buf.getvalue()
@@ -3150,6 +3220,7 @@ def export_pptx_bytes(
             report_title, report_subtitle, slide_w, slide_h, cfg,
         )
 
+    _embed_bundled_fonts(prs)
     buf = io.BytesIO()
     prs.save(buf)
     return buf.getvalue()

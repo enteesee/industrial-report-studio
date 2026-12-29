@@ -3224,6 +3224,7 @@ Item {
     // ===== WYSIWYG: slide đồ họa vẽ từ đúng scene sẽ xuất PPTX =====
     Rectangle {
         id: sceneOverlay
+        objectName: "sceneOverlay"
         visible: !!(slideData && slideData.scene && slideData.scene.primitives)
         width: slideFrame.width; height: slideFrame.height
         anchors.centerIn: parent
@@ -3241,7 +3242,10 @@ Item {
             onPaint: {
                 var ctx = getContext("2d"); ctx.reset()
                 if (!scene || !scene.primitives) return
-                var sx = width / 1600.0, sy = height / 900.0
+                var cw = (scene.canvas && scene.canvas.w) ? scene.canvas.w : 1600.0
+                var ch = (scene.canvas && scene.canvas.h) ? scene.canvas.h : 900.0
+                var sx = width / cw, sy = height / ch
+                var ptPx = scene.pt_to_px || 1.6667
                 function col(hex, alpha) {
                     if (!hex) return "transparent"
                     var c = Qt.color(hex); return Qt.rgba(c.r, c.g, c.b, alpha === undefined ? 1 : alpha)
@@ -3274,7 +3278,7 @@ Item {
                         ctx.translate(-(p.x + p.w / 2) * sx, -(p.y + p.h / 2) * sy)
                     }
                     var fill = col(p.fill, p.alpha), line = col(p.line, p.alpha)
-                    var lw = Math.max(1, (p.line_width || 1) * 1.6667 * sx)
+                    var lw = Math.max(1, (p.line_width || 1) * ptPx * sx)
                     ctx.fillStyle = fill; ctx.strokeStyle = line; ctx.lineWidth = lw
                     ctx.setLineDash(p.dash === "dash" ? [8 * sx, 6 * sx] : (p.dash === "dot" ? [2 * sx, 5 * sx] : []))
                     var x = p.x * sx, y = p.y * sy, w = p.w * sx, h = p.h * sy
@@ -3300,6 +3304,100 @@ Item {
                         pathPts(p.points, false); ctx.stroke()
                         if (p.arrow_end) arrow(p.points[p.points.length - 1], p.points[p.points.length - 2], line, lw)
                         if (p.arrow_start) arrow(p.points[0], p.points[1], line, lw)
+                    } else if (p.type === "chart" && p.chart) {
+                        var cats = p.chart.categories || [], sers = p.chart.series || []
+                        var pal = p.chart.palette || ["#B5381A"]
+                        var vmax = 1
+                        for (var vi = 0; vi < sers.length; vi++)
+                            for (var vj = 0; vj < (sers[vi].values || []).length; vj++)
+                                vmax = Math.max(vmax, sers[vi].values[vj])
+                        vmax *= 1.12
+                        var px = p.x + 70, py = p.y + 26, pw = p.w - 110, ph = p.h - 110
+                        ctx.font = "400 " + (11 * ptPx * sx) + "px '" + (p.chart.font || "Be Vietnam Pro") + "'"
+                        ctx.textBaseline = "top"
+                        for (var g = 0; g < 5; g++) {
+                            var gy = py + ph - g * ph / 4
+                            ctx.strokeStyle = col("#CCCCCC", 1); ctx.lineWidth = 1
+                            ctx.beginPath(); ctx.moveTo(px * sx, gy * sy); ctx.lineTo((px + pw) * sx, gy * sy); ctx.stroke()
+                            ctx.fillStyle = col(p.chart.muted_color, 1)
+                            var lab = Math.round(vmax * g / 4).toString()
+                            ctx.fillText(lab, (px - 10) * sx - ctx.measureText(lab).width, gy * sy - 10 * sy)
+                        }
+                        if (cats.length && sers.length) {
+                            var gw = pw / cats.length
+                            for (var si = 0; si < sers.length; si++) {
+                                var color = col(pal[si % pal.length], 1), pts2 = []
+                                for (var ci = 0; ci < cats.length; ci++) {
+                                    var v = (sers[si].values || [])[ci] || 0
+                                    var cx2 = px + ci * gw + gw / 2, vy = py + ph - ph * v / vmax
+                                    if (p.chart.type === "line") {
+                                        pts2.push([cx2, vy])
+                                        ctx.fillStyle = color; ctx.beginPath()
+                                        ctx.ellipse((cx2 - 7) * sx, (vy - 7) * sy, 14 * sx, 14 * sy); ctx.fill()
+                                    } else if (p.chart.type !== "pie") {
+                                        var bw = Math.min(64, gw * 0.62 / sers.length)
+                                        var bx = cx2 - bw * sers.length / 2 + si * bw
+                                        ctx.fillStyle = color
+                                        ctx.fillRect(bx * sx, vy * sy, (bw - 6) * sx, (py + ph - vy) * sy)
+                                    }
+                                    ctx.font = "700 " + (11 * ptPx * sx) + "px '" + (p.chart.font || "Be Vietnam Pro") + "'"
+                                    ctx.fillStyle = color
+                                    var vlab = v.toString()
+                                    ctx.fillText(vlab, cx2 * sx - ctx.measureText(vlab).width / 2, (vy - 34 - si * 28) * sy)
+                                }
+                                if (p.chart.type === "line" && pts2.length >= 2) {
+                                    ctx.strokeStyle = color; ctx.lineWidth = 3 * sx; pathPts(pts2, false); ctx.stroke()
+                                }
+                            }
+                            if (p.chart.type === "pie") {
+                                var total = 0
+                                for (var ti = 0; ti < cats.length; ti++) total += Math.max(0, (sers[0].values || [])[ti] || 0)
+                                total = total || 1
+                                var ang = -Math.PI / 2, size = Math.min(pw, ph + 60)
+                                for (var pi2 = 0; pi2 < cats.length; pi2++) {
+                                    var sweep = 2 * Math.PI * Math.max(0, (sers[0].values || [])[pi2] || 0) / total
+                                    ctx.fillStyle = col(pal[pi2 % pal.length], 1)
+                                    ctx.beginPath(); ctx.moveTo((px + 60 + size / 2) * sx, (py + size / 2) * sy)
+                                    ctx.arc((px + 60 + size / 2) * sx, (py + size / 2) * sy, size / 2 * sx, ang, ang + Math.max(0.03, sweep - 0.02))
+                                    ctx.closePath(); ctx.fill(); ang += sweep
+                                }
+                            }
+                            ctx.font = "700 " + (11 * ptPx * sx) + "px '" + (p.chart.font || "Be Vietnam Pro") + "'"
+                            ctx.fillStyle = col(p.chart.muted_color, 1)
+                            for (var cj = 0; cj < cats.length; cj++)
+                                ctx.fillText(cats[cj], (px + cj * gw + gw / 2) * sx - ctx.measureText(cats[cj]).width / 2, (py + ph + 12) * sy)
+                            var lx = px
+                            for (var sj = 0; sj < sers.length; sj++) {
+                                ctx.fillStyle = col(pal[sj % pal.length], 1)
+                                ctx.fillRect(lx * sx, (p.y + p.h - 34) * sy, 26 * sx, 16 * sy)
+                                ctx.fillStyle = col(p.chart.text_color, 1)
+                                ctx.fillText(sers[sj].name || "", (lx + 36) * sx, (p.y + p.h - 38) * sy)
+                                lx += 290
+                            }
+                        }
+                    } else if (p.type === "table" && p.headers) {
+                        var cols = p.headers.length, rows = p.rows || []
+                        var cw2 = p.w / cols, rh = p.h / (rows.length + 1)
+                        ctx.textBaseline = "top"
+                        ctx.font = "700 " + (13 * ptPx * sx) + "px '" + (p.font || "Be Vietnam Pro") + "'"
+                        for (var hi = 0; hi < cols; hi++) {
+                            ctx.fillStyle = col(p.header_fill, 1)
+                            ctx.fillRect((p.x + hi * cw2) * sx, p.y * sy, cw2 * sx, rh * sy)
+                            ctx.fillStyle = "#FFFFFF"
+                            ctx.fillText(p.headers[hi], (p.x + hi * cw2 + 12) * sx, (p.y + rh / 2 - 11) * sy)
+                        }
+                        for (var ri = 0; ri < rows.length; ri++) {
+                            var hl = (p.highlight_rows || []).indexOf(ri) >= 0
+                            for (var ci2 = 0; ci2 < cols; ci2++) {
+                                ctx.fillStyle = col(hl ? "#FDE7E7" : (ri % 2 === 0 ? p.surface : p.surface_alt), 1)
+                                ctx.fillRect((p.x + ci2 * cw2) * sx, (p.y + (ri + 1) * rh) * sy, cw2 * sx, rh * sy)
+                                ctx.strokeStyle = col(p.border_color, 1); ctx.lineWidth = 1
+                                ctx.strokeRect((p.x + ci2 * cw2) * sx, (p.y + (ri + 1) * rh) * sy, cw2 * sx, rh * sy)
+                                ctx.font = (ci2 === 0 ? "700 " : "400 ") + (13 * ptPx * sx) + "px '" + (p.font || "Be Vietnam Pro") + "'"
+                                ctx.fillStyle = col(p.text_color, 1)
+                                ctx.fillText((rows[ri] || [])[ci2] || "", (p.x + ci2 * cw2 + 12) * sx, (p.y + (ri + 1) * rh + rh / 2 - 11) * sy)
+                            }
+                        }
                     } else if (p.type === "icon") {
                         var sc = Math.min(p.w, p.h) / 24.0
                         var ox = p.x + (p.w - 24 * sc) / 2, oy = p.y + (p.h - 24 * sc) / 2
@@ -3325,7 +3423,7 @@ Item {
                         pathPts(shapes[p.type], true); if (p.fill) ctx.fill(); if (p.line) ctx.stroke()
                     }
                     if (p.text) {
-                        var fontPx = p.font_size * 1.6667 * sx
+                        var fontPx = p.font_size * ptPx * sx
                         ctx.font = (p.italic ? "italic " : "") + (p.bold ? "700 " : "400 ") + fontPx + "px '" + p.font + "'"
                         ctx.fillStyle = col(p.color, 1)
                         ctx.textBaseline = "top"
@@ -3346,6 +3444,249 @@ Item {
                     ctx.restore()
                 }
             }
+        }
+        Image {
+            id: sceneLogo
+            visible: !!(slideData.scene && slideData.scene.logo_path)
+            source: visible ? ("file:///" + String(slideData.scene.logo_path).replace(/\\/g, "/").replace(/^\//, "")) : ""
+            anchors.left: parent.left; anchors.bottom: parent.bottom
+            anchors.leftMargin: parent.width * 0.034; anchors.bottomMargin: parent.height * 0.057
+            height: parent.height * 0.056; fillMode: Image.PreserveAspectFit
+        }
+
+        // ===== Trình sửa khối trực tiếp trên live view =====
+        property bool editMode: false
+        property string selectedPrimId: ""
+        property var dragState: null
+        function prims() { return (slideData.scene && slideData.scene.primitives) || [] }
+        function canvasW() { return (slideData.scene.canvas && slideData.scene.canvas.w) || 1600 }
+        function canvasH() { return (slideData.scene.canvas && slideData.scene.canvas.h) || 900 }
+        function selectedPrim() {
+            var ps = prims()
+            for (var i = 0; i < ps.length; i++) if (ps[i].id === selectedPrimId) return ps[i]
+            return null
+        }
+        function toDesign(px, py) {
+            return { x: px / width * canvasW() * 1600 / canvasW(), y: py / height * canvasH() * 900 / canvasH() }
+        }
+        function patchSelected(patch) {
+            if (!selectedPrimId) return
+            studio.updateScenePrimitive(slideIndex, selectedPrimId, JSON.stringify(patch))
+        }
+        MouseArea {
+            anchors.fill: parent
+            enabled: sceneOverlay.editMode
+            z: 60
+            onPressed: function(mouse) {
+                var ps = sceneOverlay.prims()
+                var dx = mouse.x / sceneOverlay.width * sceneOverlay.canvasW()
+                var dy = mouse.y / sceneOverlay.height * sceneOverlay.canvasH()
+                var sel = sceneOverlay.selectedPrim()
+                if (sel && Math.abs(dx - (sel.x + sel.w)) < 26 && Math.abs(dy - (sel.y + sel.h)) < 26) {
+                    sceneOverlay.dragState = { mode: "resize", id: sel.id, sx: dx, sy: dy, w: sel.w, h: sel.h }
+                    return
+                }
+                for (var i = ps.length - 1; i >= 0; i--) {
+                    var q = ps[i]
+                    if (q.w >= sceneOverlay.canvasW() - 4 && q.h >= sceneOverlay.canvasH() - 4) continue
+                    if (dx >= q.x && dx <= q.x + q.w && dy >= q.y && dy <= q.y + q.h) {
+                        sceneOverlay.selectedPrimId = q.id
+                        sceneOverlay.dragState = { mode: "move", id: q.id, sx: dx, sy: dy, x: q.x, y: q.y,
+                                                   points: q.points || null }
+                        return
+                    }
+                }
+                sceneOverlay.selectedPrimId = ""
+                sceneOverlay.dragState = null
+            }
+            onPositionChanged: function(mouse) {
+                var d = sceneOverlay.dragState
+                if (!d) return
+                var dx = mouse.x / sceneOverlay.width * sceneOverlay.canvasW()
+                var dy = mouse.y / sceneOverlay.height * sceneOverlay.canvasH()
+                var kx = 1600 / sceneOverlay.canvasW(), ky = 900 / sceneOverlay.canvasH()
+                if (d.mode === "move") {
+                    selRect.x = (d.x + dx - d.sx) / sceneOverlay.canvasW() * sceneOverlay.width
+                    selRect.y = (d.y + dy - d.sy) / sceneOverlay.canvasH() * sceneOverlay.height
+                } else {
+                    selRect.width = Math.max(24, d.w + dx - d.sx) / sceneOverlay.canvasW() * sceneOverlay.width
+                    selRect.height = Math.max(18, d.h + dy - d.sy) / sceneOverlay.canvasH() * sceneOverlay.height
+                }
+            }
+            onReleased: function(mouse) {
+                var d = sceneOverlay.dragState
+                if (!d) return
+                var dx = mouse.x / sceneOverlay.width * sceneOverlay.canvasW()
+                var dy = mouse.y / sceneOverlay.height * sceneOverlay.canvasH()
+                var kx = 1600 / sceneOverlay.canvasW(), ky = 900 / sceneOverlay.canvasH()
+                if (d.mode === "move") {
+                    var patch = { x: Math.round((d.x + dx - d.sx) * kx), y: Math.round((d.y + dy - d.sy) * ky) }
+                    if (d.points) patch.points = d.points.map(function(q) {
+                        return [Math.round((q[0] + dx - d.sx) * kx), Math.round((q[1] + dy - d.sy) * ky)] })
+                    sceneOverlay.patchSelected(patch)
+                } else {
+                    sceneOverlay.patchSelected({ w: Math.round(Math.max(24, d.w + dx - d.sx) * kx),
+                                                 h: Math.round(Math.max(18, d.h + dy - d.sy) * ky) })
+                }
+                sceneOverlay.dragState = null
+            }
+            onDoubleClicked: function(mouse) {
+                var sel = sceneOverlay.selectedPrim()
+                if (sel && sel.text !== undefined) {
+                    textEditor.text = sel.text || ""
+                    textEditor.visible = true
+                    textEditor.forceActiveFocus()
+                }
+            }
+        }
+        Rectangle {
+            id: selRect
+            visible: sceneOverlay.editMode && !!sceneOverlay.selectedPrim()
+            z: 61
+            color: "transparent"; border.color: "#2563EB"; border.width: 2
+            property var sp: sceneOverlay.selectedPrim()
+            x: sp ? sp.x / sceneOverlay.canvasW() * sceneOverlay.width : 0
+            y: sp ? sp.y / sceneOverlay.canvasH() * sceneOverlay.height : 0
+            width: sp ? sp.w / sceneOverlay.canvasW() * sceneOverlay.width : 0
+            height: sp ? sp.h / sceneOverlay.canvasH() * sceneOverlay.height : 0
+            Rectangle {
+                width: 14; height: 14; radius: 3; color: "#2563EB"
+                anchors.right: parent.right; anchors.bottom: parent.bottom
+                anchors.rightMargin: -7; anchors.bottomMargin: -7
+            }
+        }
+        Rectangle {
+            id: editToggle
+            z: 70
+            anchors.left: parent.left; anchors.top: parent.top
+            anchors.leftMargin: 10; anchors.topMargin: 10
+            width: editToggleLabel.implicitWidth + 22; height: 30; radius: 15
+            color: sceneOverlay.editMode ? "#2563EB" : Qt.rgba(0, 0, 0, 0.55)
+            Text { id: editToggleLabel; anchors.centerIn: parent; color: "#FFFFFF"
+                   font.pixelSize: 12; font.weight: Font.Bold
+                   text: sceneOverlay.editMode ? "Đang sửa khối — bấm để xong" : "✎ Sửa khối" }
+            MouseArea { anchors.fill: parent; onClicked: sceneOverlay.editMode = !sceneOverlay.editMode }
+        }
+        Rectangle {
+            id: layerPanel
+            visible: sceneOverlay.editMode
+            z: 70
+            anchors.right: parent.right; anchors.top: parent.top; anchors.bottom: parent.bottom
+            width: 262
+            color: Qt.rgba(0.07, 0.09, 0.13, 0.94)
+            Column {
+                anchors.fill: parent; anchors.margins: 10; spacing: 6
+                Text { text: "LỚP / KHỐI"; color: "#FFFFFF"; font.pixelSize: 12; font.weight: Font.Bold }
+                Row {
+                    spacing: 4
+                    Repeater {
+                        model: [["text","Chữ"],["rect","Hình"],["ellipse","Tròn"],["icon","Biểu tượng"],["line","Đường"]]
+                        Rectangle {
+                            width: 40; height: 26; radius: 6; color: "#1F2937"
+                            Text { anchors.centerIn: parent; text: modelData[1]; color: "#FFFFFF"; font.pixelSize: 10 }
+                            MouseArea { anchors.fill: parent; onClicked: {
+                                var id = studio.addScenePrimitive(slideIndex, modelData[0])
+                                if (id) sceneOverlay.selectedPrimId = id
+                            } }
+                        }
+                    }
+                }
+                Row {
+                    spacing: 4
+                    Repeater {
+                        model: [["Nhân bản","dup"],["Xóa","del"],["Lên lớp","up"],["Xuống","down"],["Hoàn tác","undo"]]
+                        Rectangle {
+                            width: 40; height: 26; radius: 6; color: "#374151"
+                            Text { anchors.centerIn: parent; text: modelData[0]; color: "#FFFFFF"; font.pixelSize: 9 }
+                            MouseArea { anchors.fill: parent; onClicked: {
+                                var sel = sceneOverlay.selectedPrim()
+                                if (modelData[1] === "undo") { studio.undo(); return }
+                                if (!sel) return
+                                if (modelData[1] === "del") { sceneOverlay.patchSelected({deleted: true}); sceneOverlay.selectedPrimId = "" }
+                                else if (modelData[1] === "dup") {
+                                    var nid = studio.duplicateScenePrimitive(slideIndex, sel.id, JSON.stringify(sel))
+                                    if (nid) sceneOverlay.selectedPrimId = nid
+                                }
+                                else if (modelData[1] === "up") sceneOverlay.patchSelected({z: (sel.z || 0) + 2})
+                                else if (modelData[1] === "down") sceneOverlay.patchSelected({z: (sel.z || 0) - 2})
+                            } }
+                        }
+                    }
+                }
+                Row {
+                    spacing: 4
+                    Text { text: "Màu:"; color: "#D1D5DB"; font.pixelSize: 11 }
+                    Repeater {
+                        model: ["#B5381A","#1E4D5C","#2E6B4E","#8A6216","#2563EB","#111111","#FFFFFF"]
+                        Rectangle {
+                            width: 20; height: 20; radius: 10; color: modelData
+                            border.color: "#9CA3AF"; border.width: 1
+                            MouseArea { anchors.fill: parent; onClicked: {
+                                var sel = sceneOverlay.selectedPrim(); if (!sel) return
+                                if (sel.type === "text" || sel.type === "icon")
+                                    sceneOverlay.patchSelected(sel.type === "icon" ? {line: modelData} : {color: modelData})
+                                else sceneOverlay.patchSelected({fill: modelData})
+                            } }
+                        }
+                    }
+                }
+                Row {
+                    spacing: 4
+                    Text { text: "Cỡ chữ:"; color: "#D1D5DB"; font.pixelSize: 11 }
+                    Repeater {
+                        model: [["A−",-2],["A+",2],["Đậm",0]]
+                        Rectangle {
+                            width: 38; height: 24; radius: 6; color: "#1F2937"
+                            Text { anchors.centerIn: parent; text: modelData[0]; color: "#FFFFFF"; font.pixelSize: 11 }
+                            MouseArea { anchors.fill: parent; onClicked: {
+                                var sel = sceneOverlay.selectedPrim(); if (!sel) return
+                                if (modelData[1] === 0) sceneOverlay.patchSelected({bold: !sel.bold})
+                                else sceneOverlay.patchSelected({font_size: Math.max(8, (sel.font_size || 16) + modelData[1])})
+                            } }
+                        }
+                    }
+                }
+                Text { text: "Bấm khối để chọn · kéo để di chuyển · kéo góc để đổi cỡ · bấm đúp sửa chữ"
+                       color: "#9CA3AF"; font.pixelSize: 10; wrapMode: Text.WordWrap; width: 242 }
+                ListView {
+                    width: 242; height: layerPanel.height - 210; clip: true
+                    model: sceneOverlay.prims().slice().reverse()
+                    delegate: Rectangle {
+                        width: 242; height: 26; radius: 5
+                        color: modelData.id === sceneOverlay.selectedPrimId ? "#2563EB" : "transparent"
+                        Text {
+                            anchors.left: parent.left; anchors.leftMargin: 8
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 226; elide: Text.ElideRight
+                            color: "#FFFFFF"; font.pixelSize: 11
+                            text: modelData.type + " · " + (modelData.text ? modelData.text : modelData.id)
+                        }
+                        MouseArea { anchors.fill: parent; onClicked: sceneOverlay.selectedPrimId = modelData.id }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            id: textEditorBox
+            visible: textEditor.visible
+            z: 80
+            anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+            anchors.margins: 14; height: 92; radius: 12; color: "#111827"
+            TextEdit {
+                id: textEditor
+                visible: false
+                anchors.fill: parent; anchors.margins: 10
+                color: "#FFFFFF"; font.pixelSize: 15; wrapMode: TextEdit.Wrap
+                Keys.onEscapePressed: visible = false
+                Keys.onReturnPressed: function(event) {
+                    if (event.modifiers & Qt.ControlModifier) {
+                        sceneOverlay.patchSelected({text: textEditor.text})
+                        textEditor.visible = false
+                    } else event.accepted = false
+                }
+            }
+            Text { anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 6
+                   text: "Ctrl+Enter lưu · Esc hủy"; color: "#9CA3AF"; font.pixelSize: 10 }
         }
         Rectangle {
             visible: !!(slideData.scene && slideData.scene.animation && slideData.scene.animation.enabled)

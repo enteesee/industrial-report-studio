@@ -1367,9 +1367,8 @@ ApplicationWindow {
         }
         onDropped: function(drop) {
             if (drop.hasUrls && drop.urls.length > 0) {
-                var list = []
-                for (var i = 0; i < drop.urls.length; i++) list.push(String(drop.urls[i]))
-                studio.handleDroppedUrls(list)
+                // Truyền thẳng QUrl cho bridge chuẩn hóa (String() làm mất thông tin encode)
+                studio.handleDroppedUrls(drop.urls)
                 drop.acceptProposedAction()
             }
         }

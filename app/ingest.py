@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import csv
 import errno
 import html.parser
@@ -9,13 +10,14 @@ import io
 import os
 import posixpath
 import re
+import stat as stat_module
 import threading
 import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote
 
 from docx import Document
 from openpyxl import load_workbook
@@ -97,102 +99,186 @@ class IngestError(Exception):
         self.filename = filename
 
 
-def normalize_local_path(raw: str) -> str:
-    """Chuẩn hóa đường dẫn FileDialog/kéo thả: file URL, UNC, tiếng Việt, khoảng trắng, dấu # (vd thư mục C#)."""
-    txt = (raw or "").strip()
-    if len(txt) >= 2 and ((txt[0] == '"' and txt[-1] == '"') or (txt[0] == "'" and txt[-1] == "'")):
-        txt = txt[1:-1].strip()
-    if not txt:
-        return ""
-    if txt.lower().startswith("file:"):
-        rest = txt[5:]
-        # KHÔNG dùng urlparse: dấu # trong tên thư mục (C#) sẽ bị cắt thành fragment -> không tìm thấy tệp
-        if rest.startswith("///"):
-            rest = rest[2:]  # ///C:/ -> /C:/ ; ///home -> /home
-            # ///C:/ -> /C:/ ; ///home -> /home
-            if re.match(r"^/[A-Za-z]:[\\/]", rest):
-                rest = rest[1:]
-        elif rest.startswith("//"):
-            # //server/share (UNC) hoặc //localhost/path
-            body = rest[2:]
-            if body.lower().startswith("localhost/"):
-                rest = body[len("localhost"):]
-            else:
-                rest = "//" + body
-        path_part = unquote(rest)
-        if os.name == "nt":
-            path_part = path_part.replace("/", "\\")
-        return path_part
+def _unwrap_qurl_repr(txt: str) -> str:
+    """Bóc repr của QUrl khi bị str() hóa: ``PySide6.QtCore.QUrl('file:///...')``.
+
+    Đây là gốc lỗi "không thấy tệp" ở các đường nạp nhiều tệp: QVariantList từ QML
+    chứa QUrl thật, ``str(qurl)`` cho repr chứ không phải URL. Tên tệp chứa dấu nháy
+    đơn (O'Brien) làm regex ``[^'"]+`` cũ gãy, nên bóc bằng literal_eval.
+    """
+    m = re.match(r"^(?:[\w.]+\.)?QUrl\((.*)\)$", txt, flags=re.DOTALL)
+    if not m:
+        return txt
+    inner = m.group(1).strip()
+    try:
+        val = ast.literal_eval(inner)
+    except (SyntaxError, ValueError):
+        val = None
+    if isinstance(val, str):
+        return val.strip()
+    if len(inner) >= 2 and inner[0] == inner[-1] and inner[0] in ("'", '"'):
+        return inner[1:-1].strip()
+    return inner
+
+
+def _strip_wrapping_quotes(txt: str) -> str:
+    """Bỏ dấu nháy bao quanh đường dẫn (copy-as-path của Explorer bọc nháy kép)."""
+    for _ in range(2):
+        if len(txt) < 2 or txt[0] != txt[-1] or txt[0] not in ("'", '"'):
+            break
+        inner = txt[1:-1].strip()
+        # Nháy đơn chỉ bóc khi bên trong trông như đường dẫn/URL, tránh cắt tên tệp
+        # thật bắt đầu+kết thúc bằng nháy đơn.
+        if txt[0] == "'" and not re.search(r"[/\\]|^[A-Za-z]:|^file:", inner, flags=re.IGNORECASE):
+            break
+        txt = inner
     return txt
 
 
-def format_os_error_vi(exc: OSError, filename: str, *, action: str = "đọc") -> str:
-    """Chuyển OSError sang thông báo tiếng Việt rõ ràng nêu rõ tệp nào và nguyên nhân."""
+def normalize_local_path(raw: Any) -> str:
+    """Hàm chuẩn hóa đường dẫn DUY NHẤT cho mọi đường nạp/xuất tệp.
+
+    Nhận: QUrl thật (duck-type ``toString``), repr QUrl do ``str()`` hóa, file URL
+    percent-encoded (``%20``/``%23``/UTF-8 tiếng Việt) hoặc chưa encode (dấu ``#``,
+    ``?``, khoảng trắng, nháy đơn trong tên), ``file://localhost/...``, UNC
+    ``file://server/share`` / ``\\\\server\\share`` / ổ mạng, đường dẫn Windows
+    ``C:\\...`` có/không nháy bao, ``~/...``. Trả đường dẫn hệ thống sạch.
+
+    KHÔNG dùng urlparse/QUrl để parse chuỗi: dấu ``#`` chưa encode trong tên thư mục
+    (vd ``C#``) sẽ bị cắt thành fragment -> "không tìm thấy tệp".
+    """
+    if raw is None:
+        return ""
+    if isinstance(raw, os.PathLike):
+        txt = os.fspath(raw)
+    elif isinstance(raw, str):
+        txt = raw
+    else:
+        # QUrl thật từ QML FileDialog/FolderDialog/kéo thả: toString() giữ nguyên
+        # %23 và cả # chưa encode (fragment nằm trong chuỗi), parser dưới xử lý tiếp.
+        to_string = getattr(raw, "toString", None)
+        if callable(to_string):
+            txt = str(to_string())
+        else:
+            txt = str(raw)
+    txt = _strip_wrapping_quotes(_unwrap_qurl_repr(txt.strip()))
+    if not txt:
+        return ""
+    if txt.lower().startswith("file:"):
+        rest = txt[5:].replace("\\", "/")
+        if rest.startswith("////"):
+            rest = "//" + rest[4:]  # file:////server/share -> UNC //server/share
+        elif rest.startswith("///"):
+            rest = rest[2:]  # ///C:/ -> /C:/ ; ///home -> /home
+        elif rest.startswith("//"):
+            body = rest[2:]
+            low = body.lower()
+            if low == "localhost":
+                rest = "/"
+            elif low.startswith("localhost/"):
+                rest = body[len("localhost"):]  # //localhost/C:/ -> /C:/
+            elif re.match(r"^[A-Za-z][:|](/|$)", body):
+                rest = body  # file://C:/path (một số công cụ sinh dạng này)
+            else:
+                rest = "//" + body  # UNC //server/share
+        # rest còn lại: /C:/..., /home/..., C:/..., hoặc tương đối — giữ nguyên,
+        # # và ? trong tên tệp KHÔNG bị cắt.
+        path_part = unquote(rest, encoding="utf-8", errors="replace")
+        # /C:/ -> C:/ ; /C|/ -> C:/ ; C|/ -> C:/
+        path_part = re.sub(r"^/([A-Za-z])[:|](?=/|$)", r"\1:", path_part)
+        path_part = re.sub(r"^([A-Za-z])\|(?=/|$)", r"\1:", path_part)
+        if os.name == "nt":
+            path_part = path_part.replace("/", "\\")
+        return path_part
+    if txt == "~" or txt.startswith("~/") or txt.startswith("~\\"):
+        return os.path.expanduser(txt)
+    return txt
+
+
+def format_os_error_vi(
+    exc: OSError, filename: str, *, action: str = "đọc", path: str = ""
+) -> str:
+    """Chuyển OSError sang thông báo tiếng Việt: tệp nào, đường dẫn đã hiểu, nguyên nhân thật."""
     err_no = getattr(exc, "errno", None)
     win_err = getattr(exc, "winerror", None)
     name = filename or "tệp"
     if isinstance(exc, FileNotFoundError) or err_no == errno.ENOENT or win_err in (2, 3):
-        return (
+        msg = (
             f"Không tìm thấy tệp '{name}' để {action}. "
             "Kiểm tra lại xem tệp có bị di chuyển/xóa hoặc đường dẫn mạng (UNC) có đang truy cập được không."
         )
-    if isinstance(exc, IsADirectoryError) or err_no == errno.EISDIR:
-        return f"'{name}' là một thư mục, không phải tệp tin hợp lệ để {action}."
-    if win_err in (32, 33) or err_no in (errno.EBUSY, errno.EAGAIN):
-        return (
+    elif isinstance(exc, IsADirectoryError) or err_no == errno.EISDIR:
+        msg = f"'{name}' là một thư mục, không phải tệp tin hợp lệ để {action}."
+    elif win_err in (32, 33) or err_no in (errno.EBUSY, errno.EAGAIN):
+        msg = (
             f"Tệp '{name}' đang bị khóa bởi ứng dụng khác (ví dụ Excel/Word/PowerPoint đang mở). "
             f"Hãy đóng tệp đó trước khi nạp, hoặc nén vào .zip rồi nạp."
         )
-    if isinstance(exc, PermissionError) or err_no in (errno.EACCES, errno.EPERM) or win_err == 5:
-        return (
+    elif isinstance(exc, PermissionError) or err_no in (errno.EACCES, errno.EPERM) or win_err == 5:
+        msg = (
             f"Không có quyền {action} tệp '{name}' (bị chặn quyền truy cập hoặc chính sách bảo mật công ty). "
             f"{CORPORATE_ZIP_HINT}."
         )
-    if err_no == errno.EINVAL or win_err in (22, 123, 87):
-        return (
+    elif err_no == errno.EINVAL or win_err in (22, 123, 87):
+        msg = (
             f"Hệ điều hành từ chối {action} tệp '{name}' (Invalid argument — có thể chính sách bảo mật chặn đuôi Office "
             f"hoặc đường dẫn chứa ký tự không hợp lệ). {CORPORATE_ZIP_HINT}."
         )
-    if err_no == errno.ENOSPC or win_err == 112:
-        return f"Không đủ dung lượng ổ đĩa khi {action} tệp '{name}'."
-    if err_no == errno.ENAMETOOLONG or win_err == 206:
-        return f"Đường dẫn tệp '{name}' quá dài so với giới hạn hệ điều hành. Hãy di chuyển tệp sang thư mục ngắn hơn."
-    return f"Lỗi hệ thống khi {action} tệp '{name}': {exc}. {CORPORATE_ZIP_HINT}."
+    elif err_no == errno.ENOSPC or win_err == 112:
+        msg = f"Không đủ dung lượng ổ đĩa khi {action} tệp '{name}'."
+    elif err_no == errno.ENAMETOOLONG or win_err == 206:
+        msg = f"Đường dẫn tệp '{name}' quá dài so với giới hạn hệ điều hành. Hãy di chuyển tệp sang thư mục ngắn hơn."
+    else:
+        msg = f"Lỗi hệ thống khi {action} tệp '{name}': {exc}. {CORPORATE_ZIP_HINT}."
+    understood = (path or "").strip()
+    if understood and understood != name:
+        msg += f" Đường dẫn đã hiểu: '{understood}'."
+    return msg
 
 
-def read_file_bytes_safe(raw_path: str) -> tuple[str, bytes, Path]:
-    """Đọc tệp từ đĩa an toàn với đường dẫn tiếng Việt/khoảng trắng/UNC và lỗi tiếng Việt rõ ràng."""
+def read_file_bytes_safe(raw_path: Any) -> tuple[str, bytes, Path]:
+    """Đọc tệp từ đĩa an toàn với QUrl/file URL/tiếng Việt/khoảng trắng/#/UNC, lỗi nêu đường dẫn đã hiểu + nguyên nhân."""
     norm = normalize_local_path(raw_path)
     if not norm:
-        raise IngestError("Đường dẫn tệp trống.")
+        raise IngestError("Đường dẫn tệp trống (không nhận được đường dẫn từ hộp thoại chọn tệp/kéo thả).")
     p = Path(norm)
     display_name = p.name or norm
     try:
-        if not p.exists():
-            raise IngestError(
-                f"Không tìm thấy tệp '{display_name}' (đường dẫn: {norm}).",
-                filename=display_name,
-            )
-        if p.is_dir():
-            raise IngestError(
-                f"'{display_name}' là thư mục, không phải tệp tin. Hãy chọn tệp hoặc nén thư mục thành .zip.",
-                filename=display_name,
-            )
-        size = p.stat().st_size
-        ext = p.suffix.lower()
-        limit = MAX_ZIP_BYTES if ext == ".zip" else MAX_UPLOAD_BYTES
-        if size > limit:
-            mb = size / (1024 * 1024)
-            lim_mb = limit // (1024 * 1024)
-            raise IngestError(
-                f"Tệp '{display_name}' quá lớn ({mb:.1f} MB > giới hạn {lim_mb} MB).",
-                filename=display_name,
-            )
-        content = p.read_bytes()
-    except IngestError:
-        raise
+        st = p.stat()
+    except FileNotFoundError as exc:
+        raise IngestError(
+            f"Không tìm thấy tệp '{display_name}' để đọc. Đường dẫn đã hiểu: '{norm}'. "
+            "Kiểm tra lại xem tệp có bị di chuyển/xóa hoặc đường dẫn mạng (UNC) có đang truy cập được không.",
+            filename=display_name,
+        ) from exc
     except OSError as exc:
-        raise IngestError(format_os_error_vi(exc, display_name, action="đọc"), filename=display_name) from exc
+        # exists() nuốt mọi OSError thành False -> báo sai "không thấy tệp" khi thật ra
+        # là mất quyền/UNC không tới được; stat() giữ nguyên nhân thật.
+        raise IngestError(
+            format_os_error_vi(exc, display_name, action="đọc", path=norm), filename=display_name
+        ) from exc
+    if stat_module.S_ISDIR(st.st_mode):
+        raise IngestError(
+            f"'{display_name}' là thư mục, không phải tệp tin. Đường dẫn đã hiểu: '{norm}'. "
+            "Hãy chọn tệp hoặc nén thư mục thành .zip.",
+            filename=display_name,
+        )
+    size = st.st_size
+    ext = p.suffix.lower()
+    limit = MAX_ZIP_BYTES if ext == ".zip" else MAX_UPLOAD_BYTES
+    if size > limit:
+        mb = size / (1024 * 1024)
+        lim_mb = limit // (1024 * 1024)
+        raise IngestError(
+            f"Tệp '{display_name}' quá lớn ({mb:.1f} MB > giới hạn {lim_mb} MB). Đường dẫn đã hiểu: '{norm}'.",
+            filename=display_name,
+        )
+    try:
+        content = p.read_bytes()
+    except OSError as exc:
+        raise IngestError(
+            format_os_error_vi(exc, display_name, action="đọc", path=norm), filename=display_name
+        ) from exc
     return display_name, content, p
 
 
