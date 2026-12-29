@@ -19,6 +19,9 @@ Rectangle {
     }
 
     function formatSizeDims(sizeKey) {
+        var w = Number(studio.reportSettings.slide_width_inches || 0)
+        var h = Number(studio.reportSettings.slide_height_inches || 0)
+        if (w > 0 && h > 0) return w.toFixed(1).replace(".", ",") + " × " + h.toFixed(1).replace(".", ",") + " in"
         if (sizeKey === "4:3") return "10 × 7,5 in"
         if (sizeKey === "16:10") return "12,8 × 8 in"
         if (sizeKey === "a4_landscape") return "29,7 × 21"
@@ -84,7 +87,7 @@ Rectangle {
                         }
                         onActivated: function(idx) {
                             var ids = ["16:9", "4:3", "16:10", "a4_landscape", "a4_portrait"]
-                            studio.updateReportSettings(JSON.stringify({ slide_size: ids[idx] || "16:9" }))
+                            studio.updateReportSettings(JSON.stringify({ slide_size: ids[idx] || "16:9", orientation: ids[idx] === "a4_portrait" ? "portrait" : "landscape" }))
                         }
                     }
                 }

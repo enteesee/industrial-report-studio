@@ -928,7 +928,13 @@ class StudioBridge(QObject):
 
     @Property("QVariantMap", notify=settingsChanged)
     def reportSettings(self) -> dict[str, Any]:
-        return dict(self._project.get("report_settings") or ReportSettings().to_dict())
+        cfg = ReportSettings.from_dict(self._project.get("report_settings"))
+        data = cfg.to_dict()
+        slide_w, slide_h = cfg.get_slide_dimensions_inches()
+        data["slide_width_inches"] = slide_w
+        data["slide_height_inches"] = slide_h
+        data["slide_aspect_ratio"] = slide_w / slide_h if slide_h else 16.0 / 9.0
+        return data
 
     @Property("QVariantMap", notify=settingsChanged)
     def activeSlideTheme(self) -> dict[str, Any]:

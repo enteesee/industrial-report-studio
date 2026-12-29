@@ -972,6 +972,7 @@ ApplicationWindow {
                                 totalSlides: studio.slideCount
                                 isProcessing: studio.liveStageState === "building" && studio.selectedSlideIndex === studio.currentProcessingSlide
                                 slideSizeKey: studio.reportSettings.slide_size || "16:9"
+                                slideAspectRatio: Number(studio.reportSettings.slide_aspect_ratio || 0)
                             }
 
                             // Lớp phủ bước Analysis (khi chưa dựng slide): chấm mờ + tên bước đang chạy

@@ -10,6 +10,7 @@ Item {
     property int totalSlides: 1
     property bool isProcessing: false
     property string slideSizeKey: "16:9"
+    property real slideAspectRatio: 0
 
     // Đổi font/cỡ/theme: slideData mới phải vẽ lại canvas ngay, không chờ
     // onSceneChanged (var lồng nhau có thể không phát tín hiệu đổi).
@@ -25,6 +26,7 @@ Item {
     onSlideThemeChanged: sceneCanvas.requestPaint()
 
     function aspectRatio() {
+        if (slideAspectRatio > 0) return slideAspectRatio
         if (slideSizeKey === "4:3") return 4.0 / 3.0
         if (slideSizeKey === "16:10") return 16.0 / 10.0
         if (slideSizeKey === "a4_landscape") return 11.693 / 8.268
@@ -3260,7 +3262,12 @@ Item {
                 if (!scene || !scene.primitives) return
                 var cw = (scene.canvas && scene.canvas.w) ? scene.canvas.w : 1600.0
                 var ch = (scene.canvas && scene.canvas.h) ? scene.canvas.h : 900.0
-                var sx = width / cw, sy = height / ch
+                // Một hệ số duy nhất + căn giữa: không bao giờ kéo méo khối
+                // kể cả khi khung live view tạm lệch tỉ lệ khổ xuất.
+                var sFit = Math.min(width / cw, height / ch)
+                var sx = sFit, sy = sFit
+                ctx.translate((width - cw * sFit) / 2, (height - ch * sFit) / 2)
+                var fitScale = (scene.fit && scene.fit.scale) ? scene.fit.scale : 1.0
                 var ptPx = scene.pt_to_px || 1.6667
                 function col(hex, alpha) {
                     if (!hex) return "transparent"
@@ -3280,7 +3287,7 @@ Item {
                     for (var k = 0; k < 2; k++) {
                         var da = k === 0 ? 2.65 : -2.65
                         ctx.moveTo(tip[0] * sx, tip[1] * sy)
-                        ctx.lineTo(tip[0] * sx + 20 * sx * Math.cos(ang + da), tip[1] * sy + 20 * sy * Math.sin(ang + da))
+                        ctx.lineTo(tip[0] * sx + 20 * fitScale * sx * Math.cos(ang + da), tip[1] * sy + 20 * fitScale * sy * Math.sin(ang + da))
                     }
                     ctx.stroke()
                 }
@@ -3328,8 +3335,8 @@ Item {
                             for (var vj = 0; vj < (sers[vi].values || []).length; vj++)
                                 vmax = Math.max(vmax, sers[vi].values[vj])
                         vmax *= 1.12
-                        var px = p.x + 70, py = p.y + 26, pw = p.w - 110, ph = p.h - 110
-                        ctx.font = '400 ' + Math.round(11 * ptPx * sx * 10) / 10 + 'px "' + root.canvasFamily(p.chart.font || "Calibri") + '"'
+                        var px = p.x + 70 * fitScale, py = p.y + 26 * fitScale, pw = p.w - 110 * fitScale, ph = p.h - 110 * fitScale
+                        ctx.font = '400 ' + Math.round((p.chart.font_size || 11) * ptPx * sx * 10) / 10 + 'px "' + root.canvasFamily(p.chart.font || "Calibri") + '"'
                         ctx.textBaseline = "top"
                         for (var g = 0; g < 5; g++) {
                             var gy = py + ph - g * ph / 4
@@ -3337,7 +3344,7 @@ Item {
                             ctx.beginPath(); ctx.moveTo(px * sx, gy * sy); ctx.lineTo((px + pw) * sx, gy * sy); ctx.stroke()
                             ctx.fillStyle = col(p.chart.muted_color, 1)
                             var lab = Math.round(vmax * g / 4).toString()
-                            ctx.fillText(lab, (px - 10) * sx - ctx.measureText(lab).width, gy * sy - 10 * sy)
+                            ctx.fillText(lab, (px - 10 * fitScale) * sx - ctx.measureText(lab).width, gy * sy - 10 * fitScale * sy)
                         }
                         if (cats.length && sers.length) {
                             var gw = pw / cats.length
@@ -3349,58 +3356,58 @@ Item {
                                     if (p.chart.type === "line") {
                                         pts2.push([cx2, vy])
                                         ctx.fillStyle = color; ctx.beginPath()
-                                        ctx.ellipse((cx2 - 7) * sx, (vy - 7) * sy, 14 * sx, 14 * sy); ctx.fill()
+                                        ctx.ellipse((cx2 - 7 * fitScale) * sx, (vy - 7 * fitScale) * sy, 14 * fitScale * sx, 14 * fitScale * sy); ctx.fill()
                                     } else if (p.chart.type !== "pie") {
-                                        var bw = Math.min(64, gw * 0.62 / sers.length)
+                                        var bw = Math.min(64 * fitScale, gw * 0.62 / sers.length)
                                         var bx = cx2 - bw * sers.length / 2 + si * bw
                                         ctx.fillStyle = color
-                                        ctx.fillRect(bx * sx, vy * sy, (bw - 6) * sx, (py + ph - vy) * sy)
+                                        ctx.fillRect(bx * sx, vy * sy, (bw - 6 * fitScale) * sx, (py + ph - vy) * sy)
                                     }
-                                    ctx.font = '700 ' + Math.round(11 * ptPx * sx * 10) / 10 + 'px "' + root.canvasFamily(p.chart.font || "Calibri") + '"'
+                                    ctx.font = '700 ' + Math.round((p.chart.font_size || 11) * ptPx * sx * 10) / 10 + 'px "' + root.canvasFamily(p.chart.font || "Calibri") + '"'
                                     ctx.fillStyle = color
                                     var vlab = v.toString()
-                                    ctx.fillText(vlab, cx2 * sx - ctx.measureText(vlab).width / 2, (vy - 34 - si * 28) * sy)
+                                    ctx.fillText(vlab, cx2 * sx - ctx.measureText(vlab).width / 2, (vy - (34 + si * 28) * fitScale) * sy)
                                 }
                                 if (p.chart.type === "line" && pts2.length >= 2) {
-                                    ctx.strokeStyle = color; ctx.lineWidth = 3 * sx; pathPts(pts2, false); ctx.stroke()
+                                    ctx.strokeStyle = color; ctx.lineWidth = 3 * fitScale * sx; pathPts(pts2, false); ctx.stroke()
                                 }
                             }
                             if (p.chart.type === "pie") {
                                 var total = 0
                                 for (var ti = 0; ti < cats.length; ti++) total += Math.max(0, (sers[0].values || [])[ti] || 0)
                                 total = total || 1
-                                var ang = -Math.PI / 2, size = Math.min(pw, ph + 60)
+                                var ang = -Math.PI / 2, size = Math.min(pw, ph + 60 * fitScale)
                                 for (var pi2 = 0; pi2 < cats.length; pi2++) {
                                     var sweep = 2 * Math.PI * Math.max(0, (sers[0].values || [])[pi2] || 0) / total
                                     ctx.fillStyle = col(pal[pi2 % pal.length], 1)
-                                    ctx.beginPath(); ctx.moveTo((px + 60 + size / 2) * sx, (py + size / 2) * sy)
-                                    ctx.arc((px + 60 + size / 2) * sx, (py + size / 2) * sy, size / 2 * sx, ang, ang + Math.max(0.03, sweep - 0.02))
+                                    ctx.beginPath(); ctx.moveTo((px + 60 * fitScale + size / 2) * sx, (py + size / 2) * sy)
+                                    ctx.arc((px + 60 * fitScale + size / 2) * sx, (py + size / 2) * sy, size / 2 * sx, ang, ang + Math.max(0.03, sweep - 0.02))
                                     ctx.closePath(); ctx.fill(); ang += sweep
                                 }
                             }
-                            ctx.font = '700 ' + Math.round(11 * ptPx * sx * 10) / 10 + 'px "' + root.canvasFamily(p.chart.font || "Calibri") + '"'
+                            ctx.font = '700 ' + Math.round((p.chart.font_size || 11) * ptPx * sx * 10) / 10 + 'px "' + root.canvasFamily(p.chart.font || "Calibri") + '"'
                             ctx.fillStyle = col(p.chart.muted_color, 1)
                             for (var cj = 0; cj < cats.length; cj++)
-                                ctx.fillText(cats[cj], (px + cj * gw + gw / 2) * sx - ctx.measureText(cats[cj]).width / 2, (py + ph + 12) * sy)
+                                ctx.fillText(cats[cj], (px + cj * gw + gw / 2) * sx - ctx.measureText(cats[cj]).width / 2, (py + ph + 12 * fitScale) * sy)
                             var lx = px
                             for (var sj = 0; sj < sers.length; sj++) {
                                 ctx.fillStyle = col(pal[sj % pal.length], 1)
-                                ctx.fillRect(lx * sx, (p.y + p.h - 34) * sy, 26 * sx, 16 * sy)
+                                ctx.fillRect(lx * sx, (p.y + p.h - 34 * fitScale) * sy, 26 * fitScale * sx, 16 * fitScale * sy)
                                 ctx.fillStyle = col(p.chart.text_color, 1)
-                                ctx.fillText(sers[sj].name || "", (lx + 36) * sx, (p.y + p.h - 38) * sy)
-                                lx += 290
+                                ctx.fillText(sers[sj].name || "", (lx + 36 * fitScale) * sx, (p.y + p.h - 38 * fitScale) * sy)
+                                lx += 290 * fitScale
                             }
                         }
                     } else if (p.type === "table" && p.headers) {
                         var cols = p.headers.length, rows = p.rows || []
                         var cw2 = p.w / cols, rh = p.h / (rows.length + 1)
                         ctx.textBaseline = "top"
-                        ctx.font = '700 ' + Math.round(13 * ptPx * sx * 10) / 10 + 'px "' + root.canvasFamily(p.font || "Calibri") + '"'
+                        ctx.font = '700 ' + Math.round((p.font_size || 13) * ptPx * sx * 10) / 10 + 'px "' + root.canvasFamily(p.font || "Calibri") + '"'
                         for (var hi = 0; hi < cols; hi++) {
                             ctx.fillStyle = col(p.header_fill, 1)
                             ctx.fillRect((p.x + hi * cw2) * sx, p.y * sy, cw2 * sx, rh * sy)
                             ctx.fillStyle = "#FFFFFF"
-                            ctx.fillText(p.headers[hi], (p.x + hi * cw2 + 12) * sx, (p.y + rh / 2 - 11) * sy)
+                            ctx.fillText(p.headers[hi], (p.x + hi * cw2 + 12 * fitScale) * sx, (p.y + rh / 2 - 11 * fitScale) * sy)
                         }
                         for (var ri = 0; ri < rows.length; ri++) {
                             var hl = (p.highlight_rows || []).indexOf(ri) >= 0
@@ -3409,9 +3416,9 @@ Item {
                                 ctx.fillRect((p.x + ci2 * cw2) * sx, (p.y + (ri + 1) * rh) * sy, cw2 * sx, rh * sy)
                                 ctx.strokeStyle = col(p.border_color, 1); ctx.lineWidth = 1
                                 ctx.strokeRect((p.x + ci2 * cw2) * sx, (p.y + (ri + 1) * rh) * sy, cw2 * sx, rh * sy)
-                                ctx.font = (ci2 === 0 ? "700 " : "400 ") + Math.round(13 * ptPx * sx * 10) / 10 + 'px "' + root.canvasFamily(p.font || "Calibri") + '"'
+                                ctx.font = (ci2 === 0 ? "700 " : "400 ") + Math.round((p.font_size || 13) * ptPx * sx * 10) / 10 + 'px "' + root.canvasFamily(p.font || "Calibri") + '"'
                                 ctx.fillStyle = col(p.text_color, 1)
-                                ctx.fillText((rows[ri] || [])[ci2] || "", (p.x + ci2 * cw2 + 12) * sx, (p.y + (ri + 1) * rh + rh / 2 - 11) * sy)
+                                ctx.fillText((rows[ri] || [])[ci2] || "", (p.x + ci2 * cw2 + 12 * fitScale) * sx, (p.y + (ri + 1) * rh + rh / 2 - 11 * fitScale) * sy)
                             }
                         }
                     } else if (p.type === "icon") {
@@ -3445,14 +3452,14 @@ Item {
                         ctx.textBaseline = "top"
                         var lines = p._lines || [p.text]
                         var lineH = fontPx * (p.line_spacing || 1.12)
-                        var ty = y + 2 * sy
+                        var ty = y + 2 * fitScale * sy
                         if (p.valign === "middle") ty = y + (h - lineH * lines.length) / 2
                         else if (p.valign === "bottom") ty = y + h - lineH * lines.length
                         for (var li = 0; li < lines.length; li++) {
                             var tw = ctx.measureText(lines[li]).width
-                            var tx = x + 4 * sx
+                            var tx = x + 4 * fitScale * sx
                             if (p.align === "center") tx = x + (w - tw) / 2
-                            else if (p.align === "right") tx = x + w - tw - 4 * sx
+                            else if (p.align === "right") tx = x + w - tw - 4 * fitScale * sx
                             ctx.fillText(lines[li], tx, ty)
                             ty += lineH
                         }
@@ -3477,13 +3484,21 @@ Item {
         function prims() { return (slideData.scene && slideData.scene.primitives) || [] }
         function canvasW() { return (slideData.scene.canvas && slideData.scene.canvas.w) || 1600 }
         function canvasH() { return (slideData.scene.canvas && slideData.scene.canvas.h) || 900 }
+        function fitScale() { return (slideData.scene.fit && slideData.scene.fit.scale) ? slideData.scene.fit.scale : 1.0 }
+        function fitOffsetX() { return (slideData.scene.fit && slideData.scene.fit.offset_x) ? slideData.scene.fit.offset_x : 0 }
+        function fitOffsetY() { return (slideData.scene.fit && slideData.scene.fit.offset_y) ? slideData.scene.fit.offset_y : 0 }
+        function viewScale() { return Math.min(width / canvasW(), height / canvasH()) }
+        function viewOffsetX() { return (width - canvasW() * viewScale()) / 2 }
+        function viewOffsetY() { return (height - canvasH() * viewScale()) / 2 }
+        function mouseCanvasX(mx) { return (mx - viewOffsetX()) / viewScale() }
+        function mouseCanvasY(my) { return (my - viewOffsetY()) / viewScale() }
         function selectedPrim() {
             var ps = prims()
             for (var i = 0; i < ps.length; i++) if (ps[i].id === selectedPrimId) return ps[i]
             return null
         }
         function toDesign(px, py) {
-            return { x: px / width * canvasW() * 1600 / canvasW(), y: py / height * canvasH() * 900 / canvasH() }
+            return { x: (mouseCanvasX(px) - fitOffsetX()) / fitScale(), y: (mouseCanvasY(py) - fitOffsetY()) / fitScale() }
         }
         function patchSelected(patch) {
             if (!selectedPrimId) return
@@ -3495,8 +3510,8 @@ Item {
             z: 60
             onPressed: function(mouse) {
                 var ps = sceneOverlay.prims()
-                var dx = mouse.x / sceneOverlay.width * sceneOverlay.canvasW()
-                var dy = mouse.y / sceneOverlay.height * sceneOverlay.canvasH()
+                var dx = sceneOverlay.mouseCanvasX(mouse.x)
+                var dy = sceneOverlay.mouseCanvasY(mouse.y)
                 var sel = sceneOverlay.selectedPrim()
                 if (sel && Math.abs(dx - (sel.x + sel.w)) < 26 && Math.abs(dy - (sel.y + sel.h)) < 26) {
                     sceneOverlay.dragState = { mode: "resize", id: sel.id, sx: dx, sy: dy, w: sel.w, h: sel.h }
@@ -3518,31 +3533,30 @@ Item {
             onPositionChanged: function(mouse) {
                 var d = sceneOverlay.dragState
                 if (!d) return
-                var dx = mouse.x / sceneOverlay.width * sceneOverlay.canvasW()
-                var dy = mouse.y / sceneOverlay.height * sceneOverlay.canvasH()
-                var kx = 1600 / sceneOverlay.canvasW(), ky = 900 / sceneOverlay.canvasH()
+                var dx = sceneOverlay.mouseCanvasX(mouse.x)
+                var dy = sceneOverlay.mouseCanvasY(mouse.y)
                 if (d.mode === "move") {
-                    selRect.x = (d.x + dx - d.sx) / sceneOverlay.canvasW() * sceneOverlay.width
-                    selRect.y = (d.y + dy - d.sy) / sceneOverlay.canvasH() * sceneOverlay.height
+                    selRect.x = sceneOverlay.viewOffsetX() + (d.x + dx - d.sx) * sceneOverlay.viewScale()
+                    selRect.y = sceneOverlay.viewOffsetY() + (d.y + dy - d.sy) * sceneOverlay.viewScale()
                 } else {
-                    selRect.width = Math.max(24, d.w + dx - d.sx) / sceneOverlay.canvasW() * sceneOverlay.width
-                    selRect.height = Math.max(18, d.h + dy - d.sy) / sceneOverlay.canvasH() * sceneOverlay.height
+                    selRect.width = Math.max(24, d.w + dx - d.sx) * sceneOverlay.viewScale()
+                    selRect.height = Math.max(18, d.h + dy - d.sy) * sceneOverlay.viewScale()
                 }
             }
             onReleased: function(mouse) {
                 var d = sceneOverlay.dragState
                 if (!d) return
-                var dx = mouse.x / sceneOverlay.width * sceneOverlay.canvasW()
-                var dy = mouse.y / sceneOverlay.height * sceneOverlay.canvasH()
-                var kx = 1600 / sceneOverlay.canvasW(), ky = 900 / sceneOverlay.canvasH()
+                var dx = sceneOverlay.mouseCanvasX(mouse.x)
+                var dy = sceneOverlay.mouseCanvasY(mouse.y)
+                var k = sceneOverlay.fitScale(), ox = sceneOverlay.fitOffsetX(), oy = sceneOverlay.fitOffsetY()
                 if (d.mode === "move") {
-                    var patch = { x: Math.round((d.x + dx - d.sx) * kx), y: Math.round((d.y + dy - d.sy) * ky) }
+                    var patch = { x: Math.round((d.x + dx - d.sx - ox) / k), y: Math.round((d.y + dy - d.sy - oy) / k) }
                     if (d.points) patch.points = d.points.map(function(q) {
-                        return [Math.round((q[0] + dx - d.sx) * kx), Math.round((q[1] + dy - d.sy) * ky)] })
+                        return [Math.round((q[0] + dx - d.sx - ox) / k), Math.round((q[1] + dy - d.sy - oy) / k)] })
                     sceneOverlay.patchSelected(patch)
                 } else {
-                    sceneOverlay.patchSelected({ w: Math.round(Math.max(24, d.w + dx - d.sx) * kx),
-                                                 h: Math.round(Math.max(18, d.h + dy - d.sy) * ky) })
+                    sceneOverlay.patchSelected({ w: Math.round(Math.max(24, d.w + dx - d.sx) / k),
+                                                 h: Math.round(Math.max(18, d.h + dy - d.sy) / k) })
                 }
                 sceneOverlay.dragState = null
             }
@@ -3561,10 +3575,10 @@ Item {
             z: 61
             color: "transparent"; border.color: "#2563EB"; border.width: 2
             property var sp: sceneOverlay.selectedPrim()
-            x: sp ? sp.x / sceneOverlay.canvasW() * sceneOverlay.width : 0
-            y: sp ? sp.y / sceneOverlay.canvasH() * sceneOverlay.height : 0
-            width: sp ? sp.w / sceneOverlay.canvasW() * sceneOverlay.width : 0
-            height: sp ? sp.h / sceneOverlay.canvasH() * sceneOverlay.height : 0
+            x: sp ? sceneOverlay.viewOffsetX() + sp.x * sceneOverlay.viewScale() : 0
+            y: sp ? sceneOverlay.viewOffsetY() + sp.y * sceneOverlay.viewScale() : 0
+            width: sp ? sp.w * sceneOverlay.viewScale() : 0
+            height: sp ? sp.h * sceneOverlay.viewScale() : 0
             Rectangle {
                 width: 14; height: 14; radius: 3; color: "#2563EB"
                 anchors.right: parent.right; anchors.bottom: parent.bottom

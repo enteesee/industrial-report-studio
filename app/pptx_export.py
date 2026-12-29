@@ -3084,6 +3084,29 @@ def _reorder_and_prune_slides(prs: Presentation, keep_original_indices: list[Opt
         sld_id_lst.append(el)
 
 
+def _fit_original_slide_shapes(slide: Any, old_w: float, old_h: float,
+                               new_w: float, new_h: float) -> None:
+    """Co đều + căn giữa nội dung gốc khi khổ xuất khác khổ file gốc."""
+    if old_w <= 0 or old_h <= 0 or (abs(old_w - new_w) < 0.01 and abs(old_h - new_h) < 0.01):
+        return
+    k = min(new_w / old_w, new_h / old_h)
+    ox = (new_w - old_w * k) / 2.0
+    oy = (new_h - old_h * k) / 2.0
+    for shape in list(slide.shapes):
+        try:
+            left = shape.left / Inches(1); top = shape.top / Inches(1)
+            width = shape.width / Inches(1); height = shape.height / Inches(1)
+        except Exception:
+            continue
+        try:
+            shape.left = Inches(ox + left * k)
+            shape.top = Inches(oy + top * k)
+            shape.width = Inches(max(0.01, width * k))
+            shape.height = Inches(max(0.01, height * k))
+        except Exception:
+            pass
+
+
 def export_pptx_bytes(
     slide_plan: dict[str, Any],
     *,
@@ -3121,10 +3144,16 @@ def export_pptx_bytes(
         expected_orig_order = list(range(orig_count))
         actual_orig_order = [s.get("original_slide_index") for s in slides_data]
         any_edited = any(bool(s.get("edited")) for s in slides_data)
-        if not any_edited and actual_orig_order == expected_orig_order:
+        orig_w = round(prs.slide_width / Inches(1), 3)
+        orig_h = round(prs.slide_height / Inches(1), 3)
+        # Khổ người dùng đã chọn thắng khổ file gốc; không truyền settings
+        # thì giữ nguyên khổ gốc để bảo toàn file chưa sửa.
+        slide_w, slide_h = cfg.get_slide_dimensions_inches() if settings is not None else (orig_w, orig_h)
+        size_changed = abs(slide_w - orig_w) >= 0.01 or abs(slide_h - orig_h) >= 0.01
+        if not any_edited and actual_orig_order == expected_orig_order and not size_changed:
             return raw_orig
-        slide_w = round(prs.slide_width / Inches(1), 3)
-        slide_h = round(prs.slide_height / Inches(1), 3)
+        prs.slide_width = Inches(slide_w)
+        prs.slide_height = Inches(slide_h)
         blank_layout = prs.slide_layouts[min(6, len(prs.slide_layouts) - 1)]
 
         keep_plan: list[Optional[int]] = []
@@ -3147,6 +3176,8 @@ def export_pptx_bytes(
                         target_slide, sdata, pos + 1, total_slides, theme,
                         report_title, report_subtitle, slide_w, slide_h, cfg,
                     )
+                elif size_changed:
+                    _fit_original_slide_shapes(prs.slides[orig_idx], orig_w, orig_h, slide_w, slide_h)
             else:
                 new_slide = prs.slides.add_slide(blank_layout)
                 _render_slide_content(

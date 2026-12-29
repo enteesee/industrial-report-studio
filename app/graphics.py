@@ -370,6 +370,7 @@ def qc_scene(scene: dict[str, Any], *, autofix: bool = True) -> dict[str, Any]:
     canvas_w = float(canvas.get("w") or CANVAS_W)
     canvas_h = float(canvas.get("h") or CANVAS_H)
     bg = scene.get("background") or "#FFFFFF"
+    fit_scale = float((scene.get("fit") or {}).get("scale") or 1.0)
     issues: list[str] = []
     fixes: list[str] = []
     for p in prims:
@@ -394,17 +395,17 @@ def qc_scene(scene: dict[str, Any], *, autofix: bool = True) -> dict[str, Any]:
     for p in texts:
         # Tràn chữ: đo bằng font đóng gói thật.
         for _ in range(14):
-            lines = wrap_text_lines(p["text"], p["font"], p["bold"], p["font_size"], p["w"] - 8)
-            need_h = len(lines) * p["font_size"] * PT_TO_PX * p["line_spacing"] + 6
-            if need_h <= p["h"] + 2 or p["font_size"] <= 8.0:
+            lines = wrap_text_lines(p["text"], p["font"], p["bold"], p["font_size"], p["w"] - 8 * fit_scale)
+            need_h = len(lines) * p["font_size"] * PT_TO_PX * p["line_spacing"] + 6 * fit_scale
+            if need_h <= p["h"] + 2 * fit_scale or p["font_size"] <= 8.0 * fit_scale:
                 break
             if autofix:
-                p["font_size"] = round(p["font_size"] - 1.0, 1)
+                p["font_size"] = round(p["font_size"] - fit_scale, 3)
             else:
                 break
-        lines = wrap_text_lines(p["text"], p["font"], p["bold"], p["font_size"], p["w"] - 8)
-        need_h = len(lines) * p["font_size"] * PT_TO_PX * p["line_spacing"] + 6
-        if need_h > p["h"] + 2:
+        lines = wrap_text_lines(p["text"], p["font"], p["bold"], p["font_size"], p["w"] - 8 * fit_scale)
+        need_h = len(lines) * p["font_size"] * PT_TO_PX * p["line_spacing"] + 6 * fit_scale
+        if need_h > p["h"] + 2 * fit_scale:
             issues.append(f"{p['id']}: tràn chữ ({len(lines)} dòng cần {need_h:.0f}px > {p['h']:.0f}px)")
         elif fixes is not None and p["font_size"] < 16 and len(p["text"]) > 60:
             pass
@@ -1558,21 +1559,38 @@ def normalize_animation(raw: Any) -> dict[str, Any]:
     }
 
 
-def _scale_prims(prims: list[dict[str, Any]], canvas_w: float, canvas_h: float) -> None:
-    """Co giãn scene thiết kế 1600x900 sang canvas khổ slide thật (120px/inch).
+def _scale_prims(prims: list[dict[str, Any]], canvas_w: float, canvas_h: float) -> dict[str, float]:
+    """Đặt scene thiết kế 1600x900 vào canvas khổ thật bằng MỘT hệ số.
 
-    Cỡ chữ giữ nguyên pt: canvas = inch*120 nên pt->px không đổi, chữ trong
-    live view và PPTX cùng kích thước tương đối ở mọi khổ slide.
+    Không kéo hai trục khác nhau (nguyên nhân khối/chữ méo, vỡ bố cục ở
+    4:3/A4/custom): nội dung co giãn đều, căn giữa; riêng nền phủ toàn khổ.
+    Cỡ chữ/nét/bo góc co cùng hệ số để chữ luôn vừa đúng hộp của nó.
     """
-    kx, ky = canvas_w / CANVAS_W, canvas_h / CANVAS_H
-    if abs(kx - 1) < 1e-9 and abs(ky - 1) < 1e-9:
-        return
+    k = min(canvas_w / CANVAS_W, canvas_h / CANVAS_H)
+    ox = (canvas_w - CANVAS_W * k) / 2.0
+    oy = (canvas_h - CANVAS_H * k) / 2.0
     for p in prims:
-        p["x"] *= kx; p["w"] *= kx; p["y"] *= ky; p["h"] *= ky
+        is_background = (p.get("x", 0) <= 0 and p.get("y", 0) <= 0
+                         and p.get("w", 0) >= CANVAS_W - 4 and p.get("h", 0) >= CANVAS_H - 4
+                         and not p.get("text"))
+        if is_background:
+            p["x"], p["y"], p["w"], p["h"] = 0.0, 0.0, canvas_w, canvas_h
+            continue
+        p["x"] = ox + p["x"] * k; p["w"] *= k
+        p["y"] = oy + p["y"] * k; p["h"] *= k
         if p.get("points"):
-            p["points"] = [[q[0] * kx, q[1] * ky] for q in p["points"]]
+            p["points"] = [[ox + q[0] * k, oy + q[1] * k] for q in p["points"]]
         if p.get("radius"):
-            p["radius"] *= min(kx, ky)
+            p["radius"] *= k
+        if p.get("line_width"):
+            p["line_width"] *= k
+        if p.get("font_size"):
+            p["font_size"] = round(float(p["font_size"]) * k, 3)
+        chart = p.get("chart") if isinstance(p.get("chart"), dict) else None
+        if chart and chart.get("font_size"):
+            chart["font_size"] = round(float(chart["font_size"]) * k, 3)
+    return {"scale": k, "offset_x": ox, "offset_y": oy,
+            "design_w": CANVAS_W, "design_h": CANVAS_H}
 
 
 
@@ -1580,7 +1598,7 @@ def _scale_prims(prims: list[dict[str, Any]], canvas_w: float, canvas_h: float) 
 _TYPE_SCALE = (10.5, 11.5, 12.5, 13.5, 15.5, 17.0, 19.0, 22.0, 27.0, 34.0, 44.0, 54.0)
 
 
-def score_scene_aesthetics(prims: list[dict[str, Any]], theme: dict[str, Any] | None = None) -> dict[str, Any]:
+def score_scene_aesthetics(prims: list[dict[str, Any]], theme: dict[str, Any] | None = None, fit_scale: float = 1.0) -> dict[str, Any]:
     """Chấm thẩm mỹ 0–100 tất định: căn lề/lưới, chồng chữ, phân cấp,
     mật độ, số màu. Không cần AI — cùng scene luôn cùng điểm."""
     texts = [p for p in prims if p.get("text")]
@@ -1613,16 +1631,16 @@ def score_scene_aesthetics(prims: list[dict[str, Any]], theme: dict[str, Any] | 
     # Tràn chữ (đo font thật)
     overflow = 0
     for p in texts:
-        lines = wrap_text_lines(p["text"], p["font"], p["bold"], p["font_size"], p["w"] - 8)
-        if len(lines) * p["font_size"] * PT_TO_PX * p["line_spacing"] + 6 > p["h"] + 14:
+        lines = wrap_text_lines(p["text"], p["font"], p["bold"], p["font_size"], p["w"] - 8 * fit_scale)
+        if len(lines) * p["font_size"] * PT_TO_PX * p["line_spacing"] + 6 * fit_scale > p["h"] + 14 * fit_scale:
             overflow += 1
     if overflow:
         score -= min(24.0, overflow * 8); reasons.append(f"{overflow} khối tràn chữ")
     # Phân cấp: phải có chữ lớn làm điểm nhấn, không quá nhiều cỡ chữ lạ
     sizes = [p["font_size"] for p in texts]
-    if max(sizes) < 20:
+    if max(sizes) < 20 * fit_scale:
         score -= 12; reasons.append("không có điểm nhấn chữ lớn")
-    odd_sizes = sum(1 for v in sizes if min(abs(v - t) for t in _TYPE_SCALE) > 1.1)
+    odd_sizes = sum(1 for v in sizes if min(abs(v - t * fit_scale) for t in _TYPE_SCALE) > 1.1 * fit_scale)
     if odd_sizes:
         score -= min(8.0, odd_sizes * 1.5); reasons.append(f"{odd_sizes} cỡ chữ ngoài thang chuẩn")
     # Mật độ + số màu
@@ -1641,7 +1659,7 @@ def score_scene_aesthetics(prims: list[dict[str, Any]], theme: dict[str, Any] | 
     if len(colors) > 7:
         score -= min(12.0, (len(colors) - 7) * 2); reasons.append(f"{len(colors)} màu nền, quá nhiều")
     # Lề an toàn cho chữ
-    edge = sum(1 for p in texts if p["x"] < 24 or p["x"] + p["w"] > CANVAS_W - 24)
+    edge = sum(1 for p in texts if fit_scale >= 0.999 and (p["x"] < 24 or p["x"] + p["w"] > CANVAS_W - 24))
     if edge:
         score -= min(12.0, edge * 4); reasons.append(f"{edge} khối chữ sát mép")
     return {"score": max(0, round(score)), "reasons": reasons}
@@ -1786,7 +1804,7 @@ def compile_scene(slide: dict[str, Any], theme: dict[str, Any], *, number: int =
     prims.sort(key=lambda q: q.get("z", 0))
     canvas_w = round(max(4.0, float(slide_w_in)) * PX_PER_INCH, 2)
     canvas_h = round(max(4.0, float(slide_h_in)) * PX_PER_INCH, 2)
-    _scale_prims(prims, canvas_w, canvas_h)
+    fit = _scale_prims(prims, canvas_w, canvas_h)
     animation = normalize_animation(slide.get("animation") or (spec or {}).get("animation"))
     if animation["enabled"] and animation["entrance"] != "none":
         order = 0
@@ -1799,10 +1817,10 @@ def compile_scene(slide: dict[str, Any], theme: dict[str, Any], *, number: int =
                                   "duration_ms": animation["duration_ms"]}
                 order += 1
     if not aesthetic:
-        aesthetic = score_scene_aesthetics(prims, theme)
+        aesthetic = score_scene_aesthetics(prims, theme, fit["scale"])
     scene = {
         "schema": "irs.scene.v2", "kind": kind, "layout": layout,
-        "canvas": {"w": canvas_w, "h": canvas_h},
+        "canvas": {"w": canvas_w, "h": canvas_h}, "fit": fit,
         "slide_inches": {"w": float(slide_w_in), "h": float(slide_h_in)},
         "pt_to_px": PX_PER_INCH / 72.0,
         "background": str(theme.get("bg_color") or "#FFFFFF"),
@@ -1880,6 +1898,7 @@ def render_scene_pptx(slide: Any, scene: dict[str, Any], slide_w_in: float, slid
     canvas = scene.get('canvas') or {}
     sx = slide_w_in / float(canvas.get('w') or CANVAS_W)
     sy = slide_h_in / float(canvas.get('h') or CANVAS_H)
+    fit_scale = float((scene.get('fit') or {}).get('scale') or 1.0)
     shape_ids: list[int] = []
     autoshape = {
         "rect": MSO_SHAPE.RECTANGLE, "round_rect": MSO_SHAPE.ROUNDED_RECTANGLE,
@@ -2057,8 +2076,8 @@ def render_scene_pptx(slide: Any, scene: dict[str, Any], slide_w_in: float, slid
                                           Inches(p["w"] * sx), Inches(p["h"] * sy))
             tf = tx.text_frame
             tf.word_wrap = True
-            tf.margin_left = tf.margin_right = Inches(4 * sx)
-            tf.margin_top = tf.margin_bottom = Inches(2 * sy)
+            tf.margin_left = tf.margin_right = Inches(4 * fit_scale * sx)
+            tf.margin_top = tf.margin_bottom = Inches(2 * fit_scale * sy)
             tf.vertical_anchor = {"top": MSO_ANCHOR.TOP, "middle": MSO_ANCHOR.MIDDLE,
                                   "bottom": MSO_ANCHOR.BOTTOM}[p["valign"]]
             lines = p.get("_lines") or wrap_text_lines(p["text"], p["font"], p["bold"], p["font_size"], p["w"] - 8)
@@ -2203,6 +2222,7 @@ def render_scene_png_bytes(scene: dict[str, Any], width: int = 1600) -> bytes:
     canvas_w = float(canvas.get("w") or CANVAS_W)
     canvas_h = float(canvas.get("h") or CANVAS_H)
     scale = width / canvas_w
+    cs = float((scene.get("fit") or {}).get("scale") or 1.0)
     img = Image.new("RGB", (width, int(canvas_h * scale)), _rgba(scene["background"])[:3])
     overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(overlay)
@@ -2250,22 +2270,22 @@ def render_scene_png_bytes(scene: dict[str, Any], width: int = 1600) -> bytes:
                         prev = pts[1] if at_start else pts[-2]
                         ang = math.atan2(tip[1] - prev[1], tip[0] - prev[0])
                         for da in (2.65, -2.65):
-                            d.line([tip, (tip[0] + 20 * scale * math.cos(ang + da),
-                                           tip[1] + 20 * scale * math.sin(ang + da))], fill=line, width=lw)
+                            d.line([tip, (tip[0] + 20 * cs * scale * math.cos(ang + da),
+                                           tip[1] + 20 * cs * scale * math.sin(ang + da))], fill=line, width=lw)
         elif t == "chart":
             chart = p.get("chart") or {}; cats = chart.get("categories") or []
             series = chart.get("series") or []; palette = chart.get("palette") or ["#B5381A"]
             vals = [v for sr in series for v in (sr.get("values") or [])]
             vmax = max(vals + [1.0]) * 1.12
-            px, py = p["x"] + 70, p["y"] + 26
-            pw, ph = p["w"] - 110, p["h"] - 110
+            px, py = p["x"] + 70 * cs, p["y"] + 26 * cs
+            pw, ph = p["w"] - 110 * cs, p["h"] - 110 * cs
             f = _pil_font(chart.get("font") or DEFAULT_FONT, False, float(chart.get("font_size") or 11) * PT_TO_PX * scale)
             fb = _pil_font(chart.get("font") or DEFAULT_FONT, True, float(chart.get("font_size") or 11) * PT_TO_PX * scale)
             for g in range(5):
                 gy = py + ph - g * ph / 4
                 d.line([(X(px), X(gy)), (X(px + pw), X(gy))], fill=_rgba("#CCCCCC"), width=1)
                 lab = f"{vmax * g / 4:.0f}"
-                d.text((X(px - 10) - f.getlength(lab), X(gy) - 10 * scale), lab, font=f,
+                d.text((X(px - 10 * cs) - f.getlength(lab), X(gy) - 10 * cs * scale), lab, font=f,
                        fill=_rgba(chart.get("muted_color") or "#555555"))
             if cats and series:
                 gw = pw / len(cats)
@@ -2276,37 +2296,37 @@ def render_scene_png_bytes(scene: dict[str, Any], width: int = 1600) -> bytes:
                         cx = px + ci * gw + gw / 2; vy = py + ph - ph * v / vmax
                         if chart.get("type") == "line":
                             pts.append((X(cx), X(vy)))
-                            d.ellipse([X(cx - 7), X(vy - 7), X(cx + 7), X(vy + 7)], fill=color)
+                            d.ellipse([X(cx - 7 * cs), X(vy - 7 * cs), X(cx + 7 * cs), X(vy + 7 * cs)], fill=color)
                         elif chart.get("type") == "pie":
                             pass
                         else:
-                            bw = min(64.0, gw * 0.62 / len(series))
+                            bw = min(64.0 * cs, gw * 0.62 / len(series))
                             bx = cx - bw * len(series) / 2 + si * bw
-                            d.rectangle([X(bx), X(vy), X(bx + bw - 6), X(py + ph)], fill=color)
+                            d.rectangle([X(bx), X(vy), X(bx + bw - 6 * cs), X(py + ph)], fill=color)
                         lab = f"{v:g}"
-                        d.text((X(cx) - fb.getlength(lab) / 2, X(vy - 34 - si * 28)), lab, font=fb, fill=color)
+                        d.text((X(cx) - fb.getlength(lab) / 2, X(vy - (34 + si * 28) * cs)), lab, font=fb, fill=color)
                     if chart.get("type") == "line" and len(pts) >= 2:
-                        d.line(pts, fill=color, width=max(2, int(3 * scale)))
+                        d.line(pts, fill=color, width=max(2, int(3 * cs * scale)))
                 if chart.get("type") == "pie":
                     total = sum(max(0.0, float(v)) for v in (series[0].get("values") or [])) or 1.0
-                    angle = -90.0; size = min(pw, ph + 60)
+                    angle = -90.0; size = min(pw, ph + 60 * cs)
                     for ci, cat in enumerate(cats):
                         v = max(0.0, float((series[0].get("values") or [0] * len(cats))[ci] or 0))
                         sweep = 360.0 * v / total
-                        d.pieslice([X(px + 60), X(py), X(px + 60 + size), X(py + size)],
+                        d.pieslice([X(px + 60 * cs), X(py), X(px + 60 * cs + size), X(py + size)],
                                    start=angle, end=angle + max(2.0, sweep - 1),
                                    fill=_rgba(palette[ci % len(palette)]))
                         angle += sweep
                 for ci, cat in enumerate(cats):
-                    d.text((X(px + ci * gw + gw / 2) - f.getlength(cat) / 2, X(py + ph + 12)), cat,
+                    d.text((X(px + ci * gw + gw / 2) - f.getlength(cat) / 2, X(py + ph + 12 * cs)), cat,
                            font=fb, fill=_rgba(chart.get("muted_color") or "#555555"))
                 lx = px
                 for si, sr in enumerate(series):
-                    d.rectangle([X(lx), X(p["y"] + p["h"] - 34), X(lx + 26), X(p["y"] + p["h"] - 18)],
+                    d.rectangle([X(lx), X(p["y"] + p["h"] - 34 * cs), X(lx + 26 * cs), X(p["y"] + p["h"] - 18 * cs)],
                                 fill=_rgba(palette[si % len(palette)]))
-                    d.text((X(lx + 36), X(p["y"] + p["h"] - 38)), str(sr.get("name") or ""), font=fb,
+                    d.text((X(lx + 36 * cs), X(p["y"] + p["h"] - 38 * cs)), str(sr.get("name") or ""), font=fb,
                            fill=_rgba(chart.get("text_color") or "#111111"))
-                    lx += 290
+                    lx += 290 * cs
         elif t == "table":
             headers = p.get("headers") or []; rows = p.get("rows") or []
             if headers:
@@ -2317,7 +2337,7 @@ def render_scene_png_bytes(scene: dict[str, Any], width: int = 1600) -> bytes:
                 for ci, head in enumerate(headers):
                     d.rectangle([X(p["x"] + ci * cw), X(p["y"]), X(p["x"] + (ci + 1) * cw), X(p["y"] + rh)],
                                 fill=_rgba(p.get("header_fill") or "#1E4D5C"))
-                    d.text((X(p["x"] + ci * cw + 12), X(p["y"] + rh / 2) - 11 * scale), head, font=fh, fill=(255, 255, 255, 255))
+                    d.text((X(p["x"] + ci * cw + 12 * cs), X(p["y"] + rh / 2) - 11 * cs * scale), head, font=fh, fill=(255, 255, 255, 255))
                 highlight = set(p.get("highlight_rows") or [])
                 for ri, row in enumerate(rows):
                     fillc = "#FDE7E7" if ri in highlight else (p.get("surface") if ri % 2 == 0 else p.get("surface_alt"))
@@ -2326,7 +2346,7 @@ def render_scene_png_bytes(scene: dict[str, Any], width: int = 1600) -> bytes:
                                      X(p["x"] + (ci + 1) * cw), X(p["y"] + (ri + 2) * rh)],
                                     fill=_rgba(fillc or "#FFFFFF"), outline=_rgba(p.get("border_color") or "#CCCCCC"), width=1)
                         val = row[ci] if ci < len(row) else ""
-                        d.text((X(p["x"] + ci * cw + 12), X(p["y"] + (ri + 1) * rh + rh / 2) - 11 * scale), val,
+                        d.text((X(p["x"] + ci * cw + 12 * cs), X(p["y"] + (ri + 1) * rh + rh / 2) - 11 * cs * scale), val,
                                font=fcb if ci == 0 else fc, fill=_rgba("#7F1D1D" if ri in highlight else (p.get("text_color") or "#111111")))
         elif t == "icon":
             sc = min(p["w"], p["h"]) / 24.0
@@ -2341,14 +2361,14 @@ def render_scene_png_bytes(scene: dict[str, Any], width: int = 1600) -> bytes:
             line_h = p["font_size"] * PT_TO_PX * p["line_spacing"] * scale
             total_h = line_h * len(lines)
             ty = X(p["y"]) + (X(p["h"]) - total_h) / 2 if p["valign"] == "middle" else (
-                X(p["y"] + p["h"]) - total_h if p["valign"] == "bottom" else X(p["y"]) + 2 * scale)
+                X(p["y"] + p["h"]) - total_h if p["valign"] == "bottom" else X(p["y"]) + 2 * cs * scale)
             for line in lines:
                 tw = f.getlength(line)
-                tx = X(p["x"]) + 4 * scale
+                tx = X(p["x"]) + 4 * cs * scale
                 if p["align"] == "center":
                     tx = X(p["x"]) + (X(p["w"]) - tw) / 2
                 elif p["align"] == "right":
-                    tx = X(p["x"] + p["w"]) - tw - 4 * scale
+                    tx = X(p["x"] + p["w"]) - tw - 4 * cs * scale
                 d.text((tx, ty), line, font=f, fill=_rgba(p["color"]))
                 ty += line_h
     img.paste(Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB"), (0, 0))

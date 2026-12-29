@@ -71,6 +71,13 @@ class ReportSettings:
     export_format: str = "zip"       # mặc định ZIP: máy công ty có thể chặn ghi .pptx trực tiếp
 
     def __post_init__(self) -> None:
+        # Khổ đã chọn là chuẩn duy nhất. Orientation chỉ là trạng thái suy ra,
+        # không được phép hoán đổi rộng/cao của preset/custom (lỗi trạng thái
+        # dọc còn sót sau khi chọn A4 dọc rồi chuyển sang 16:9/A4 ngang).
+        if self.slide_size not in SLIDE_SIZE_PRESETS:
+            self.slide_size = "16:9"
+        _w, _h = self.get_slide_dimensions_inches()
+        self.orientation = "portrait" if _h > _w else "landscape"
         # Chỉ font Windows an toàn, kể cả khi khởi tạo trực tiếp bằng tên cũ.
         if self.font_family:
             self.font_family = safe_font_name(self.font_family)
@@ -91,12 +98,8 @@ class ReportSettings:
             w = float(preset["width"])
             h = float(preset["height"])
 
-        # Nếu chọn orientation khác với tỷ lệ mặc định (trừ a4_portrait vốn đã dọc)
-        if size_key != "a4_portrait":
-            if self.orientation == "portrait" and w > h:
-                w, h = h, w
-            elif self.orientation == "landscape" and h > w and size_key != "custom":
-                w, h = h, w
+        # Không hoán đổi theo orientation: preset đã mã hóa hướng trong
+        # width/height, custom là đúng Rộng × Cao người dùng nhập.
         return round(w, 3), round(h, 3)
 
     def format_output_stem(self, title: str = "", date_override: str = "") -> str:
@@ -168,10 +171,9 @@ class ReportSettings:
             pass
         unit = str(data.get("custom_unit") or d.custom_unit).lower()
         d.custom_unit = unit if unit in VALID_CUSTOM_UNITS else "in"
-        ori = str(data.get("orientation") or d.orientation).lower()
-        d.orientation = ori if ori in VALID_ORIENTATIONS else "landscape"
-        if d.slide_size == "a4_portrait":
-            d.orientation = "portrait"
+        # Bỏ qua orientation đã lưu có thể cũ/sai: suy ra từ khổ thực tế.
+        _w, _h = d.get_slide_dimensions_inches()
+        d.orientation = "portrait" if _h > _w else "landscape"
         try:
             d.margin_inches = max(0.2, min(1.5, float(data.get("margin_inches", d.margin_inches))))
         except (TypeError, ValueError):
