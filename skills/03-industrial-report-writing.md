@@ -160,3 +160,6 @@ Mỗi thẻ chân trời phải trả lời rõ **Làm gì + Ai chủ trì + K�
 - [ ] Speaker notes dài 2–3 câu (≤ 260 ký tự), dự phòng ít nhất 1 câu hỏi phản biện của Ban Giám đốc.
 - [ ] Bảo toàn nguyên văn mọi nhãn `DỮ LIỆU MẪU`, `[ASSUMPTION]` và thuật ngữ kỹ thuật chuẩn.
 - Mỗi slide một câu hỏi riêng → kết luận riêng có danh từ/số cụ thể → bằng chứng → hệ quả; cấm chữ mẫu chung chung không gắn dữ kiện; không ép một mạch cho mọi báo cáo.
+
+## Bù model yếu (29/12/2026)
+Headline-first: tiêu đề-kết luận trước, bằng chứng sau. Số liệu chỉ từ dữ kiện nguyên tử [Fxx] hoặc [Nguồn: tên]/[GIẢ ĐỊNH]; phân biệt fact/observation/insight/hypothesis/recommendation. Bị chấm yếu thì chỉ sửa field lỗi theo mã lỗi E_*, không viết lại cả deck.

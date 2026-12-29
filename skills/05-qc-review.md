@@ -171,3 +171,6 @@ Trả về **DUY NHẤT một đối tượng JSON hợp lệ**:
 - Hiệu ứng: transition/entrance phải tiết chế (fade/push/wipe/morph; fade/fly_in/wipe/zoom), stagger ≤150ms; hiệu ứng lòe loẹt là lỗi medium.
 - WYSIWYG: live view và PPTX cùng một scene; nếu phát hiện mô tả đồ họa mơ hồ khiến hai phía có thể lệch, yêu cầu Designer dùng `graphic_spec` thay vì primitive tự do.
 - Đối chiếu brief từng yêu cầu (số slide, bắt buộc, cấm kỵ), chữ mẫu, trùng tiêu đề/kết luận, lặp khuôn layout; deck chán/lặp khuôn là fail dù đúng schema.
+
+## Chấm tất định trước (29/12/2026)
+Python chấm từng slide 0–100 + mã lỗi E_* (brief/nội dung/thiết kế/evidence) trước khi gọi AI; chỉ slide yếu mới targeted rewrite JSON Patch tối đa 1 vòng, ứng viên không cải thiện điểm thì giữ bản gốc.

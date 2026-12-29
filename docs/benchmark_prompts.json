@@ -1,0 +1,149 @@
+{
+  "note": "24 prompt chuẩn đo token/slide đạt với model thật; chưa chạy Qwen nội bộ.",
+  "prompts": [
+    {
+      "id": "B01",
+      "domain": "production",
+      "slide_count": 8,
+      "prompt": "Báo cáo OEE chuyền sản xuất tuần, nhấn mạnh chuyền yếu nhất, 8 slide (biến thể 1: phong cách kỹ thuật, ít chữ, không chữ mẫu)"
+    },
+    {
+      "id": "B02",
+      "domain": "quality",
+      "slide_count": 8,
+      "prompt": "Báo cáo phế phẩm và CAPA tháng, nhấn mạnh lỗi chiếm tỉ trọng cao nhất, 8 slide (biến thể 1: phong cách kỹ thuật, ít chữ, không chữ mẫu)"
+    },
+    {
+      "id": "B03",
+      "domain": "maintenance",
+      "slide_count": 8,
+      "prompt": "Báo cáo dừng máy và bảo trì phòng ngừa, 8 slide (biến thể 1: phong cách kỹ thuật, ít chữ, không chữ mẫu)"
+    },
+    {
+      "id": "B04",
+      "domain": "safety",
+      "slide_count": 8,
+      "prompt": "Báo cáo an toàn lao động và hành động khắc phục, 8 slide (biến thể 1: phong cách kỹ thuật, ít chữ, không chữ mẫu)"
+    },
+    {
+      "id": "B05",
+      "domain": "code",
+      "slide_count": 8,
+      "prompt": "Tài liệu hướng dẫn module xử lý lỗi API, có sơ đồ tuần tự, 8 slide (biến thể 1: phong cách kỹ thuật, ít chữ, không chữ mẫu)"
+    },
+    {
+      "id": "B06",
+      "domain": "ai",
+      "slide_count": 8,
+      "prompt": "Kiến trúc hệ thống RAG nội bộ và kiểm soát trích dẫn, 8 slide (biến thể 1: phong cách kỹ thuật, ít chữ, không chữ mẫu)"
+    },
+    {
+      "id": "B07",
+      "domain": "optical",
+      "slide_count": 8,
+      "prompt": "Báo cáo căn chỉnh hệ quang và kết quả đo MTF, 8 slide (biến thể 1: phong cách kỹ thuật, ít chữ, không chữ mẫu)"
+    },
+    {
+      "id": "B08",
+      "domain": "project",
+      "slide_count": 8,
+      "prompt": "Báo cáo tiến độ dự án và mốc nghiệm thu, 8 slide (biến thể 1: phong cách kỹ thuật, ít chữ, không chữ mẫu)"
+    },
+    {
+      "id": "B09",
+      "domain": "production",
+      "slide_count": 8,
+      "prompt": "Báo cáo OEE chuyền sản xuất tuần, nhấn mạnh chuyền yếu nhất, 8 slide (biến thể 2: phong cách kỹ thuật, ít chữ, không chữ mẫu)"
+    },
+    {
+      "id": "B10",
+      "domain": "quality",
+      "slide_count": 8,
+      "prompt": "Báo cáo phế phẩm và CAPA tháng, nhấn mạnh lỗi chiếm tỉ trọng cao nhất, 8 slide (biến thể 2: phong cách kỹ thuật, ít chữ, không chữ mẫu)"
+    },
+    {
+      "id": "B11",
+      "domain": "maintenance",
+      "slide_count": 8,
+      "prompt": "Báo cáo dừng máy và bảo trì phòng ngừa, 8 slide (biến thể 2: phong cách kỹ thuật, ít chữ, không chữ mẫu)"
+    },
+    {
+      "id": "B12",
+      "domain": "safety",
+      "slide_count": 8,
+      "prompt": "Báo cáo an toàn lao động và hành động khắc phục, 8 slide (biến thể 2: phong cách kỹ thuật, ít chữ, không chữ mẫu)"
+    },
+    {
+      "id": "B13",
+      "domain": "code",
+      "slide_count": 8,
+      "prompt": "Tài liệu hướng dẫn module xử lý lỗi API, có sơ đồ tuần tự, 8 slide (biến thể 2: phong cách kỹ thuật, ít chữ, không chữ mẫu)"
+    },
+    {
+      "id": "B14",
+      "domain": "ai",
+      "slide_count": 8,
+      "prompt": "Kiến trúc hệ thống RAG nội bộ và kiểm soát trích dẫn, 8 slide (biến thể 2: phong cách kỹ thuật, ít chữ, không chữ mẫu)"
+    },
+    {
+      "id": "B15",
+      "domain": "optical",
+      "slide_count": 8,
+      "prompt": "Báo cáo căn chỉnh hệ quang và kết quả đo MTF, 8 slide (biến thể 2: phong cách kỹ thuật, ít chữ, không chữ mẫu)"
+    },
+    {
+      "id": "B16",
+      "domain": "project",
+      "slide_count": 8,
+      "prompt": "Báo cáo tiến độ dự án và mốc nghiệm thu, 8 slide (biến thể 2: phong cách kỹ thuật, ít chữ, không chữ mẫu)"
+    },
+    {
+      "id": "B17",
+      "domain": "production",
+      "slide_count": 8,
+      "prompt": "Báo cáo OEE chuyền sản xuất tuần, nhấn mạnh chuyền yếu nhất, 8 slide (biến thể 3: phong cách kỹ thuật, ít chữ, không chữ mẫu)"
+    },
+    {
+      "id": "B18",
+      "domain": "quality",
+      "slide_count": 8,
+      "prompt": "Báo cáo phế phẩm và CAPA tháng, nhấn mạnh lỗi chiếm tỉ trọng cao nhất, 8 slide (biến thể 3: phong cách kỹ thuật, ít chữ, không chữ mẫu)"
+    },
+    {
+      "id": "B19",
+      "domain": "maintenance",
+      "slide_count": 8,
+      "prompt": "Báo cáo dừng máy và bảo trì phòng ngừa, 8 slide (biến thể 3: phong cách kỹ thuật, ít chữ, không chữ mẫu)"
+    },
+    {
+      "id": "B20",
+      "domain": "safety",
+      "slide_count": 8,
+      "prompt": "Báo cáo an toàn lao động và hành động khắc phục, 8 slide (biến thể 3: phong cách kỹ thuật, ít chữ, không chữ mẫu)"
+    },
+    {
+      "id": "B21",
+      "domain": "code",
+      "slide_count": 8,
+      "prompt": "Tài liệu hướng dẫn module xử lý lỗi API, có sơ đồ tuần tự, 8 slide (biến thể 3: phong cách kỹ thuật, ít chữ, không chữ mẫu)"
+    },
+    {
+      "id": "B22",
+      "domain": "ai",
+      "slide_count": 8,
+      "prompt": "Kiến trúc hệ thống RAG nội bộ và kiểm soát trích dẫn, 8 slide (biến thể 3: phong cách kỹ thuật, ít chữ, không chữ mẫu)"
+    },
+    {
+      "id": "B23",
+      "domain": "optical",
+      "slide_count": 8,
+      "prompt": "Báo cáo căn chỉnh hệ quang và kết quả đo MTF, 8 slide (biến thể 3: phong cách kỹ thuật, ít chữ, không chữ mẫu)"
+    },
+    {
+      "id": "B24",
+      "domain": "project",
+      "slide_count": 8,
+      "prompt": "Báo cáo tiến độ dự án và mốc nghiệm thu, 8 slide (biến thể 3: phong cách kỹ thuật, ít chữ, không chữ mẫu)"
+    }
+  ]
+}

@@ -48,6 +48,10 @@ from app.templates import (
     get_template,
     resolve_theme,
 )
+from app.weak_model import (
+    MAX_CRITIQUE_ROUNDS, build_slide_repair_prompt, candidate_is_better,
+    build_claim_evidence_graph, detect_domain, extract_atomic_facts, few_shot_block, score_deck, score_slide,
+)
 from app.token_budget import (
     BudgetConfig,
     BudgetExceededError,
@@ -1335,7 +1339,7 @@ async def run_pipeline(
     elif opt_mode == "economy":
         requested_steps = ["planner", "designer"]
     elif opt_mode == "balanced":
-        requested_steps = ["planner", "analyst", "writer", "designer", "qa"]
+        requested_steps = ["planner", "writer", "designer"]  # cân bằng: 3 lượt gọi, analyst gộp planner, QA tất định
     else:
         requested_steps = list(PIPELINE_STEPS)
 
@@ -1524,6 +1528,16 @@ async def run_pipeline(
     qa_report: Optional[dict[str, Any]] = outputs.get("qa")
     code_qc_report: Optional[dict[str, Any]] = None
 
+    if opt_mode == "balanced" and not steps and is_step_skill_disabled(
+            "analyst", skills_dir=skills_dir, user_skills_dir=user_skills_dir,
+            skill_assignments=skill_assignments):
+        _skip = {"step": "analyst", "label": STEP_LABELS.get("analyst", "analyst"),
+                 "status": "skipped",
+                 "message": "Bỏ qua Phân tích dữ liệu — kỹ năng đang tắt (chế độ Cân bằng gộp analyst vào planner).",
+                 "timestamp": _utc_now_iso()}
+        step_logs.append(_skip)
+        await _emit(emit_cb, "step_skipped", _skip)
+
     for step in requested_steps:
         _check_cancel(cancel_event)
 
@@ -1648,7 +1662,7 @@ async def run_pipeline(
             user_prompt = (
                 f"{mode_header}\n"
                 f"=== KHO TÀI LIỆU THAM CHIẾU (TRÍCH DẪN [Nguồn: tên]) ===\n{source_block}\n\n"
-                "Hãy lập dàn ý theo đúng BRIEF TỐI CAO. Mỗi slide ghi: câu hỏi riêng, kết luận dự kiến, "
+                "Hãy lập dàn ý theo đúng BRIEF TỐI CAO, đồng thời trích KPI/bất thường từ nguồn (gộp vai analyst, không bịa số). Mở đầu bằng THESIS một câu (luận điểm xuyên suốt deck). Mỗi slide ghi: câu hỏi riêng, kết luận dự kiến, "
                 "bằng chứng, hình chính, layout (nhịp đa dạng, không lặp một khuôn), nguồn `[Nguồn: tên]`."
             )
             response_format = None
@@ -1664,9 +1678,10 @@ async def run_pipeline(
         elif step == "writer":
             user_prompt = (
                 f"{mode_header}\n"
+                f"{few_shot_block(detect_domain(brief.get('topic','') + ' ' + combined_user_prompt))}\n\n"
                 f"=== DÀN Ý TỪ PLANNER ===\n{outputs.get('planner', '')}\n\n"
                 f"=== PHÂN TÍCH TỪ ANALYST ===\n{outputs.get('analyst', '')}\n\n"
-                "Hãy soạn nội dung từng slide theo đúng BRIEF TỐI CAO và dàn ý — không ép mạch chung. "
+                "HEADLINE-FIRST: viết tiêu đề-kết luận từng slide trước, rồi mới bằng chứng. Hãy soạn nội dung từng slide theo đúng BRIEF TỐI CAO và dàn ý — không ép mạch chung. Phân biệt fact/observation/insight/hypothesis/recommendation; số liệu trích [Fxx] nếu có danh sách dữ kiện. "
                 "Mỗi slide ghi rõ: câu hỏi riêng | kết luận riêng (danh từ/số cụ thể từ dữ kiện) | bằng chứng | "
                 "hình chính giải thích kết luận | hệ quả/quyết định. Cấm chữ mẫu chung chung không gắn dữ kiện. "
                 "Kèm speaker notes ngắn và trích dẫn `[Nguồn: tên]`."
@@ -2242,12 +2257,125 @@ async def run_pipeline(
                 },
             )
 
+    # --- Vòng tự phản biện bù model yếu: chấm tất định từng slide (0 token),
+    # chỉ slide yếu mới gọi AI viết lại đúng slide đó, tối đa 2 vòng; ứng viên
+    # chỉ được nhận khi điểm cải thiện thật.
+    critique_rounds: list[dict[str, Any]] = []
+    if isinstance(slide_plan, dict) and slide_plan.get("slides") and "designer" in requested_steps and opt_mode != "economy":
+        _domain = detect_domain((brief.get("topic") or "") + " " + combined_user_prompt)
+        _rounds_cap = MAX_CRITIQUE_ROUNDS
+        for _round in range(1, _rounds_cap + 1):
+            _verdicts = score_deck(slide_plan, brief)
+            _weak = [v for v in _verdicts if v["weak"]
+                     and (not is_edit_mode or v["index"] in selected_indices)]
+            _scores = ", ".join(f"S{v['index'] + 1}:{v['score']}" for v in _verdicts)
+            await _emit(emit_cb, "log", {"step": "self_critique",
+                        "message": f"Chấm từng slide vòng {_round}: {_scores}"
+                                   + (f" — {len(_weak)} slide yếu cần viết lại." if _weak else " — đạt, không gọi AI sửa.")})
+            log_ai_event(feature=feature_key, step=f"self_critique_r{_round}", model=model,
+                         status="ok", summary=f"Điểm từng slide vòng {_round}: {_scores}",
+                         api_key=client.api_key, proxy_url=client.proxy_url,
+                         extra_headers=client.extra_headers)
+            critique_rounds.append({"round": _round, "scores": _verdicts,
+                                    "repaired": []})
+            if not _weak:
+                break
+            _brief_now = verify_deck_brief(slide_plan, brief)
+            _must_missing = [m for m in _brief_now.get("missing", [])
+                             if m.startswith("Bắt buộc")]
+            _improved_any = False
+            for _v in _weak:
+                _check_cancel(cancel_event)
+                _idx = _v["index"]
+                _slides_now = slide_plan.get("slides") or []
+                if _idx >= len(_slides_now):
+                    continue
+                _neighbors = [str(_slides_now[j].get("title") or "")
+                              for j in (_idx - 1, _idx + 1) if 0 <= j < len(_slides_now)]
+                _prompt = build_slide_repair_prompt(
+                    slide=_slides_now[_idx], verdict=_v, brief_text=brief_text,
+                    domain=_domain, neighbor_titles=_neighbors,
+                    source_excerpt=source_block if prepared_reference_text else "",
+                    facts=extract_atomic_facts(source_block) if prepared_reference_text else None,
+                    must_missing=_must_missing)
+                try:
+                    _est = tracker.check_before_call(
+                        f"critique_r{_round}", _prompt,
+                        max_output_tokens=compute_artifact_max_tokens(
+                            "repair", count=1, user_cap=effective_max_tokens,
+                            reasoning_effort=client.reasoning_effort))
+                    _res = await client.chat_completion(
+                        messages=[{"role": "system", "content": "Bạn viết lại đúng một slide theo schema chặt. Chỉ trả JSON."},
+                                  {"role": "user", "content": _prompt}],
+                        model=model, temperature=0.15,
+                        max_tokens=compute_artifact_max_tokens(
+                            "repair", count=1, user_cap=effective_max_tokens,
+                            reasoning_effort=client.reasoning_effort),
+                        response_format={"type": "json_object"},
+                        budget_guard=tracker.make_guard(f"critique_r{_round}"),
+                        cancel_event=cancel_event, log_feature=feature_key,
+                        log_step=f"critique_r{_round}")
+                except Exception as _err:  # giữ deck gốc, không mất việc vì vòng sửa
+                    await _emit(emit_cb, "log", {"step": "self_critique",
+                                "message": f"Slide {_idx + 1} vòng {_round}: không sửa được ({type(_err).__name__}), giữ bản gốc."})
+                    continue
+                tracker.record_call(step=f"critique_r{_round}", model=_res.model,
+                                    usage=_res.usage, latency_ms=_res.latency_ms,
+                                    estimated_prompt_tokens=_est)
+                try:
+                    _parsed = extract_json_object(_res.content, step="self_critique")
+                    if isinstance(_parsed.get("patch"), dict):
+                        _merged = copy.deepcopy(_slides_now[_idx])
+                        _merged.update(_parsed["patch"])  # JSON Patch: chỉ field lỗi
+                        _cand_raw = _merged
+                    else:
+                        _cand_raw = _parsed.get("slide") if isinstance(_parsed.get("slide"), dict) else _parsed
+                    _cand = normalize_slide(_cand_raw, _idx)
+                    for _slot in ("archetype", "density", "accent_role", "evidence_ids"):
+                        if isinstance(_cand_raw, dict) and _cand_raw.get(_slot):
+                            _cand[_slot] = _cand_raw[_slot]
+                except Exception:
+                    await _emit(emit_cb, "log", {"step": "self_critique",
+                                "message": f"Slide {_idx + 1} vòng {_round}: ứng viên không đúng schema, giữ bản gốc."})
+                    continue
+                _payload_keys = ("code", "code_block", "graphic_spec", "rows", "chart", "kpis")
+                if any(_slides_now[_idx].get(k) and not _cand.get(k) for k in _payload_keys):
+                    await _emit(emit_cb, "log", {"step": "self_critique",
+                                "message": f"Slide {_idx + 1}: ứng viên làm mất dữ liệu hình chính, giữ bản gốc."})
+                    continue
+                _cand_verdict = score_slide(_cand, brief=brief,
+                                            deck_slides=_slides_now, index=_idx)
+                if candidate_is_better(_v, _cand_verdict):
+                    if "original_slide_index" in _slides_now[_idx]:
+                        _cand["original_slide_index"] = _slides_now[_idx]["original_slide_index"]
+                    _cand["edited"] = True
+                    _slides_now[_idx] = _cand
+                    _improved_any = True
+                    critique_rounds[-1]["repaired"].append(
+                        {"index": _idx, "before": _v["score"], "after": _cand_verdict["score"]})
+                    await _emit(emit_cb, "log", {"step": "self_critique",
+                                "message": f"Slide {_idx + 1} vòng {_round}: {_v['score']} → {_cand_verdict['score']} điểm, đã nhận bản viết lại."})
+                    await _emit(emit_cb, "slide_progress",
+                                {"step": "self_critique", "slide_index": _idx,
+                                 "total_slides": len(_slides_now), "slide": _cand,
+                                 "edited": True, "summary": _summarize_slide_for_live_log(_cand, _idx, len(_slides_now))})
+                else:
+                    await _emit(emit_cb, "log", {"step": "self_critique",
+                                "message": f"Slide {_idx + 1} vòng {_round}: ứng viên {_cand_verdict['score']} điểm không hơn bản gốc {_v['score']}, giữ bản gốc."})
+            if not _improved_any:
+                break
+        outputs["slide_plan"] = slide_plan
+
     if isinstance(slide_plan, dict) and slide_plan.get("slides"):
         repair_actions = repair_deck_brief(slide_plan, brief)
         brief_check = verify_deck_brief(slide_plan, brief)
         brief_check["repair_actions"] = repair_actions
         if isinstance(qa_report, dict):
             qa_report["brief_check"] = brief_check
+            qa_report["self_critique"] = critique_rounds
+            qa_report["slide_scores"] = score_deck(slide_plan, brief)
+            qa_report["claim_evidence"] = build_claim_evidence_graph(
+                slide_plan, extract_atomic_facts(source_block) if prepared_reference_text else [])
         else:
             qa_report = {"engine": "brief_check", "brief_check": brief_check,
                          "passed": brief_check["passed"], "score": brief_check["score"],
