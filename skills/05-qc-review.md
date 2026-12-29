@@ -138,7 +138,7 @@ Trả về **DUY NHẤT một đối tượng JSON hợp lệ**:
     "ir_version": "2.0",
     "title": "...",
     "subtitle": "...",
-    "theme": "industrial-steel-dark",
+    "theme": "editorial-executive",
     "slides": []
   }
 }

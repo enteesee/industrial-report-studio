@@ -1,0 +1,298 @@
+{
+  "ir_version": "2.0",
+  "title": "[DỮ LIỆU MẪU] Báo cáo Nghiệm thu Kỹ thuật Máy ép Thủy lực CNC 250T (HP-250T)",
+  "subtitle": "DỮ LIỆU MẪU — Bộ báo cáo kỹ thuật mẫu (9 slide: Spec Sheet, Sơ đồ hệ thống, Đo kiểm dung sai, Bảng dung sai ISO, Ảnh + Callout, Quy trình FAT, FMEA-lite & Kết luận kỹ thuật)",
+  "theme": "technical-blueprint",
+  "is_demo": true,
+  "template_id": "technical",
+  "slides": [
+    {
+      "layout": "cover",
+      "variant": "standard",
+      "title": "[DỮ LIỆU MẪU] Báo cáo Nghiệm thu Kỹ thuật Máy ép Thủy lực CNC 250T",
+      "conclusion": "Đánh giá thông số thiết kế, vòng điều khiển thủy lực PLC, đo kiểm áp suất/nhiệt/rung, dung sai hình học & FMEA nghiệm thu FAT.",
+      "bullets": [
+        "Thiết bị: Máy ép thủy lực CNC 4 trụ HP-250T-CNC · Seri VN26-0418 (DỮ LIỆU MẪU)",
+        "Tiêu chuẩn áp dụng: ISO 16092-3, ISO 10816-3 Nhóm II, JIS B 6403 Cấp 1",
+        "Hạng mục: 12 phép đo vận hành & 7 kích thước hình học · Phòng Kỹ thuật & QA",
+        "Cảnh báo: Toàn bộ số liệu là DỮ LIỆU MẪU minh họa bộ archetype báo cáo kỹ thuật"
+      ],
+      "notes": "Trang bìa báo cáo nghiệm thu kỹ thuật máy ép thủy lực 250 tấn — nhấn mạnh phạm vi tiêu chuẩn ISO/JIS và nhãn DỮ LIỆU MẪU.",
+      "source": "[Nguồn: DỮ LIỆU MẪU — Hồ sơ Nghiệm thu FAT HP-250T · 29/12/2026]"
+    },
+    {
+      "layout": "spec-sheet",
+      "variant": "two_group_grid",
+      "title": "Thông số kỹ thuật danh định máy ép thủy lực HP-250T-CNC (DỮ LIỆU MẪU)",
+      "conclusion": "Cấu hình lực ép 2,500 kN, hành trình 600 mm, điều khiển PID vòng kín 2 ms đáp ứng gia công dập sâu chính xác cao.",
+      "spec_meta": {
+        "model": "HP-250T-CNC",
+        "serial": "VN26-0418",
+        "standard": "ISO 16092-3 / IEC 60204",
+        "power": "380V 3P · 37 kW",
+        "protection": "IP54 (Tủ) / IP67 (Cảm biến)"
+      },
+      "spec_groups": [
+        {
+          "group": "Cơ khí & Khung ép",
+          "items": [
+            {"name": "Lực ép danh định tối đa", "value": "2,500", "unit": "kN", "note": "±1.5% toàn hành trình"},
+            {"name": "Lực hồi (Return Force)", "value": "420", "unit": "kN", "note": "Tốc độ hồi 180 mm/s"},
+            {"name": "Hành trình xi-lanh chính", "value": "600", "unit": "mm", "note": "Thước quang 5 µm"},
+            {"name": "Kích thước bàn ép (R×S)", "value": "1,400 × 1,100", "unit": "mm", "note": "Rãnh chữ T chuẩn DIN 650"},
+            {"name": "Chiều cao mở khuôn tối đa", "value": "950", "unit": "mm", "note": "Đóng kín min 350 mm"},
+            {"name": "Độ chính xác lặp BDC", "value": "±0.015", "unit": "mm", "note": "Tại tốc độ ép ≤15 mm/s"}
+          ]
+        },
+        {
+          "group": "Thủy lực & Điều khiển PLC",
+          "items": [
+            {"name": "Áp suất làm việc danh định", "value": "250", "unit": "bar", "note": "Van an toàn đặt 280 bar"},
+            {"name": "Lưu lượng bơm piston biến thiên", "value": "120", "unit": "L/phút", "note": "Động cơ IE3 · 1,450 RPM"},
+            {"name": "Dung tích thùng dầu & độ lọc", "value": "680", "unit": "L", "note": "ISO VG46 · Lọc hồi 10 µm"},
+            {"name": "Bộ điều khiển trung tâm PLC", "value": "S7-1515F", "unit": "Safety", "note": "Chu kỳ PID 2 ms · PROFINET"},
+            {"name": "Cụm van tỷ lệ áp/lưu lượng", "value": "4WRPEH", "unit": "4–20 mA", "note": "Đáp ứng bậc 12 ms"},
+            {"name": "An toàn vận hành rèm quang", "value": "PLe / Cat.4", "unit": "ISO 13849", "note": "Thời gian dừng ≤85 ms"}
+          ]
+        }
+      ],
+      "bullets": [
+        "Điều kiện môi trường thiết kế: Nhiệt độ xưởng 15–40°C, độ ẩm ≤80%, nguồn khí nén phụ trợ 6.0 bar.",
+        "Chu kỳ hiệu chuẩn khuyến nghị: Cảm biến áp suất & thước quang tuyến tính kiểm định 12 tháng/lần."
+      ],
+      "notes": "Trình bày bảng thông số danh định làm chuẩn đối chiếu cho các phép đo nghiệm thu ở những slide sau.",
+      "source": "[Nguồn: DỮ LIỆU MẪU — Catalogue & Datasheet HP-250T-CNC Rev.3]"
+    },
+    {
+      "layout": "system-diagram",
+      "variant": "control_loop",
+      "title": "Sơ đồ hệ thống thủy lực & vòng điều khiển kín PLC S7-1515F",
+      "conclusion": "Vòng phản hồi kép (áp suất 4–20 mA + thước quang SSI 5 µm) giúp PLC hiệu chỉnh van tỷ lệ mỗi 2 ms và ngắt an toàn khi quá áp.",
+      "diagram": {
+        "title": "SƠ ĐỒ KHỐI THỦY LỰC & ĐIỀU KHIỂN VÒNG KÍN // HP-250T-CNC",
+        "nodes": [
+          {"id": "N1", "code": "PUMP-01", "label": "Trạm bơm thủy lực", "sub": "37 kW · 250 bar · 120 L/phút", "group": "power", "rag": "green", "row": 0, "col": 0},
+          {"id": "N2", "code": "VALVE-02", "label": "Cụm van tỷ lệ", "sub": "4WRPEH · 4–20 mA · 12 ms", "group": "actuator", "rag": "amber", "row": 0, "col": 1},
+          {"id": "N3", "code": "CYL-03", "label": "Xi-lanh chính 250T", "sub": "Ø360 mm · Hành trình 600 mm", "group": "actuator", "rag": "green", "row": 0, "col": 2},
+          {"id": "N4", "code": "SENS-04", "label": "Cụm cảm biến đo", "sub": "Áp suất + Thước quang 5 µm", "group": "sensor", "rag": "green", "row": 1, "col": 2},
+          {"id": "N5", "code": "PLC-05", "label": "Safety PLC S7-1515F", "sub": "Chu kỳ PID 2 ms · Interlock", "group": "control", "rag": "green", "row": 1, "col": 1},
+          {"id": "N6", "code": "SCADA-06", "label": "HMI & SCADA Log", "sub": "OPC-UA · Chu kỳ ghi 50 ms", "group": "monitor", "rag": "green", "row": 1, "col": 0}
+        ],
+        "edges": [
+          {"from": "N1", "to": "N2", "label": "Dầu 250 bar", "signal": "hydraulic"},
+          {"from": "N2", "to": "N3", "label": "Lưu lượng Q(t)", "signal": "hydraulic"},
+          {"from": "N3", "to": "N4", "label": "Áp/Vị trí/Nhiệt", "signal": "sensor"},
+          {"from": "N4", "to": "N5", "label": "4–20 mA / SSI", "signal": "feedback"},
+          {"from": "N5", "to": "N2", "label": "Lệnh PID ±10V", "signal": "control"},
+          {"from": "N5", "to": "N6", "label": "OPC-UA / Alarm", "signal": "data"}
+        ]
+      },
+      "bullets": [
+        "Khóa liên động cứng (Hardwired Interlock): Quá áp >275 bar, nhiệt dầu >62°C hoặc cắt rèm quang → xả van an toàn trong ≤85 ms.",
+        "Lưu ý hiện trường: Cụm van tỷ lệ VALVE-02 đang ở trạng thái Cảnh báo do độ trễ tăng nhẹ 2 ms khi nhiệt dầu >54°C."
+      ],
+      "notes": "Giải thích luồng năng lượng thủy lực ở hàng trên và vòng phản hồi điều khiển – giám sát SCADA ở hàng dưới.",
+      "source": "[Nguồn: DỮ LIỆU MẪU — Bản vẽ P&ID & Tủ điện HP250-SCH-02]"
+    },
+    {
+      "layout": "measurement",
+      "variant": "tolerance_bars",
+      "title": "Kết quả đo vận hành FAT: 4/6 thông số đạt chuẩn, 1 hạng mục vượt biên",
+      "conclusion": "Áp suất, nhiệt dầu, độ ồn và lặp vị trí đều nằm gọn trong dung sai; độ song song bàn ép vượt +0.002 mm/m cần căn chỉnh trước bàn giao.",
+      "measurements": [
+        {"name": "Áp suất giữ tải 300s", "value": 248.5, "unit": "bar", "nominal": 250.0, "lsl": 245.0, "usl": 255.0, "status": "ĐẠT", "rag": "green", "note": "Tụt áp 0.6 bar / 5 phút (≤2 bar)"},
+        {"name": "Nhiệt độ dầu ổn định 4h", "value": 54.2, "unit": "°C", "nominal": 48.0, "lsl": 35.0, "usl": 58.0, "status": "ĐẠT", "rag": "green", "note": "Bật bộ làm mát nước 22°C"},
+        {"name": "Độ rung RMS cụm bơm", "value": 3.4, "unit": "mm/s", "nominal": 2.0, "lsl": 0.0, "usl": 3.5, "status": "CẢNH BÁO", "rag": "amber", "note": "Đạt 97% giới hạn ISO 10816-3"},
+        {"name": "Độ lặp điểm chết dưới (BDC)", "value": 0.011, "unit": "mm", "nominal": 0.008, "lsl": 0.0, "usl": 0.015, "status": "ĐẠT", "rag": "green", "note": "Trung bình 30 chu kỳ liên tiếp"},
+        {"name": "Độ ồn tại vị trí vận hành", "value": 76.5, "unit": "dB(A)", "nominal": 74.0, "lsl": 60.0, "usl": 82.0, "status": "ĐẠT", "rag": "green", "note": "Đo cách bàn máy 1.0 m (ISO 11202)"},
+        {"name": "Độ song song bàn ép (X)", "value": 0.042, "unit": "mm/m", "nominal": 0.020, "lsl": 0.0, "usl": 0.040, "status": "KHÔNG ĐẠT", "rag": "red", "note": "Lệch góc phải +0.002 mm/m vượt USL"}
+      ],
+      "bullets": [
+        "Phương án xử lý ngay: Căn chỉnh đai ốc trụ dẫn hướng bên phải và đo kiểm lại bằng đồng hồ so điện tử 0.001 mm."
+      ],
+      "notes": "Chỉ rõ thanh dung sai trực quan: điểm xanh nằm giữa vùng dung sai, điểm vàng sát biên USL, điểm đỏ lọt ra ngoài biên USL.",
+      "source": "[Nguồn: DỮ LIỆU MẪU — Biên bản đo kiểm FAT-HP250-09 · QA Lab]"
+    },
+    {
+      "layout": "tolerance-table",
+      "variant": "iso_tolerance",
+      "title": "Bảng đặc tính & dung sai kích thước hình học theo JIS B 6403 Cấp 1",
+      "conclusion": "6/7 đặc tính hình học đạt dung sai nghiệm thu; duy nhất D1 (song song trục X) lệch +0.002 mm/m so với USL 0.040 mm/m.",
+      "tolerances": [
+        {"code": "D1", "feature": "Độ song song bàn trượt vs bàn dưới (X)", "nominal": "0.000", "lsl": "0.000", "usl": "0.040", "actual": "0.042", "deviation": "+0.002", "unit": "mm/m", "status": "KHÔNG ĐẠT", "rag": "red"},
+        {"code": "D2", "feature": "Độ song song bàn trượt vs bàn dưới (Y)", "nominal": "0.000", "lsl": "0.000", "usl": "0.040", "actual": "0.028", "deviation": "-0.012", "unit": "mm/m", "status": "ĐẠT", "rag": "green"},
+        {"code": "D3", "feature": "Độ vuông góc hành trình trượt", "nominal": "0.000", "lsl": "0.000", "usl": "0.050", "actual": "0.031", "deviation": "-0.019", "unit": "mm/m", "status": "ĐẠT", "rag": "green"},
+        {"code": "D4", "feature": "Độ phẳng bề mặt bàn ép dưới", "nominal": "0.000", "lsl": "0.000", "usl": "0.030", "actual": "0.018", "deviation": "-0.012", "unit": "mm/m", "status": "ĐẠT", "rag": "green"},
+        {"code": "D5", "feature": "Độ lặp vị trí điểm chết dưới (BDC)", "nominal": "0.000", "lsl": "-0.015", "usl": "+0.015", "actual": "+0.011", "deviation": "+0.011", "unit": "mm", "status": "ĐẠT", "rag": "green"},
+        {"code": "D6", "feature": "Khe hở dẫn hướng 4 trụ (nhiệt ổn định)", "nominal": "0.040", "lsl": "0.025", "usl": "0.055", "actual": "0.051", "deviation": "+0.011", "unit": "mm", "status": "CẢNH BÁO", "rag": "amber"},
+        {"code": "D7", "feature": "Độ đồng tâm lỗ gá khuôn trung tâm", "nominal": "0.000", "lsl": "0.000", "usl": "0.025", "actual": "0.014", "deviation": "-0.011", "unit": "mm", "status": "ĐẠT", "rag": "green"}
+      ],
+      "bullets": [
+        "Thiết bị đo chuẩn: Thước thẳng granite cấp 00 + đồng hồ so Mitutoyo 0.001 mm (chứng chỉ hiệu chuẩn CAL-26-114).",
+        "Điều kiện đo: Nhiệt độ môi trường 22.5°C sau 60 phút chạy hâm nóng dầu thủy lực ổn định."
+      ],
+      "notes": "Đối chiếu chi tiết danh định, giới hạn LSL/USL, đo thực và độ lệch; làm rõ vì sao D1 cần căn chỉnh và D6 cần theo dõi.",
+      "source": "[Nguồn: DỮ LIỆU MẪU — Bảng đo dung sai CMM/QC #TOL-250T]"
+    },
+    {
+      "layout": "image-caption",
+      "variant": "callout_table",
+      "title": "Bố trí 5 điểm kiểm tra trọng yếu & callout hiện trường trên HP-250T",
+      "conclusion": "Bản đồ callout định vị chính xác 3 cụm ĐẠT, 1 cụm van tỷ lệ CẢNH BÁO và vị trí góc phải bàn ép cần căn chỉnh lại dung sai D1.",
+      "image_caption": "MẶT ĐỨNG MÁY ÉP HP-250T-CNC · 5 ĐIỂM ĐO KIỂM FAT (DỮ LIỆU MẪU)",
+      "caption_title": "Bảng chú thích Callout thiết bị",
+      "callouts": [
+        {"num": 1, "x": 50, "y": 30, "part": "Xi-lanh chính 250T (CYL-03)", "spec": "Giữ áp 248.5 bar / 300s · Không rò dầu phớt", "status": "ĐẠT", "rag": "green"},
+        {"num": 2, "x": 74, "y": 32, "part": "Cụm van tỷ lệ 4WRPEH", "spec": "Độ trễ 14 ms khi dầu 54°C · Cần tinh chỉnh PID", "status": "CẢNH BÁO", "rag": "amber"},
+        {"num": 3, "x": 22, "y": 54, "part": "Thước quang tuyến tính 5 µm", "spec": "Độ lặp BDC ±0.011 mm · Bọc chống bụi IP67", "status": "ĐẠT", "rag": "green"},
+        {"num": 4, "x": 76, "y": 56, "part": "Cụm bơm chính & khớp nối", "spec": "Rung RMS 3.4 mm/s · Cân đồng tâm khớp nối", "status": "CẢNH BÁO", "rag": "amber"},
+        {"num": 5, "x": 56, "y": 80, "part": "Bàn ép dưới & trụ dẫn hướng phải", "spec": "Song song X = 0.042 mm/m (>0.040) · Căn chỉnh", "status": "KHÔNG ĐẠT", "rag": "red"}
+      ],
+      "bullets": [
+        "Ghi chú chụp ảnh: Khi có ảnh chụp hiện trường thật, gán `image_path` để phủ trực tiếp 5 điểm callout lên ảnh thiết bị."
+      ],
+      "notes": "Chỉ từng vị trí số 1..5 trên sơ đồ thiết bị, tập trung giải thích điểm đỏ số 5 và 2 điểm vàng số 2, số 4.",
+      "source": "[Nguồn: DỮ LIỆU MẪU — Hồ sơ kiểm tra cơ khí FAT-IMG-01]"
+    },
+    {
+      "layout": "process",
+      "variant": "stepped_cards",
+      "title": "Quy trình thử tải nghiệm thu FAT 4 bước có kiểm soát Gate đầu ra",
+      "conclusion": "Mỗi bước thử tải khóa chặt điều kiện đầu vào, đầu ra biên bản, thời lượng và đơn vị chủ trì để đảm bảo an toàn thiết bị.",
+      "steps": [
+        {
+          "step": "01",
+          "title": "Kiểm nguội & Liên động",
+          "detail": "Đo cách điện, chiều quay động cơ, test rèm quang an toàn PLe & nút dừng khẩn.",
+          "input": "Sơ đồ điện & P&ID",
+          "output": "Checklist an toàn đạt",
+          "duration": "45 phút",
+          "owner": "Kỹ sư Điện / HSE",
+          "rag": "green"
+        },
+        {
+          "step": "02",
+          "title": "Chạy không tải & Hâm dầu",
+          "detail": "Chạy 100 chu kỳ không tải đưa nhiệt dầu về 45–50°C, xả khí mạch thủy lực.",
+          "input": "Checklist Gate 01",
+          "output": "Nhiệt dầu ổn định 48°C",
+          "duration": "60 phút",
+          "owner": "Bảo trì Thủy lực",
+          "rag": "green"
+        },
+        {
+          "step": "03",
+          "title": "Thử tải bậc 50–100–110%",
+          "detail": "Giữ tải 250 bar trong 300s, đo rung RMS, độ ồn và độ lặp điểm chết dưới BDC.",
+          "input": "Khuôn thử chuẩn 250T",
+          "output": "Biên bản đo 12 thông số",
+          "duration": "120 phút",
+          "owner": "QA Lab & Kỹ thuật",
+          "rag": "amber"
+        },
+        {
+          "step": "04",
+          "title": "Đo dung sai & Ký FAT",
+          "detail": "Kiểm 7 kích thước JIS B 6403, chốt danh mục khắc phục (Punch List) & biên bản.",
+          "input": "Biên bản Gate 03",
+          "output": "Hồ sơ FAT có điều kiện",
+          "duration": "75 phút",
+          "owner": "Trưởng Ban Nghiệm thu",
+          "rag": "amber"
+        }
+      ],
+      "bullets": [
+        "Tổng thời lượng phiên thử FAT chuẩn: 300 phút (5 giờ) liên tục; dừng khẩn ngay nếu áp vượt 275 bar hoặc rò dầu.",
+        "Điều kiện chuyển bước: Bắt buộc ký xác nhận đầu ra của Gate trước và lưu log SCADA 50 ms toàn phiên."
+      ],
+      "notes": "Quy trình thử tải có đủ Đầu vào / Đầu ra / Thời lượng / Chủ trì giúp slide mật độ chặt, không rỗng giữa.",
+      "source": "[Nguồn: DỮ LIỆU MẪU — Quy trình thử tải SOP-FAT-HP250 Rev.2]"
+    },
+    {
+      "layout": "fmea",
+      "variant": "fmea_table",
+      "title": "Phân tích rủi ro & biện pháp kỹ thuật (FMEA-lite) cho HP-250T-CNC",
+      "conclusion": "Hai dạng lỗi mức cao (RPN ≥120) gồm tụt áp giữ tải và quá nhiệt dầu đã có biện pháp khóa phòng ngừa trước khi chạy sản xuất.",
+      "fmea_items": [
+        {
+          "id": "FM-01",
+          "failure": "Tụt áp giữ tải >2 bar trong 5 phút",
+          "cause": "Mòn phớt piston xi-lanh chính hoặc kẹt van 1 chiều dẫn hướng",
+          "severity": "Cao (S=8 · RPN 160)",
+          "rag": "red",
+          "mitigation": "Dùng phớt Viton chuẩn áp 320 bar + test giữ áp 260 bar × 15p trước SAT",
+          "owner": "Bảo trì Thủy lực"
+        },
+        {
+          "id": "FM-02",
+          "failure": "Nhiệt dầu vượt 60°C khi chạy liên tục 3 ca",
+          "cause": "Cáu cặn bộ trao đổi nhiệt nước hoặc xả tràn qua van an toàn kéo dài",
+          "severity": "Cao (S=7 · RPN 135)",
+          "rag": "red",
+          "mitigation": "Gắn cảm biến PT100 cảnh báo 56°C / ngắt 62°C + vệ sinh két nước mỗi quý",
+          "owner": "Tự động hóa"
+        },
+        {
+          "id": "FM-03",
+          "failure": "Rung động cụm bơm vượt 3.5 mm/s RMS",
+          "cause": "Lệch đồng tâm khớp nối bơm–động cơ hoặc lỏng đệm chống rung",
+          "severity": "Trung bình (RPN 96)",
+          "rag": "amber",
+          "mitigation": "Cân đồng tâm laser ≤0.05 mm trước SAT + gắn gia tốc kế IEPE theo dõi liên tục",
+          "owner": "Cơ khí / Bảo trì"
+        },
+        {
+          "id": "FM-04",
+          "failure": "Trôi vị trí BDC vượt ±0.015 mm đầu ca",
+          "cause": "Giãn nở nhiệt khung ép khi bỏ qua chu trình hâm nóng dầu 15 phút",
+          "severity": "Trung bình (RPN 84)",
+          "rag": "amber",
+          "mitigation": "Khóa logic PLC bắt buộc chạy hâm dầu 15p đạt ≥40°C mới mở chế độ Auto",
+          "owner": "Kỹ sư PLC"
+        },
+        {
+          "id": "FM-05",
+          "failure": "Nhiễu tín hiệu thước quang tuyến tính SSI",
+          "cause": "Đi chung máng cáp động lực biến tần 37 kW không bọc chống nhiễu",
+          "severity": "Thấp (RPN 45)",
+          "rag": "green",
+          "mitigation": "Tách riêng máng cáp tín hiệu, dùng cáp xoắn đôi bọc giáp nối đất 1 đầu",
+          "owner": "Kỹ sư Điện"
+        }
+      ],
+      "bullets": [
+        "Ngưỡng hành động FMEA: Mọi dạng lỗi RPN ≥120 bắt buộc hoàn tất biện pháp kỹ thuật và xác nhận lại trước nghiệm thu SAT.",
+        "Chu kỳ rà soát FMEA: Cập nhật sau 30 ngày chạy sản xuất thử đầu tiên dựa trên log SCADA thực tế."
+      ],
+      "notes": "Tập trung trình bày 2 mục mức cao FM-01 và FM-02 cùng biện pháp kỹ thuật định lượng rõ ràng.",
+      "source": "[Nguồn: DỮ LIỆU MẪU — Bảng FMEA Thiết bị HP-250T · Phòng Kỹ thuật]"
+    },
+    {
+      "layout": "tech-conclusion",
+      "variant": "verdict_3zone",
+      "title": "Kết luận kỹ thuật FAT: Đạt có điều kiện — Khuyến nghị & Giới hạn áp dụng",
+      "conclusion": "Chấp thuận nghiệm thu FAT có điều kiện; yêu cầu hoàn tất căn chỉnh song song bàn ép D1 và cân đồng tâm bơm trước khi bàn giao SAT.",
+      "tech_verdict": {
+        "status": "ĐẠT CÓ ĐIỀU KIỆN",
+        "rag": "amber",
+        "score_label": "11/12 hạng mục vận hành & hình học đạt (91.7%) · 1 mục D1 vượt biên",
+        "summary": "Máy ép thủy lực HP-250T-CNC đáp ứng đầy đủ yêu cầu lực ép, an toàn PLe, điều khiển PID và độ lặp BDC; đủ điều kiện chuyển sang lắp đặt SAT sau khi đóng 2 hạng mục kỹ thuật trong 7 ngày.",
+        "signoff": "CHỦ TRÌ: PHÒNG KỸ THUẬT · QA LAB · BẢO TRÌ · PHÊ DUYỆT GĐ NHÀ MÁY"
+      },
+      "recommendations": [
+        "Bắt buộc (≤3 ngày · NCC & Cơ khí): Căn chỉnh đai ốc trụ dẫn hướng phải đưa độ song song D1 từ 0.042 về ≤0.035 mm/m.",
+        "Bắt buộc (≤5 ngày · Bảo trì): Cân đồng tâm laser khớp nối bơm chính hạ độ rung RMS từ 3.4 xuống ≤2.5 mm/s.",
+        "Tối ưu PLC (≤7 ngày · Tự động hóa): Tinh chỉnh tham số PID van tỷ lệ 4WRPEH ở dải nhiệt 50–56°C và bật khóa hâm dầu 15p.",
+        "Nghiệm thu SAT (Tuần +2 · QA Lab): Chạy bền 72 giờ liên tục dưới tải thực tế, xác nhận Cpk ≥1.33 trước bàn giao chính thức."
+      ],
+      "limitations": [
+        "Giới hạn tải trọng: Không vận hành liên tục quá 2,500 kN (250 bar); tải lệch tâm tối đa ≤12% bề rộng bàn ép.",
+        "Giới hạn nhiệt & dầu: Nhiệt độ dầu thủy lực làm việc 38–58°C (cảnh báo 56°C, ngắt tự động 62°C); bắt buộc dùng dầu ISO VG46.",
+        "Phạm vi áp dụng kết quả: Biên bản FAT chỉ hiệu lực cho cấu hình khuôn tiêu chuẩn; khuôn dập sâu đặc biệt phải đo lại độ lặp BDC.",
+        "Cảnh báo dữ liệu: Toàn bộ thông số trong deck này là DỮ LIỆU MẪU phục vụ kiểm thử và trình diễn archetype kỹ thuật."
+      ],
+      "notes": "Chốt rõ kết luận nghiệm thu có điều kiện, phân biệt rành mạch khuyến nghị phải làm ngay với giới hạn áp dụng khi vận hành.",
+      "source": "[Nguồn: DỮ LIỆU MẪU — Biên bản Tổng kết Nghiệm thu FAT HP-250T]"
+    }
+  ]
+}

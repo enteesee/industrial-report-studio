@@ -42,15 +42,47 @@
 | :---: |
 | ![API Settings Proxy CA Diagnostics](docs/images/app-api-settings.png) |
 
-### Xem trước 6 Theme công nghiệp × 6 Archetype tiêu biểu
+### Thư viện 6 Theme Hệ Thiết Kế Mới (Editorial · Data Journalism · Swiss · Blueprint · Glass · Duotone)
 
-| Thép Cam (ISA-101) — KPI Giàu ngữ cảnh | Xanh Kỹ Thuật — Biểu đồ & Insight Rail | Than Chì Tối Giản — Bảng số liệu |
-| :---: | :---: | :---: |
-| ![Thép Cam](docs/images/theme-industrial-steel-dark.png) | ![Xanh Kỹ Thuật](docs/images/theme-engineering-navy.png) | ![Than Chì](docs/images/theme-graphite-mono.png) |
+| Lưới 6 Theme Hệ Thiết Kế & 14 Archetype chụp trực tiếp từ giao diện Desktop |
+| :---: |
+| ![Themes Grid](docs/images/app-themes-grid.png) |
 
-| Sáng Phòng Điều Hành — Lộ trình Gate | An Toàn Vàng — Ma trận Rủi ro CAPA | Titan Xanh Dầu — So sánh Trước/Sau |
+| Editorial Điều Hành — Bìa Tạp chí | Editorial Điều Hành — KPI Không Khung Hộp | Data Journalism Tối — Biểu đồ & Target Line |
 | :---: | :---: | :---: |
-| ![Sáng Phòng Điều Hành](docs/images/theme-control-room-light.png) | ![An Toàn Vàng](docs/images/theme-safety-amber.png) | ![Titan Xanh Dầu](docs/images/theme-precision-teal.png) |
+| ![Editorial Cover](docs/images/theme2-editorial-executive-cover.png) | ![Editorial KPI](docs/images/theme2-editorial-executive-kpi.png) | ![Data Journalism Chart](docs/images/theme2-data-journalism-dark-chart.png) |
+
+| Swiss Công Nghiệp — Bìa Poster Lưới | Swiss Công Nghiệp — Mục lục Số Khổng Lồ | Blueprint Kỹ Thuật — Bìa Bản vẽ CAD |
+| :---: | :---: | :---: |
+| ![Swiss Cover](docs/images/theme2-swiss-industrial-cover.png) | ![Swiss Section](docs/images/theme2-swiss-industrial-section.png) | ![Blueprint Cover](docs/images/theme2-technical-blueprint-cover.png) |
+
+| Blueprint Kỹ Thuật — Quy trình Schematic | Glass Hiện Đại — Kết luận Khối Quyết Định | Duotone Sản Xuất — Bảng Zebra & Quy trình Chevron |
+| :---: | :---: | :---: |
+| ![Blueprint Process](docs/images/theme2-technical-blueprint-process.png) | ![Glass Conclusion](docs/images/theme2-modern-glass-conclusion.png) | ![Duotone Table](docs/images/theme2-duotone-manufacturing-table.png) |
+
+> Toàn bộ 42 ảnh kiểm thử (`6 theme × 7 loại slide`: `cover`, `section`, `kpi`, `chart`, `table`, `process`, `conclusion`) được dựng trực tiếp từ `SlidePreview.qml` (offscreen) kèm dữ liệu mẫu ghi rõ tại `docs/images/theme2-<theme-id>-<loai>.png`. Slide `process` đã tối ưu mật độ với thông tin cấu trúc (**Vào / Ra / Thời lượng / Chủ trì**) và dải kiểm soát SLA phía dưới. Các ID theme cũ tự động map qua alias sang theme mới gần nhất để project cũ không vỡ.
+
+### Bộ Archetype & Deck Mẫu Báo cáo Kỹ thuật (Nghiệm thu Thiết bị — DỮ LIỆU MẪU)
+
+Mở rộng hệ 14 archetype điều hành thêm **6 archetype báo cáo kỹ thuật chuyên sâu** (`spec-sheet`, `system-diagram`, `measurement`, `tolerance-table`, `fmea`, `tech-conclusion`) cùng nâng cấp `image-caption` hỗ trợ **callout đánh số + bảng chú thích kỹ thuật** (tổng **20 archetype**, tương thích ngược 100%, khớp giữa PPTX native và QML Preview trên cả 6 theme). Deck mẫu 9 slide nghiệm thu máy ép thủy lực CNC 250T (`HP-250T-CNC`, ghi rõ `DỮ LIỆU MẪU`) tích hợp sẵn ở chế độ Khung mẫu `Kỹ thuật` và `tests/golden_samples/golden_technical_deck.json`.
+
+| Blueprint Kỹ Thuật — Thông số (`spec-sheet`) | Blueprint Kỹ Thuật — Sơ đồ hệ thống (`system-diagram`) | Blueprint Kỹ Thuật — Biểu đồ dung sai (`measurement`) |
+| :---: | :---: | :---: |
+| ![Blueprint Spec](docs/images/tech-blueprint-spec.png) | ![Blueprint Diagram](docs/images/tech-blueprint-diagram.png) | ![Blueprint Measurement](docs/images/tech-blueprint-measurement.png) |
+
+| Blueprint Kỹ Thuật — Bảng dung sai (`tolerance-table`) | Blueprint Kỹ Thuật — Thiết bị & Callout (`image-caption`) | Blueprint Kỹ Thuật — Kết luận kỹ thuật (`tech-conclusion`) |
+| :---: | :---: | :---: |
+| ![Blueprint Tolerance](docs/images/tech-blueprint-tolerance.png) | ![Blueprint Callout](docs/images/tech-blueprint-callout.png) | ![Blueprint Conclusion](docs/images/tech-blueprint-conclusion.png) |
+
+| Swiss Công Nghiệp — Thông số (`spec-sheet`) | Swiss Công Nghiệp — Sơ đồ khối (`system-diagram`) | Data Journalism Tối — Biểu đồ dung sai (`measurement`) |
+| :---: | :---: | :---: |
+| ![Swiss Spec](docs/images/tech-swiss-spec.png) | ![Swiss Diagram](docs/images/tech-swiss-diagram.png) | ![Data Measurement](docs/images/tech-data-measurement.png) |
+
+| Data Journalism Tối — Sơ đồ vòng điều khiển (`system-diagram`) | Data Journalism Tối — FMEA-lite (`fmea`) | Swiss Công Nghiệp — Kết luận kỹ thuật (`tech-conclusion`) |
+| :---: | :---: | :---: |
+| ![Data Diagram](docs/images/tech-data-diagram.png) | ![Data FMEA](docs/images/tech-data-fmea.png) | ![Swiss Conclusion](docs/images/tech-swiss-conclusion.png) |
+
+> Đủ 21 ảnh kiểm thử báo cáo kỹ thuật (`3 theme Blueprint / Swiss / Data Journalism × 7 loại`: `spec`, `diagram`, `measurement`, `tolerance`, `callout`, `fmea`, `conclusion`) tại `docs/images/tech-<theme>-<loai>.png`.
 
 ---
 

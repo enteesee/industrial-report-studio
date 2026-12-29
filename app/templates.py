@@ -21,7 +21,16 @@ VALID_LAYOUTS = (
     "appendix",
 )
 
-ALL_LAYOUTS = VALID_LAYOUTS + ("code",)
+TECH_LAYOUTS = (
+    "spec-sheet",
+    "system-diagram",
+    "measurement",
+    "tolerance-table",
+    "fmea",
+    "tech-conclusion",
+)
+
+ALL_LAYOUTS = VALID_LAYOUTS + ("code",) + TECH_LAYOUTS
 
 LAYOUT_CATALOG: list[dict[str, str]] = [
     {"id": "cover", "name": "Bìa báo cáo", "desc": "Tiêu đề, phụ đề, phạm vi kỳ báo cáo & thông tin phát hành"},
@@ -29,167 +38,313 @@ LAYOUT_CATALOG: list[dict[str, str]] = [
     {"id": "kpi", "name": "Thẻ KPI & RAG", "desc": "3–4 chỉ số cốt lõi với giá trị mono, biến động & chip RAG"},
     {"id": "table", "name": "Bảng dày dữ liệu", "desc": "Bảng vận hành/kỹ thuật căn số phải, nổi bật trạng thái"},
     {"id": "chart", "name": "Biểu đồ Native", "desc": "Biểu đồ cột / đường / tròn nhúng dữ liệu chỉnh sửa được"},
-    {"id": "process", "name": "Quy trình (Process)", "desc": "Chuỗi 3–5 công đoạn sản xuất / xử lý sự cố có mũi tên"},
+    {"id": "process", "name": "Quy trình (Process)", "desc": "Chuỗi 3–5 công đoạn sản xuất / xử lý sự cố kèm đầu vào, đầu ra, thời gian & phụ trách"},
     {"id": "timeline", "name": "Lộ trình (Timeline)", "desc": "Các mốc tiến độ dự án / kế hoạch triển khai theo thời gian"},
     {"id": "comparison", "name": "So sánh A vs B", "desc": "Đối chiếu Trước/Sau cải tiến hoặc Phương án A vs B theo tiêu chí"},
     {"id": "risk-action", "name": "Rủi ro & Hành động", "desc": "Ma trận rủi ro, mức độ RAG, biện pháp, Owner & Deadline"},
-    {"id": "image-caption", "name": "Ảnh & Chú thích", "desc": "Khung sơ đồ / ảnh hiện trường bên trái, chú thích & thông số bên phải"},
+    {"id": "image-caption", "name": "Ảnh & Chú thích kỹ thuật", "desc": "Khung ảnh/sơ đồ thiết bị kèm callout đánh số và bảng chú thích thông số"},
     {"id": "code", "name": "Mã nguồn & Hướng dẫn", "desc": "Khối code mono giữ thụt lề tương phản cao + giải thích luồng & tham số"},
     {"id": "two-col", "name": "Hai cột đối xứng", "desc": "Trình bày song song Điểm đạt / Nút thắt hoặc Hiện trạng / Giải pháp"},
     {"id": "conclusion", "name": "Kết luận & Hành động", "desc": "Tổng kết điều hành & các mốc 7–14–30 ngày cần phê duyệt"},
     {"id": "appendix", "name": "Phụ lục kỹ thuật", "desc": "Tài liệu nguồn, định nghĩa công thức & bảng thông số tham chiếu"},
+    {"id": "spec-sheet", "name": "Thông số kỹ thuật (Spec Sheet)", "desc": "Bảng nameplate & nhóm thông số máy/thiết bị kèm đơn vị và tiêu chuẩn"},
+    {"id": "system-diagram", "name": "Sơ đồ hệ thống (System Diagram)", "desc": "Sơ đồ khối kỹ thuật kết nối mũi tên, nhãn tín hiệu & vòng điều khiển"},
+    {"id": "measurement", "name": "Kết quả đo & Biểu đồ dung sai", "desc": "So sánh giá trị đo thực vs LSL/USL, trạng thái ĐẠT/KHÔNG ĐẠT & thanh dung sai"},
+    {"id": "tolerance-table", "name": "Bảng đặc tính & Dung sai", "desc": "Bảng danh định, LSL/USL, đo thực, độ lệch & kết luận đạt/không đạt"},
+    {"id": "fmea", "name": "Rủi ro kỹ thuật (FMEA-lite)", "desc": "Bảng dạng lỗi, nguyên nhân gốc, mức độ/RPN & biện pháp khắc phục"},
+    {"id": "tech-conclusion", "name": "Kết luận kỹ thuật", "desc": "Trạng thái nghiệm thu đạt chuẩn, khuyến nghị kỹ thuật & giới hạn áp dụng"},
 ]
 
 VALID_RAG = ("green", "amber", "red")
 
 THEME_PRESETS: dict[str, dict[str, Any]] = {
-    "executive-light": {
-        "id": "executive-light",
-        "name": "Báo cáo Điều hành Sáng",
-        "category": "Sáng · Doanh nghiệp",
-        "best_for": "Họp Ban Giám đốc, báo cáo điều hành SQDCM, in ấn & gửi PDF",
-        "tagline": "Nền sáng chuẩn doanh nghiệp, nhấn xanh lam quản trị tiết chế — đọc sắc nét khi chiếu lẫn in",
+    "editorial-executive": {
+        "id": "editorial-executive",
+        "name": "Editorial Điều Hành",
+        "category": "Sáng · Tạp chí",
+        "best_for": "Họp Ban Giám đốc, báo cáo điều hành SQDCM, in ấn & thuyết trình điềm tĩnh",
+        "tagline": "Giấy ấm tạp chí, lưới bất đối xứng, tiêu đề serif lớn, đường kẻ mảnh & số hero không khung hộp",
         "is_light": True,
-        "bg_color": "#F4F6F9",
-        "surface_color": "#FFFFFF",
-        "surface_alt_color": "#EBF0F6",
-        "border_color": "#CBD5E1",
-        "text_color": "#0F172A",
-        "muted_color": "#475569",
-        "accent_color": "#1D4ED8",
-        "chart_palette": ["#1D4ED8", "#0F766E", "#B45309", "#475569", "#7C3AED"],
+        "design_language": "editorial",
+        "bg_color": "#F7F3EC",
+        "bg_gradient_end": "#EFE8DC",
+        "surface_color": "#FDFBF7",
+        "surface_alt_color": "#EDE6DA",
+        "surface_alpha": 1.0,
+        "border_color": "#CFC5B4",
+        "text_color": "#171614",
+        "muted_color": "#534E46",
+        "accent_color": "#B5381A",
+        "accent_secondary": "#1E4D5C",
+        "chart_palette": ["#B5381A", "#1E4D5C", "#8A6216", "#2E6B4E", "#6B645C"],
         "font_family": "Be Vietnam Pro",
-        "title_font_family": "Be Vietnam Pro",
+        "title_font_family": "Noto Serif",
         "mono_font": "JetBrains Mono",
         "base_font_size": 13,
-        "title_font_size": 22,
-        "corner_radius": 6,
+        "title_font_size": 23,
+        "corner_radius": 2,
+        "type_scale": {
+            "hero": 44,
+            "section_num": 58,
+            "title": 23,
+            "subtitle": 13,
+            "body": 12,
+            "caption": 9,
+            "mono": 10,
+        },
+        "spacing": {"margin": 0.60, "gutter": 0.22, "section_gap": 0.18, "card_pad": 0.14},
+        "cover_style": "editorial_asymmetric",
+        "section_style": "editorial_giant_num",
+        "kpi_style": "editorial_typographic",
+        "chart_style": "editorial_clean",
+        "table_style_variant": "editorial_hairline",
+        "process_style": "editorial_numbered_flow",
+        "conclusion_style": "editorial_manifesto",
+        "motif": "editorial_rules",
     },
-    "industrial-steel": {
-        "id": "industrial-steel",
-        "name": "Công nghiệp Xanh Thép",
-        "category": "Sáng · Kỹ thuật",
-        "best_for": "Vận hành nhà máy, bảo trì thiết bị, kỹ thuật & tự động hóa",
-        "tagline": "Nền xám thép dịu mắt kết hợp xanh thép công nghiệp — tối ưu bảng KPI & biểu đồ kỹ thuật",
-        "is_light": True,
-        "bg_color": "#F1F5F8",
-        "surface_color": "#FFFFFF",
-        "surface_alt_color": "#E5EEF3",
-        "border_color": "#C4D3DF",
-        "text_color": "#10212E",
-        "muted_color": "#41596B",
-        "accent_color": "#0E5A6D",
-        "chart_palette": ["#0E5A6D", "#2563EB", "#B45309", "#15803D", "#64748B"],
-        "font_family": "Be Vietnam Pro",
-        "title_font_family": "Be Vietnam Pro",
-        "mono_font": "JetBrains Mono",
-        "base_font_size": 13,
-        "title_font_size": 22,
-        "corner_radius": 5,
-    },
-    "corporate-navy": {
-        "id": "corporate-navy",
-        "name": "Tài chính Navy",
-        "category": "Sáng · Tài chính",
-        "best_for": "Báo cáo tài chính, đầu tư CAPEX/ROI, khả thi & kiểm toán",
-        "tagline": "Xanh navy cổ điển chuẩn tư vấn quản trị trên nền ngà sáng — trang trọng, tin cậy",
-        "is_light": True,
-        "bg_color": "#F6F7F9",
-        "surface_color": "#FFFFFF",
-        "surface_alt_color": "#ECEFF4",
-        "border_color": "#CED6E2",
-        "text_color": "#0F1B2D",
-        "muted_color": "#46556B",
-        "accent_color": "#1E3A5F",
-        "chart_palette": ["#1E3A5F", "#2B6CB0", "#9C6615", "#1F7A5C", "#6B7280"],
-        "font_family": "Be Vietnam Pro",
-        "title_font_family": "Be Vietnam Pro",
-        "mono_font": "JetBrains Mono",
-        "base_font_size": 13,
-        "title_font_size": 22,
-        "corner_radius": 4,
-    },
-    "safety-amber-light": {
-        "id": "safety-amber-light",
-        "name": "Sản xuất Cam An toàn",
-        "category": "Sáng · Sản xuất",
-        "best_for": "Sản xuất OEE, chất lượng QC/CAPA, an toàn HSE tại xưởng",
-        "tagline": "Nền sáng trung tính ấm + cam công nghiệp tiết chế cho điểm nhấn & cảnh báo, không chói",
-        "is_light": True,
-        "bg_color": "#F8F7F4",
-        "surface_color": "#FFFFFF",
-        "surface_alt_color": "#EFECE5",
-        "border_color": "#D6D1C6",
-        "text_color": "#1C1917",
-        "muted_color": "#57534E",
-        "accent_color": "#9A4205",
-        "chart_palette": ["#9A4205", "#1D4ED8", "#15803D", "#475569", "#B91C1C"],
-        "font_family": "Be Vietnam Pro",
-        "title_font_family": "Be Vietnam Pro",
-        "mono_font": "JetBrains Mono",
-        "base_font_size": 14,
-        "title_font_size": 22,
-        "corner_radius": 5,
-    },
-    "minimal-white": {
-        "id": "minimal-white",
-        "name": "Tối giản Trắng",
-        "category": "Sáng · Tối giản",
-        "best_for": "Tài liệu kỹ thuật sâu, SOP, in trắng đen & báo cáo chuyên đề",
-        "tagline": "Nền trắng tinh khiết, viền mảnh sắc nét, nhấn than chì tối giản — tối đa không gian dữ liệu",
-        "is_light": True,
-        "bg_color": "#FFFFFF",
-        "surface_color": "#F8FAFC",
-        "surface_alt_color": "#EEF2F6",
-        "border_color": "#CBD5E1",
-        "text_color": "#111827",
-        "muted_color": "#4B5563",
-        "accent_color": "#334155",
-        "chart_palette": ["#334155", "#2563EB", "#0F766E", "#B45309", "#94A3B8"],
-        "font_family": "Be Vietnam Pro",
-        "title_font_family": "Be Vietnam Pro",
-        "mono_font": "JetBrains Mono",
-        "base_font_size": 13,
-        "title_font_size": 22,
-        "corner_radius": 4,
-    },
-    "presentation-dark": {
-        "id": "presentation-dark",
-        "name": "Tối Trình chiếu",
-        "category": "Tối · Phòng họp tối",
-        "best_for": "Trình chiếu hội trường, màn hình LED phòng họp tắt đèn & ca đêm",
-        "tagline": "Nền than xanh sâu chống chói trên màn chiếu lớn + nhấn xanh thép sáng đạt chuẩn WCAG AAA",
+    "data-journalism-dark": {
+        "id": "data-journalism-dark",
+        "name": "Data Journalism Tối",
+        "category": "Tối · Dữ liệu",
+        "best_for": "Trình chiếu phân tích dữ liệu, phòng họp tối, điều hành chỉ số mật độ cao",
+        "tagline": "Nền mực đêm kiểu Bloomberg, biểu đồ dẫn dắt, nhãn trực tiếp & nhấn vàng hổ phách + cyan tiết chế",
         "is_light": False,
-        "bg_color": "#111722",
-        "surface_color": "#182130",
-        "surface_alt_color": "#212D40",
-        "border_color": "#31415A",
-        "text_color": "#F1F5F9",
-        "muted_color": "#9FB0C7",
-        "accent_color": "#38BDF8",
-        "chart_palette": ["#38BDF8", "#F59E0B", "#34D399", "#A78BFA", "#94A3B8"],
+        "design_language": "data_journalism",
+        "bg_color": "#0B101A",
+        "bg_gradient_end": "#101829",
+        "surface_color": "#121A28",
+        "surface_alt_color": "#1B2538",
+        "surface_alpha": 1.0,
+        "border_color": "#28364D",
+        "text_color": "#F2F5FA",
+        "muted_color": "#95A6BF",
+        "accent_color": "#F5B027",
+        "accent_secondary": "#22D3EE",
+        "chart_palette": ["#F5B027", "#22D3EE", "#34D399", "#F87171", "#94A3B8"],
+        "font_family": "Be Vietnam Pro",
+        "title_font_family": "Be Vietnam Pro",
+        "mono_font": "JetBrains Mono",
+        "base_font_size": 13,
+        "title_font_size": 22,
+        "corner_radius": 3,
+        "type_scale": {
+            "hero": 42,
+            "section_num": 56,
+            "title": 22,
+            "subtitle": 12,
+            "body": 11.5,
+            "caption": 9,
+            "mono": 10,
+        },
+        "spacing": {"margin": 0.52, "gutter": 0.16, "section_gap": 0.14, "card_pad": 0.12},
+        "cover_style": "dark_terminal_hero",
+        "section_style": "ticker_band",
+        "kpi_style": "terminal_metrics",
+        "chart_style": "bloomberg_dark",
+        "table_style_variant": "terminal_dense",
+        "process_style": "terminal_pipeline",
+        "conclusion_style": "dark_decision_desk",
+        "motif": "data_ticks",
+    },
+    "swiss-industrial": {
+        "id": "swiss-industrial",
+        "name": "Swiss Công Nghiệp",
+        "category": "Sáng · Lưới Swiss",
+        "best_for": "Báo cáo chuẩn mực kỹ thuật, SOP, năng suất, kiểm toán & in ấn sắc nét",
+        "tagline": "Lưới module Swiss nghiêm khắc, trắng/đen + 1 accent đỏ tín hiệu, khối phẳng 0 bo góc & số phần khổng lồ",
+        "is_light": True,
+        "design_language": "swiss",
+        "bg_color": "#FFFFFF",
+        "bg_gradient_end": "#F5F5F3",
+        "surface_color": "#F5F5F3",
+        "surface_alt_color": "#E8E8E4",
+        "surface_alpha": 1.0,
+        "border_color": "#1E2228",
+        "text_color": "#0D0F12",
+        "muted_color": "#4A4F57",
+        "accent_color": "#C21B1B",
+        "accent_secondary": "#111317",
+        "chart_palette": ["#C21B1B", "#111317", "#4B5563", "#0F766E", "#9CA3AF"],
+        "font_family": "Be Vietnam Pro",
+        "title_font_family": "Be Vietnam Pro",
+        "mono_font": "JetBrains Mono",
+        "base_font_size": 13,
+        "title_font_size": 24,
+        "corner_radius": 0,
+        "type_scale": {
+            "hero": 48,
+            "section_num": 64,
+            "title": 24,
+            "subtitle": 13,
+            "body": 12,
+            "caption": 9,
+            "mono": 10,
+        },
+        "spacing": {"margin": 0.55, "gutter": 0.18, "section_gap": 0.16, "card_pad": 0.12},
+        "cover_style": "swiss_poster_grid",
+        "section_style": "swiss_oversized_index",
+        "kpi_style": "swiss_grid_cells",
+        "chart_style": "swiss_bars",
+        "table_style_variant": "swiss_bold_header",
+        "process_style": "swiss_chevron_blocks",
+        "conclusion_style": "swiss_decision_grid",
+        "motif": "swiss_blocks",
+    },
+    "technical-blueprint": {
+        "id": "technical-blueprint",
+        "name": "Blueprint Kỹ Thuật",
+        "category": "Tối · Bản vẽ CAD",
+        "best_for": "Kiến trúc hệ thống, tự động hóa PLC/SCADA, bảo trì thiết bị & cơ điện M&E",
+        "tagline": "Nền xanh bản vẽ CAD, lưới tọa độ mảnh, góc ngắm kỹ thuật, khung đo kích thước & chữ mono cho mã số",
+        "is_light": False,
+        "design_language": "blueprint",
+        "bg_color": "#0C2340",
+        "bg_gradient_end": "#081930",
+        "surface_color": "#112D52",
+        "surface_alt_color": "#173A68",
+        "surface_alpha": 1.0,
+        "border_color": "#2E6099",
+        "text_color": "#F0F7FF",
+        "muted_color": "#9CC2E8",
+        "accent_color": "#4DD8FF",
+        "accent_secondary": "#FBBF24",
+        "chart_palette": ["#4DD8FF", "#FBBF24", "#4ADE80", "#FB7185", "#93C5FD"],
+        "font_family": "Be Vietnam Pro",
+        "title_font_family": "Be Vietnam Pro",
+        "mono_font": "JetBrains Mono",
+        "base_font_size": 13,
+        "title_font_size": 21,
+        "corner_radius": 2,
+        "type_scale": {
+            "hero": 40,
+            "section_num": 54,
+            "title": 21,
+            "subtitle": 12,
+            "body": 11.5,
+            "caption": 8.5,
+            "mono": 10,
+        },
+        "spacing": {"margin": 0.55, "gutter": 0.18, "section_gap": 0.15, "card_pad": 0.12},
+        "cover_style": "blueprint_titleblock",
+        "section_style": "blueprint_spec_index",
+        "kpi_style": "blueprint_gauges",
+        "chart_style": "blueprint_plot",
+        "table_style_variant": "blueprint_schedule",
+        "process_style": "blueprint_schematic",
+        "conclusion_style": "blueprint_signoff",
+        "motif": "blueprint_grid",
+    },
+    "modern-glass": {
+        "id": "modern-glass",
+        "name": "Glass Hiện Đại",
+        "category": "Tối · Lớp kính",
+        "best_for": "Thuyết trình chiến lược, đề án chuyển đổi số, khả thi đầu tư & giới thiệu sản phẩm",
+        "tagline": "Gradient vịnh sâu tiết chế (không tím AI), lớp kính mờ bán trong suốt, bo góc lớn & bóng mềm hiện đại",
+        "is_light": False,
+        "design_language": "glass",
+        "bg_color": "#0B1C28",
+        "bg_gradient_end": "#143547",
+        "surface_color": "#132B3B",
+        "surface_alt_color": "#1B3A4E",
+        "surface_alpha": 0.72,
+        "border_color": "#34627D",
+        "text_color": "#F0F8FA",
+        "muted_color": "#9BC0D1",
+        "accent_color": "#3EE0BE",
+        "accent_secondary": "#38BDF8",
+        "chart_palette": ["#3EE0BE", "#38BDF8", "#FBBF24", "#FB923C", "#CBD5E1"],
+        "font_family": "Be Vietnam Pro",
+        "title_font_family": "Be Vietnam Pro",
+        "mono_font": "JetBrains Mono",
+        "base_font_size": 13,
+        "title_font_size": 22,
+        "corner_radius": 14,
+        "type_scale": {
+            "hero": 42,
+            "section_num": 54,
+            "title": 22,
+            "subtitle": 12.5,
+            "body": 12,
+            "caption": 9,
+            "mono": 10,
+        },
+        "spacing": {"margin": 0.56, "gutter": 0.20, "section_gap": 0.16, "card_pad": 0.15},
+        "cover_style": "glass_layered",
+        "section_style": "glass_floating_panels",
+        "kpi_style": "glass_frosted_tiles",
+        "chart_style": "glass_translucent",
+        "table_style_variant": "glass_floating_rows",
+        "process_style": "glass_chevron_cards",
+        "conclusion_style": "glass_decision_cards",
+        "motif": "glass_orbs",
+    },
+    "duotone-manufacturing": {
+        "id": "duotone-manufacturing",
+        "name": "Duotone Sản Xuất",
+        "category": "Sáng · In ấn",
+        "best_for": "Sản xuất OEE, chất lượng QC/CAPA, an toàn HSE & chiến dịch cải tiến tại xưởng",
+        "tagline": "Hai tông in ấn Risograph xanh dầu + cam công nghiệp, bìa poster hình học lớn & bảng zebra tương phản mạnh",
+        "is_light": True,
+        "design_language": "duotone",
+        "bg_color": "#F5F1E8",
+        "bg_gradient_end": "#ECE5D6",
+        "surface_color": "#FCF9F2",
+        "surface_alt_color": "#E3ECEB",
+        "surface_alpha": 1.0,
+        "border_color": "#165260",
+        "text_color": "#0E343D",
+        "muted_color": "#3A5C64",
+        "accent_color": "#B83B0B",
+        "accent_secondary": "#0E4D5C",
+        "chart_palette": ["#0E4D5C", "#B83B0B", "#1F7A6E", "#C67D08", "#55727A"],
         "font_family": "Be Vietnam Pro",
         "title_font_family": "Be Vietnam Pro",
         "mono_font": "JetBrains Mono",
         "base_font_size": 14,
-        "title_font_size": 22,
-        "corner_radius": 6,
+        "title_font_size": 23,
+        "corner_radius": 4,
+        "type_scale": {
+            "hero": 46,
+            "section_num": 60,
+            "title": 23,
+            "subtitle": 13,
+            "body": 12,
+            "caption": 9,
+            "mono": 10,
+        },
+        "spacing": {"margin": 0.55, "gutter": 0.18, "section_gap": 0.16, "card_pad": 0.13},
+        "cover_style": "duotone_poster",
+        "section_style": "duotone_split_blocks",
+        "kpi_style": "duotone_poster_blocks",
+        "chart_style": "duotone_bold",
+        "table_style_variant": "duotone_zebra",
+        "process_style": "duotone_chevron_strip",
+        "conclusion_style": "duotone_poster_cta",
+        "motif": "duotone_geometry",
     },
 }
 
 _THEME_ALIASES = {
-    "industrial-steel-dark": "presentation-dark",
-    "industrial-dark": "presentation-dark",
-    "control-room-light": "executive-light",
-    "industrial-steel-light": "executive-light",
-    "engineering-navy": "corporate-navy",
-    "graphite-mono": "minimal-white",
-    "safety-amber": "safety-amber-light",
-    "high-contrast-ops": "safety-amber-light",
-    "precision-teal": "industrial-steel",
+    # 6 theme cơ bản cũ -> map sang theme hệ thiết kế mới gần nhất
+    "executive-light": "editorial-executive",
+    "industrial-steel": "technical-blueprint",
+    "corporate-navy": "swiss-industrial",
+    "safety-amber-light": "duotone-manufacturing",
+    "minimal-white": "swiss-industrial",
+    "presentation-dark": "data-journalism-dark",
+    # Các alias đời trước nữa
+    "industrial-steel-dark": "data-journalism-dark",
+    "industrial-dark": "data-journalism-dark",
+    "control-room-light": "editorial-executive",
+    "industrial-steel-light": "editorial-executive",
+    "engineering-navy": "technical-blueprint",
+    "graphite-mono": "swiss-industrial",
+    "safety-amber": "duotone-manufacturing",
+    "high-contrast-ops": "duotone-manufacturing",
+    "precision-teal": "modern-glass",
 }
 
-DEFAULT_THEME_ID = "executive-light"
+DEFAULT_THEME_ID = "editorial-executive"
 
 
 def list_themes() -> list[dict[str, Any]]:
@@ -229,13 +384,30 @@ def _luminance_is_light(hex_color: str) -> bool:
 
 
 def _ensure_extended_theme_defaults(theme: dict[str, Any]) -> dict[str, Any]:
-    theme.setdefault("corner_radius", 5)
+    theme.setdefault("corner_radius", 4)
     theme.setdefault("title_font_size", 22)
     theme.setdefault("title_font_family", theme.get("font_family", "Be Vietnam Pro"))
     theme.setdefault("footer_position", "")
     theme.setdefault("logo_position", "")
     theme.setdefault("best_for", theme.get("tagline", "Báo cáo doanh nghiệp & công nghiệp"))
-    theme.setdefault("category", "Sáng · Doanh nghiệp" if theme.get("is_light") else "Tối · Trình chiếu")
+    theme.setdefault("category", "Sáng · Hệ thiết kế" if theme.get("is_light") else "Tối · Hệ thiết kế")
+    theme.setdefault("design_language", "editorial" if theme.get("is_light") else "data_journalism")
+    theme.setdefault("bg_gradient_end", theme.get("surface_alt_color", theme.get("bg_color", "#F7F3EC")))
+    theme.setdefault("surface_alpha", 1.0)
+    theme.setdefault("accent_secondary", (theme.get("chart_palette") or [theme.get("accent_color", "#B5381A"), "#1E4D5C"])[1 if len(theme.get("chart_palette") or []) > 1 else 0])
+    theme.setdefault(
+        "type_scale",
+        {"hero": 42, "section_num": 56, "title": int(theme.get("title_font_size") or 22), "subtitle": 13, "body": int(theme.get("base_font_size") or 13), "caption": 9, "mono": 10},
+    )
+    theme.setdefault("spacing", {"margin": 0.55, "gutter": 0.18, "section_gap": 0.16, "card_pad": 0.13})
+    theme.setdefault("cover_style", "editorial_asymmetric" if theme.get("is_light") else "dark_terminal_hero")
+    theme.setdefault("section_style", "editorial_giant_num" if theme.get("is_light") else "ticker_band")
+    theme.setdefault("kpi_style", "editorial_typographic" if theme.get("is_light") else "terminal_metrics")
+    theme.setdefault("chart_style", "editorial_clean" if theme.get("is_light") else "bloomberg_dark")
+    theme.setdefault("table_style_variant", "editorial_hairline" if theme.get("is_light") else "terminal_dense")
+    theme.setdefault("process_style", "editorial_numbered_flow" if theme.get("is_light") else "terminal_pipeline")
+    theme.setdefault("conclusion_style", "editorial_manifesto" if theme.get("is_light") else "dark_decision_desk")
+    theme.setdefault("motif", "editorial_rules" if theme.get("is_light") else "data_ticks")
     return theme
 
 
@@ -254,29 +426,65 @@ def resolve_theme(theme_input: Any) -> dict[str, Any]:
     if isinstance(theme_input, dict):
         raw_id = str(theme_input.get("id") or theme_input.get("preset") or DEFAULT_THEME_ID).strip()
         preset_key = _THEME_ALIASES.get(raw_id, raw_id)
-        if preset_key in THEME_PRESETS:
+        is_builtin_source = preset_key in THEME_PRESETS
+        if is_builtin_source:
             base = copy.deepcopy(THEME_PRESETS[preset_key])
         else:
             saved = _lookup_saved_custom_theme(preset_key)
-            base = copy.deepcopy(saved) if saved is not None else copy.deepcopy(THEME_PRESETS[DEFAULT_THEME_ID])
+            if saved is not None:
+                base = copy.deepcopy(saved)
+            else:
+                inferred_light = theme_input.get("is_light")
+                if inferred_light is None and isinstance(theme_input.get("bg_color"), str) and theme_input["bg_color"].strip():
+                    inferred_light = _luminance_is_light(theme_input["bg_color"])
+                fallback_key = DEFAULT_THEME_ID if (inferred_light is None or bool(inferred_light)) else "data-journalism-dark"
+                base = copy.deepcopy(THEME_PRESETS[fallback_key])
 
         if raw_id and raw_id != DEFAULT_THEME_ID:
             base["id"] = raw_id
-        for meta_key in ("name", "tagline", "best_for", "category", "source_kind", "source_filename", "slide_size"):
+        for meta_key in (
+            "name",
+            "tagline",
+            "best_for",
+            "category",
+            "source_kind",
+            "source_filename",
+            "slide_size",
+            "design_language",
+            "cover_style",
+            "section_style",
+            "kpi_style",
+            "chart_style",
+            "table_style_variant",
+            "process_style",
+            "conclusion_style",
+            "motif",
+        ):
             val = theme_input.get(meta_key)
             if isinstance(val, str) and val.strip():
                 base[meta_key] = val.strip()
         if "custom" in theme_input:
             base["custom"] = bool(theme_input["custom"])
+        if isinstance(theme_input.get("type_scale"), dict):
+            base["type_scale"] = copy.deepcopy(theme_input["type_scale"])
+        if isinstance(theme_input.get("spacing"), dict):
+            base["spacing"] = copy.deepcopy(theme_input["spacing"])
+        if "surface_alpha" in theme_input:
+            try:
+                base["surface_alpha"] = max(0.25, min(1.0, float(theme_input["surface_alpha"])))
+            except (TypeError, ValueError):
+                pass
 
         for key in (
             "bg_color",
+            "bg_gradient_end",
             "surface_color",
             "surface_alt_color",
             "border_color",
             "text_color",
             "muted_color",
             "accent_color",
+            "accent_secondary",
             "font_family",
             "title_font_family",
             "mono_font",
@@ -294,6 +502,11 @@ def resolve_theme(theme_input: Any) -> dict[str, Any]:
 
         if isinstance(theme_input.get("chart_palette"), list) and theme_input["chart_palette"]:
             base["chart_palette"] = [str(c).strip() for c in theme_input["chart_palette"] if str(c).strip()][:6]
+        if not is_builtin_source and not str(theme_input.get("accent_secondary") or "").strip():
+            pal = base.get("chart_palette") or []
+            base["accent_secondary"] = pal[1] if len(pal) > 1 else base["accent_color"]
+        if not is_builtin_source and not str(theme_input.get("design_language") or "").strip():
+            base["design_language"] = "editorial" if base.get("is_light") else "data_journalism"
         if "base_font_size" in theme_input:
             try:
                 size = int(theme_input["base_font_size"])
@@ -489,29 +702,30 @@ REPORT_TEMPLATES: dict[str, dict[str, Any]] = {
     },
     "technical": {
         "id": "technical",
-        "name": "Báo cáo Kỹ thuật & Cải tiến công nghệ",
+        "name": "Báo cáo Kỹ thuật & Nghiệm thu thiết bị",
         "short_name": "Kỹ thuật",
-        "description": "Phân tích thông số quy trình, điều tra sự cố kỹ thuật, so sánh phương án thiết kế/cải tiến và đánh giá ROI kỹ thuật.",
-        "default_slide_count": 8,
+        "description": "Thông số máy (spec sheet), sơ đồ hệ thống, kết quả đo vs giới hạn, bảng dung sai, ảnh thiết bị + callout, FMEA-lite và kết luận nghiệm thu.",
+        "default_slide_count": 9,
         "suggested_kpis": [
             "Độ ổn định quy trình (Cpk)",
-            "Mức tiết giảm chu kỳ / năng lượng (%)",
-            "Tỷ lệ thử nghiệm đạt chuẩn (%)",
-            "Thời gian hoàn vốn dự kiến (tháng)",
+            "Tỷ lệ hạng mục đo đạt chuẩn (%)",
+            "Áp suất / Nhiệt độ / Độ rung RMS",
+            "Số dạng lỗi mức cao cần khắc phục",
         ],
         "recommended_layouts": [
             "cover",
-            "agenda",
-            "kpi",
-            "comparison",
-            "chart",
-            "table",
-            "risk-action",
-            "conclusion",
+            "spec-sheet",
+            "system-diagram",
+            "measurement",
+            "tolerance-table",
+            "image-caption",
+            "fmea",
+            "tech-conclusion",
         ],
         "prompt_guidance": (
-            "Chú trọng thông số đo kiểm, so sánh Trước/Sau cải tiến hoặc Phương án A vs B, "
-            "ràng buộc an toàn kỹ thuật và lộ trình nghiệm thu chuẩn hóa."
+            "Ưu tiên bộ bố cục báo cáo kỹ thuật chuyên sâu: thông số máy (spec-sheet), sơ đồ hệ thống khối + nhãn tín hiệu (system-diagram), "
+            "kết quả đo kiểm vs LSL/USL (measurement), bảng dung sai (tolerance-table), ảnh thiết bị kèm callout đánh số (image-caption), "
+            "FMEA-lite (fmea) và kết luận kỹ thuật gồm trạng thái đạt chuẩn, khuyến nghị & giới hạn áp dụng (tech-conclusion)."
         ),
     },
     "audit_incident": {
@@ -616,6 +830,259 @@ def _extract_snippet_bullets(raw_text: str, limit: int = 4) -> list[str]:
     return lines
 
 
+def build_technical_demo_slide_plan(
+    *,
+    title: str = "",
+    objective: str = "",
+    audience: str = "Phòng Kỹ thuật, QA/QC & Ban Giám đốc",
+    slide_count: int = 9,
+    source_text: str = "",
+    theme: Any = "technical-blueprint",
+) -> dict[str, Any]:
+    """Tạo bộ báo cáo KỸ THUẬT mẫu offline (9 slide: Spec Sheet, Sơ đồ hệ thống, Kết quả đo, Dung sai, Callout, FAT, FMEA, Kết luận kỹ thuật — ghi rõ DỮ LIỆU MẪU)."""
+    report_title = (title or "").strip() or "[DỮ LIỆU MẪU] Báo cáo Nghiệm thu Kỹ thuật Máy ép Thủy lực CNC 250T"
+    if "DỮ LIỆU MẪU" not in report_title.upper():
+        report_title = f"{report_title} (DỮ LIỆU MẪU)"
+    subtitle = (
+        f"DỮ LIỆU MẪU — Đối tượng: {audience or 'Phòng Kỹ thuật & QA'} | "
+        f"Mục tiêu: {(objective or 'Nghiệm thu kỹ thuật FAT/SAT máy ép thủy lực HP-250T-CNC')[:90]}"
+    )
+    user_snippets = _extract_snippet_bullets(source_text, limit=3)
+    src = "[Nguồn: DỮ LIỆU MẪU — Hồ sơ Nghiệm thu Kỹ thuật HP-250T" + (" + ghi chú người dùng]" if user_snippets else "]")
+
+    tech_pool: list[dict[str, Any]] = [
+        {
+            "layout": "cover",
+            "variant": "standard",
+            "title": report_title,
+            "conclusion": "Đánh giá thông số thiết kế, vòng điều khiển thủy lực PLC, đo kiểm áp suất/nhiệt/rung, dung sai hình học & FMEA nghiệm thu FAT.",
+            "bullets": (
+                user_snippets
+                + ["Cảnh báo: Khung DỮ LIỆU MẪU tạo offline — thay thông số đo kiểm thật trước khi phát hành"]
+                if user_snippets
+                else [
+                    "Thiết bị: Máy ép thủy lực CNC 4 trụ HP-250T-CNC · Seri VN26-0418 (DỮ LIỆU MẪU)",
+                    "Tiêu chuẩn: ISO 16092-3, ISO 10816-3 Nhóm II, JIS B 6403 Cấp 1",
+                    "Hạng mục: 12 phép đo vận hành & 7 kích thước hình học · Phòng Kỹ thuật & QA",
+                    "Cảnh báo: DỮ LIỆU MẪU minh họa đầy đủ bộ archetype báo cáo kỹ thuật",
+                ]
+            ),
+            "notes": "Mở đầu báo cáo kỹ thuật: chốt phạm vi thiết bị, chuẩn nghiệm thu ISO/JIS và nhấn mạnh DỮ LIỆU MẪU.",
+            "source": src,
+        },
+        {
+            "layout": "spec-sheet",
+            "variant": "two_group_grid",
+            "title": "Thông số kỹ thuật danh định máy ép thủy lực HP-250T-CNC (DỮ LIỆU MẪU)",
+            "conclusion": "Cấu hình lực ép 2,500 kN, hành trình 600 mm, điều khiển PID vòng kín 2 ms đáp ứng gia công chính xác cao.",
+            "spec_meta": {
+                "model": "HP-250T-CNC",
+                "serial": "VN26-0418",
+                "standard": "ISO 16092-3 / IEC 60204",
+                "power": "380V 3P · 37 kW",
+                "protection": "IP54 / IP67",
+            },
+            "spec_groups": [
+                {
+                    "group": "Cơ khí & Khung ép",
+                    "items": [
+                        {"name": "Lực ép danh định tối đa", "value": "2,500", "unit": "kN", "note": "±1.5% toàn hành trình"},
+                        {"name": "Hành trình xi-lanh chính", "value": "600", "unit": "mm", "note": "Thước quang 5 µm"},
+                        {"name": "Kích thước bàn ép (R×S)", "value": "1,400 × 1,100", "unit": "mm", "note": "Rãnh T chuẩn DIN 650"},
+                        {"name": "Chiều cao mở khuôn tối đa", "value": "950", "unit": "mm", "note": "Đóng kín min 350 mm"},
+                        {"name": "Độ chính xác lặp BDC", "value": "±0.015", "unit": "mm", "note": "Tốc độ ép ≤15 mm/s"},
+                    ],
+                },
+                {
+                    "group": "Thủy lực & Điều khiển PLC",
+                    "items": [
+                        {"name": "Áp suất làm việc danh định", "value": "250", "unit": "bar", "note": "Van an toàn 280 bar"},
+                        {"name": "Lưu lượng bơm biến thiên", "value": "120", "unit": "L/phút", "note": "Động cơ IE3 · 1,450 RPM"},
+                        {"name": "Thùng dầu & cấp độ lọc", "value": "680", "unit": "L", "note": "ISO VG46 · Lọc hồi 10 µm"},
+                        {"name": "Bộ điều khiển Safety PLC", "value": "S7-1515F", "unit": "", "note": "Chu kỳ PID 2 ms"},
+                        {"name": "Cụm van tỷ lệ & rèm quang", "value": "4WRPEH / PLe", "unit": "", "note": "Dừng khẩn ≤85 ms"},
+                    ],
+                },
+            ],
+            "bullets": [
+                "Điều kiện môi trường thiết kế: Nhiệt độ xưởng 15–40°C, độ ẩm ≤80%, khí nén phụ trợ 6.0 bar.",
+            ],
+            "notes": "Tổng hợp thông số nameplate và hai nhóm thông số cơ khí / thủy lực làm chuẩn đối chiếu nghiệm thu.",
+            "source": src,
+        },
+        {
+            "layout": "system-diagram",
+            "variant": "control_loop",
+            "title": "Sơ đồ hệ thống thủy lực & vòng điều khiển kín PLC S7-1515F",
+            "conclusion": "Vòng phản hồi kép (áp suất 4–20 mA + thước quang SSI 5 µm) hiệu chỉnh van tỷ lệ mỗi 2 ms và ngắt an toàn khi quá áp.",
+            "diagram": {
+                "title": "SƠ ĐỒ KHỐI THỦY LỰC & ĐIỀU KHIỂN VÒNG KÍN // HP-250T-CNC",
+                "nodes": [
+                    {"id": "N1", "code": "PUMP-01", "label": "Trạm bơm thủy lực", "sub": "37 kW · 250 bar · 120 L/phút", "group": "power", "rag": "green", "row": 0, "col": 0},
+                    {"id": "N2", "code": "VALVE-02", "label": "Cụm van tỷ lệ", "sub": "4WRPEH · 4–20 mA · 12 ms", "group": "actuator", "rag": "amber", "row": 0, "col": 1},
+                    {"id": "N3", "code": "CYL-03", "label": "Xi-lanh chính 250T", "sub": "Ø360 mm · Hành trình 600 mm", "group": "actuator", "rag": "green", "row": 0, "col": 2},
+                    {"id": "N4", "code": "SENS-04", "label": "Cụm cảm biến đo", "sub": "Áp suất + Thước quang 5 µm", "group": "sensor", "rag": "green", "row": 1, "col": 2},
+                    {"id": "N5", "code": "PLC-05", "label": "Safety PLC S7-1515F", "sub": "Chu kỳ PID 2 ms · Interlock", "group": "control", "rag": "green", "row": 1, "col": 1},
+                    {"id": "N6", "code": "SCADA-06", "label": "HMI & SCADA Log", "sub": "OPC-UA · Chu kỳ ghi 50 ms", "group": "monitor", "rag": "green", "row": 1, "col": 0},
+                ],
+                "edges": [
+                    {"from": "N1", "to": "N2", "label": "Dầu 250 bar", "signal": "hydraulic"},
+                    {"from": "N2", "to": "N3", "label": "Lưu lượng Q(t)", "signal": "hydraulic"},
+                    {"from": "N3", "to": "N4", "label": "Áp/Vị trí/Nhiệt", "signal": "sensor"},
+                    {"from": "N4", "to": "N5", "label": "4–20 mA / SSI", "signal": "feedback"},
+                    {"from": "N5", "to": "N2", "label": "Lệnh PID ±10V", "signal": "control"},
+                    {"from": "N5", "to": "N6", "label": "OPC-UA / Alarm", "signal": "data"},
+                ],
+            },
+            "bullets": [
+                "Interlock cứng: Quá áp >275 bar, nhiệt dầu >62°C hoặc cắt rèm quang → xả van an toàn trong ≤85 ms.",
+            ],
+            "notes": "Trình bày luồng thủy lực phía trên và vòng phản hồi điều khiển kín phía dưới.",
+            "source": src,
+        },
+        {
+            "layout": "measurement",
+            "variant": "tolerance_bars",
+            "title": "Kết quả đo vận hành FAT: 4/6 thông số đạt, 1 mục vượt biên (DỮ LIỆU MẪU)",
+            "conclusion": "Áp suất, nhiệt dầu, độ ồn và lặp vị trí đạt chuẩn; độ song song bàn ép vượt +0.002 mm/m cần căn chỉnh trước bàn giao.",
+            "measurements": [
+                {"name": "Áp suất giữ tải 300s", "value": 248.5, "unit": "bar", "nominal": 250.0, "lsl": 245.0, "usl": 255.0, "status": "ĐẠT", "rag": "green", "note": "Tụt áp 0.6 bar / 5p"},
+                {"name": "Nhiệt độ dầu ổn định 4h", "value": 54.2, "unit": "°C", "nominal": 48.0, "lsl": 35.0, "usl": 58.0, "status": "ĐẠT", "rag": "green", "note": "Làm mát nước 22°C"},
+                {"name": "Độ rung RMS cụm bơm", "value": 3.4, "unit": "mm/s", "nominal": 2.0, "lsl": 0.0, "usl": 3.5, "status": "CẢNH BÁO", "rag": "amber", "note": "Sát giới hạn ISO 10816-3"},
+                {"name": "Độ lặp điểm chết dưới (BDC)", "value": 0.011, "unit": "mm", "nominal": 0.008, "lsl": 0.0, "usl": 0.015, "status": "ĐẠT", "rag": "green", "note": "TB 30 chu kỳ liên tiếp"},
+                {"name": "Độ ồn vị trí vận hành", "value": 76.5, "unit": "dB(A)", "nominal": 74.0, "lsl": 60.0, "usl": 82.0, "status": "ĐẠT", "rag": "green", "note": "Cách máy 1.0 m"},
+                {"name": "Độ song song bàn ép (X)", "value": 0.042, "unit": "mm/m", "nominal": 0.020, "lsl": 0.0, "usl": 0.040, "status": "KHÔNG ĐẠT", "rag": "red", "note": "Vượt USL +0.002 mm/m"},
+            ],
+            "bullets": [
+                "Hành động ngay: Căn chỉnh đai ốc trụ dẫn hướng bên phải và đo kiểm lại bằng đồng hồ so 0.001 mm.",
+            ],
+            "notes": "Biểu đồ thanh dung sai ngang chỉ rõ vị trí giá trị đo so với LSL, danh định và USL.",
+            "source": src,
+        },
+        {
+            "layout": "tolerance-table",
+            "variant": "iso_tolerance",
+            "title": "Bảng đặc tính & dung sai kích thước hình học theo JIS B 6403 (DỮ LIỆU MẪU)",
+            "conclusion": "6/7 đặc tính hình học đạt dung sai nghiệm thu; duy nhất D1 (song song trục X) lệch +0.002 mm/m so với USL.",
+            "tolerances": [
+                {"code": "D1", "feature": "Độ song song bàn trượt vs bàn dưới (X)", "nominal": "0.000", "lsl": "0.000", "usl": "0.040", "actual": "0.042", "deviation": "+0.002", "unit": "mm/m", "status": "KHÔNG ĐẠT", "rag": "red"},
+                {"code": "D2", "feature": "Độ song song bàn trượt vs bàn dưới (Y)", "nominal": "0.000", "lsl": "0.000", "usl": "0.040", "actual": "0.028", "deviation": "-0.012", "unit": "mm/m", "status": "ĐẠT", "rag": "green"},
+                {"code": "D3", "feature": "Độ vuông góc hành trình trượt", "nominal": "0.000", "lsl": "0.000", "usl": "0.050", "actual": "0.031", "deviation": "-0.019", "unit": "mm/m", "status": "ĐẠT", "rag": "green"},
+                {"code": "D4", "feature": "Độ phẳng bề mặt bàn ép dưới", "nominal": "0.000", "lsl": "0.000", "usl": "0.030", "actual": "0.018", "deviation": "-0.012", "unit": "mm/m", "status": "ĐẠT", "rag": "green"},
+                {"code": "D5", "feature": "Độ lặp vị trí điểm chết dưới (BDC)", "nominal": "0.000", "lsl": "-0.015", "usl": "+0.015", "actual": "+0.011", "deviation": "+0.011", "unit": "mm", "status": "ĐẠT", "rag": "green"},
+                {"code": "D6", "feature": "Khe hở dẫn hướng 4 trụ (ổn định nhiệt)", "nominal": "0.040", "lsl": "0.025", "usl": "0.055", "actual": "0.051", "deviation": "+0.011", "unit": "mm", "status": "CẢNH BÁO", "rag": "amber"},
+                {"code": "D7", "feature": "Độ đồng tâm lỗ gá khuôn trung tâm", "nominal": "0.000", "lsl": "0.000", "usl": "0.025", "actual": "0.014", "deviation": "-0.011", "unit": "mm", "status": "ĐẠT", "rag": "green"},
+            ],
+            "bullets": [
+                "Thiết bị đo chuẩn: Thước thẳng granite cấp 00 + đồng hồ so Mitutoyo 0.001 mm (CAL-26-114), nhiệt độ đo 22.5°C.",
+            ],
+            "notes": "Bảng dung sai đầy đủ danh định, LSL..USL, đo thực, độ lệch và kết luận.",
+            "source": src,
+        },
+        {
+            "layout": "image-caption",
+            "variant": "callout_table",
+            "title": "Bố trí 5 điểm kiểm tra trọng yếu & callout thiết bị HP-250T",
+            "conclusion": "Định vị chính xác 3 cụm ĐẠT, 2 cụm CẢNH BÁO và vị trí góc phải bàn ép cần căn chỉnh lại dung sai D1.",
+            "image_caption": "MẶT ĐỨNG MÁY ÉP HP-250T-CNC · 5 ĐIỂM ĐO KIỂM FAT (DỮ LIỆU MẪU)",
+            "caption_title": "Bảng chú thích Callout thiết bị",
+            "callouts": [
+                {"num": 1, "x": 50, "y": 30, "part": "Xi-lanh chính 250T (CYL-03)", "spec": "Giữ áp 248.5 bar / 300s · Không rò dầu", "status": "ĐẠT", "rag": "green"},
+                {"num": 2, "x": 74, "y": 32, "part": "Cụm van tỷ lệ 4WRPEH", "spec": "Độ trễ 14 ms ở 54°C · Tinh chỉnh PID", "status": "CẢNH BÁO", "rag": "amber"},
+                {"num": 3, "x": 22, "y": 54, "part": "Thước quang tuyến tính 5 µm", "spec": "Độ lặp BDC ±0.011 mm · IP67", "status": "ĐẠT", "rag": "green"},
+                {"num": 4, "x": 76, "y": 56, "part": "Cụm bơm chính & khớp nối", "spec": "Rung RMS 3.4 mm/s · Cân đồng tâm laser", "status": "CẢNH BÁO", "rag": "amber"},
+                {"num": 5, "x": 56, "y": 80, "part": "Bàn ép dưới & trụ dẫn hướng phải", "spec": "Song song X = 0.042 mm/m · Cần căn chỉnh", "status": "KHÔNG ĐẠT", "rag": "red"},
+            ],
+            "bullets": [
+                "Khi có ảnh chụp thiết bị hiện trường, gán `image_path` để phủ 5 điểm callout trực tiếp lên ảnh.",
+            ],
+            "notes": "Điểm callout đánh số khớp trực tiếp bảng chú thích bên phải.",
+            "source": src,
+        },
+        {
+            "layout": "process",
+            "variant": "stepped_cards",
+            "title": "Quy trình thử tải nghiệm thu FAT 4 bước có kiểm soát Gate đầu ra",
+            "conclusion": "Mỗi bước thử tải khóa chặt đầu vào, đầu ra biên bản, thời lượng và đơn vị chủ trì để đảm bảo an toàn thiết bị.",
+            "steps": [
+                {"step": "01", "title": "Kiểm nguội & Liên động", "detail": "Đo cách điện, chiều quay bơm, test rèm quang PLe & dừng khẩn.", "input": "Sơ đồ điện & P&ID", "output": "Checklist an toàn đạt", "duration": "45 phút", "owner": "Điện / HSE", "rag": "green"},
+                {"step": "02", "title": "Chạy không tải & Hâm dầu", "detail": "100 chu kỳ không tải đưa dầu về 48°C, xả khí mạch thủy lực.", "input": "Checklist Gate 01", "output": "Nhiệt dầu ổn định", "duration": "60 phút", "owner": "Bảo trì Thủy lực", "rag": "green"},
+                {"step": "03", "title": "Thử tải bậc 50–100–110%", "detail": "Giữ áp 250 bar × 300s, đo rung RMS, độ ồn & độ lặp BDC.", "input": "Khuôn thử 250T", "output": "Biên bản 12 phép đo", "duration": "120 phút", "owner": "QA Lab & Kỹ thuật", "rag": "amber"},
+                {"step": "04", "title": "Đo dung sai & Ký FAT", "detail": "Kiểm 7 kích thước JIS B 6403, chốt Punch List & biên bản.", "input": "Biên bản Gate 03", "output": "Hồ sơ FAT có điều kiện", "duration": "75 phút", "owner": "Trưởng Ban FAT", "rag": "amber"},
+            ],
+            "bullets": [
+                "Tổng thời lượng phiên thử FAT chuẩn: 300 phút (5 giờ) liên tục; dừng khẩn ngay nếu áp >275 bar.",
+                "Điều kiện chuyển bước: Ký xác nhận đầu ra Gate trước và lưu log SCADA 50 ms toàn phiên.",
+            ],
+            "notes": "Quy trình thử tải kỹ thuật có cấu trúc đầy đủ Đầu vào/Đầu ra/Thời gian/Chủ trì.",
+            "source": src,
+        },
+        {
+            "layout": "fmea",
+            "variant": "fmea_table",
+            "title": "Phân tích rủi ro & biện pháp kỹ thuật (FMEA-lite) cho HP-250T-CNC",
+            "conclusion": "Hai dạng lỗi mức cao (RPN ≥120) đã khóa biện pháp phòng ngừa kỹ thuật trước khi chạy sản xuất hàng loạt.",
+            "fmea_items": [
+                {"id": "FM-01", "failure": "Tụt áp giữ tải >2 bar / 5p", "cause": "Mòn phớt piston xi-lanh hoặc rò van 1 chiều", "severity": "Cao (S=8 · RPN 160)", "rag": "red", "mitigation": "Dùng phớt Viton 320 bar + test giữ áp 260 bar × 15p", "owner": "Bảo trì Thủy lực"},
+                {"id": "FM-02", "failure": "Nhiệt dầu vượt 60°C chạy 3 ca", "cause": "Cáu cặn két nước làm mát hoặc xả tràn van an toàn", "severity": "Cao (S=7 · RPN 135)", "rag": "red", "mitigation": "Gắn PT100 cảnh báo 56°C / ngắt 62°C + vệ sinh định kỳ quý", "owner": "Tự động hóa"},
+                {"id": "FM-03", "failure": "Rung cụm bơm >3.5 mm/s RMS", "cause": "Lệch đồng tâm khớp nối bơm–động cơ", "severity": "Trung bình (RPN 96)", "rag": "amber", "mitigation": "Cân đồng tâm laser ≤0.05 mm + gắn cảm biến rung IEPE", "owner": "Cơ khí / Bảo trì"},
+                {"id": "FM-04", "failure": "Trôi điểm chết dưới BDC đầu ca", "cause": "Bỏ qua chu trình hâm nóng dầu 15p gây giãn nhiệt khung", "severity": "Trung bình (RPN 84)", "rag": "amber", "mitigation": "Khóa PLC bắt buộc hâm dầu ≥40°C mới mở Auto", "owner": "Kỹ sư PLC"},
+                {"id": "FM-05", "failure": "Nhiễu tín hiệu thước quang SSI", "cause": "Đi chung máng cáp động lực biến tần 37 kW", "severity": "Thấp (RPN 45)", "rag": "green", "mitigation": "Tách riêng máng tín hiệu + cáp bọc giáp nối đất 1 đầu", "owner": "Kỹ sư Điện"},
+            ],
+            "bullets": [
+                "Ngưỡng hành động FMEA: Mọi dạng lỗi RPN ≥120 bắt buộc đóng biện pháp kỹ thuật trước nghiệm thu SAT.",
+            ],
+            "notes": "Bảng FMEA-lite tập trung dạng lỗi, nguyên nhân gốc, mức độ RPN và biện pháp kỹ thuật.",
+            "source": src,
+        },
+        {
+            "layout": "tech-conclusion",
+            "variant": "verdict_3zone",
+            "title": "Kết luận kỹ thuật FAT: Đạt có điều kiện — Khuyến nghị & Giới hạn áp dụng",
+            "conclusion": "Chấp thuận nghiệm thu FAT có điều kiện; hoàn tất căn chỉnh song song bàn ép D1 và cân đồng tâm bơm trước bàn giao SAT.",
+            "tech_verdict": {
+                "status": "ĐẠT CÓ ĐIỀU KIỆN",
+                "rag": "amber",
+                "score_label": "11/12 hạng mục đạt (91.7%) · 1 mục D1 vượt biên",
+                "summary": "Máy ép thủy lực HP-250T-CNC đáp ứng yêu cầu lực ép, an toàn PLe, điều khiển PID và độ lặp BDC; đủ điều kiện chuyển SAT sau khi đóng 2 hạng mục kỹ thuật trong 7 ngày.",
+                "signoff": "KỸ THUẬT · QA LAB · BẢO TRÌ · PHÊ DUYỆT GĐ NHÀ MÁY",
+            },
+            "recommendations": [
+                "Bắt buộc (≤3 ngày · NCC & Cơ khí): Căn chỉnh trụ dẫn hướng phải đưa song song D1 về ≤0.035 mm/m.",
+                "Bắt buộc (≤5 ngày · Bảo trì): Cân đồng tâm laser khớp nối bơm hạ độ rung RMS xuống ≤2.5 mm/s.",
+                "Tối ưu PLC (≤7 ngày · Tự động hóa): Tinh chỉnh PID van 4WRPEH ở 50–56°C và bật khóa hâm dầu 15p.",
+                "Nghiệm thu SAT (Tuần +2 · QA Lab): Chạy bền 72 giờ tải thực tế, xác nhận Cpk ≥1.33.",
+            ],
+            "limitations": [
+                "Giới hạn tải: Không vận hành liên tục vượt 2,500 kN (250 bar); tải lệch tâm ≤12% bề rộng bàn ép.",
+                "Giới hạn nhiệt/dầu: Dầu ISO VG46 làm việc 38–58°C (cảnh báo 56°C, ngắt tự động 62°C).",
+                "Phạm vi hiệu lực: Kết quả FAT áp dụng cho cấu hình khuôn chuẩn; khuôn dập sâu đặc biệt phải đo lại BDC.",
+                "Lưu ý: Toàn bộ thông số trên là DỮ LIỆU MẪU minh họa bộ báo cáo kỹ thuật.",
+            ],
+            "notes": "Chốt rõ trạng thái nghiệm thu, khuyến nghị kỹ thuật và giới hạn áp dụng.",
+            "source": src,
+        },
+    ]
+
+    desired = max(3, min(16, int(slide_count or 9)))
+    if desired <= len(tech_pool):
+        if desired == 3:
+            selected = [tech_pool[0], tech_pool[3], tech_pool[-1]]
+        else:
+            selected = [tech_pool[0]] + tech_pool[1 : desired - 1] + [tech_pool[-1]]
+    else:
+        selected = list(tech_pool)
+
+    return {
+        "title": report_title,
+        "subtitle": subtitle,
+        "theme": resolve_theme(theme),
+        "is_demo": True,
+        "template_id": "technical",
+        "slides": selected,
+    }
+
+
 def build_demo_slide_plan(
     *,
     template_id: str = "production",
@@ -627,6 +1094,15 @@ def build_demo_slide_plan(
     theme: Any = DEFAULT_THEME_ID,
 ) -> dict[str, Any]:
     """Tạo khung báo cáo mẫu offline không cần API key (luôn gắn nhãn DỮ LIỆU MẪU)."""
+    if template_id == "technical":
+        return build_technical_demo_slide_plan(
+            title=title,
+            objective=objective,
+            audience=audience,
+            slide_count=slide_count,
+            source_text=source_text,
+            theme=theme,
+        )
     tpl = get_template(template_id)
     report_title = (title or "").strip() or f"[DỮ LIỆU MẪU] {tpl['name']}"
     if "DỮ LIỆU MẪU" not in report_title.upper():
@@ -1224,10 +1700,14 @@ def build_demo_slide_plan(
             "right_title": preset["right_title"],
             "right_bullets": preset["right_bullets"],
             "steps": [
-                {"step": "01", "title": "Khoanh vùng", "detail": "Chốt thiết bị & lô nghi ngờ trong 2 giờ", "rag": "red"},
-                {"step": "02", "title": "Phân tích gốc", "detail": "Đo kiểm 4M1E & log SCADA", "rag": "amber"},
-                {"step": "03", "title": "Khắc phục", "detail": "Thay linh kiện chuẩn & chạy thử 24h", "rag": "amber"},
-                {"step": "04", "title": "Chuẩn hóa", "detail": "Cập nhật SOP & khóa ngưỡng PLC", "rag": "green"},
+                {"step": "01", "title": "Khoanh vùng", "detail": "Chốt thiết bị & lô nghi ngờ trong 2 giờ", "input": "Tín hiệu lỗi Andon", "output": "Lô cách ly & log", "duration": "< 10 phút", "owner": "Trưởng ca", "rag": "red"},
+                {"step": "02", "title": "Phân tích gốc", "detail": "Đo kiểm 4M1E & log SCADA", "input": "Log rung/nhiệt", "output": "Nguyên nhân gốc", "duration": "< 20 phút", "owner": "Kỹ thuật", "rag": "amber"},
+                {"step": "03", "title": "Khắc phục", "detail": "Thay linh kiện chuẩn & chạy thử 24h", "input": "Phụ tùng tủ nhanh", "output": "Máy chạy ổn định", "duration": "< 30 phút", "owner": "Bảo trì", "rag": "amber"},
+                {"step": "04", "title": "Chuẩn hóa", "detail": "Cập nhật SOP & khóa ngưỡng PLC", "input": "Biên bản chạy thử", "output": "SOP & ngưỡng khóa", "duration": "< 15 phút", "owner": "QA & Tự động", "rag": "green"},
+            ],
+            "bullets": [
+                "Mục tiêu SLA: Tổng thời gian khôi phục sự cố ≤ 75 phút, giảm 40% thời gian dừng máy lặp lại.",
+                "Kiểm soát Gate: Không chuyển bước khi chưa ký xác nhận đầu ra của bước trước.",
             ],
             "milestones": [
                 {"date": "Tuần 47", "title": "Thông quan tủ MSB", "detail": "Hoàn tất nghiệm thu đầu vào", "rag": "amber"},

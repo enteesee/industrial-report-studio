@@ -47,20 +47,25 @@ class BudgetExceededError(Exception):
         }
 
 
+DEFAULT_MAX_OUTPUT_TOKENS = 16384
+MAX_OUTPUT_TOKENS_CEILING = 65536
+DEFAULT_TOTAL_BUDGET_TOKENS = 1_000_000
+
+
 @dataclass
 class BudgetConfig:
     """Cấu hình kiểm soát ngân sách & đơn giá tùy chọn (mặc định không bịa giá)."""
 
-    max_input_tokens: int = 0          # 0 = không đặt trần
-    max_output_tokens: int = 8192      # trần đầu ra cho mỗi lời gọi (đủ headroom cho model reasoning)
-    total_budget_tokens: int = 0       # 0 = không đặt trần cả lượt
-    warn_ratio: float = 0.8            # cảnh báo khi đạt >= 80% trần
-    allow_over_budget: bool = False    # mặc định dừng an toàn
+    max_input_tokens: int = 0                           # 0 = không đặt trần
+    max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS  # trần đầu ra mỗi lượt gọi (mặc định 16.384 cho model reasoning, trần 65.536)
+    total_budget_tokens: int = DEFAULT_TOTAL_BUDGET_TOKENS  # ngân sách tổng mặc định 1.000.000 token (0 = không giới hạn)
+    warn_ratio: float = 0.8                             # cảnh báo khi đạt >= 80% trần
+    allow_over_budget: bool = False                     # mặc định dừng an toàn
     input_price: Optional[float] = None
     output_price: Optional[float] = None
-    price_unit: str = "1M"             # "1K" hoặc "1M"
+    price_unit: str = "1M"                              # "1K" hoặc "1M"
     currency: str = "USD"
-    calibration_factor: float = 1.0    # hệ số hiệu chỉnh heuristic từ lịch sử usage thật
+    calibration_factor: float = 1.0                     # hệ số hiệu chỉnh heuristic từ lịch sử usage thật
 
     @classmethod
     def from_dict(cls, data: Optional[dict[str, Any]]) -> "BudgetConfig":
@@ -92,10 +97,21 @@ class BudgetConfig:
             cal = 1.0
         cal = max(0.5, min(2.5, cal))
 
+        raw_max_out = data.get("max_output_tokens")
+        if raw_max_out is None or raw_max_out == "":
+            max_out = DEFAULT_MAX_OUTPUT_TOKENS
+        else:
+            max_out = max(256, min(MAX_OUTPUT_TOKENS_CEILING, _nonneg_int(raw_max_out, DEFAULT_MAX_OUTPUT_TOKENS)))
+
+        if "total_budget_tokens" in data and data.get("total_budget_tokens") not in (None, ""):
+            tot_budget = _nonneg_int(data.get("total_budget_tokens"), DEFAULT_TOTAL_BUDGET_TOKENS)
+        else:
+            tot_budget = DEFAULT_TOTAL_BUDGET_TOKENS
+
         return cls(
             max_input_tokens=_nonneg_int(data.get("max_input_tokens"), 0),
-            max_output_tokens=max(256, min(65536, _nonneg_int(data.get("max_output_tokens"), 8192))),
-            total_budget_tokens=_nonneg_int(data.get("total_budget_tokens"), 0),
+            max_output_tokens=max_out,
+            total_budget_tokens=tot_budget,
             warn_ratio=max(0.5, min(0.99, float(data.get("warn_ratio", 0.8) or 0.8))),
             allow_over_budget=bool(data.get("allow_over_budget", False)),
             input_price=_opt_float(data.get("input_price")),
@@ -666,17 +682,17 @@ def compute_artifact_max_tokens(
     artifact: str,
     *,
     count: int = 1,
-    user_cap: int = 8192,
+    user_cap: int = DEFAULT_MAX_OUTPUT_TOKENS,
     optimization_mode: str = "balanced",
     reasoning_effort: Optional[str] = "medium",
 ) -> int:
     """
     Tính `max_tokens` đủ rộng theo từng loại artifact + dự phòng cho model reasoning (Qwen Flash / DeepSeek / o-series):
     - Tránh lỗi model reasoning đốt hết ngân sách token vào suy luận trước khi ra content (`finish_reason=length`).
-    - Luôn tôn trọng trần `user_cap` người dùng đặt (với trần mặc định nâng lên 8192).
+    - Luôn tôn trọng trần `user_cap` người dùng đặt (mặc định 16.384 cho model reasoning, trần config tối đa 65.536).
     """
     n = max(1, int(count))
-    cap = max(256, int(user_cap))
+    cap = max(256, min(MAX_OUTPUT_TOKENS_CEILING, int(user_cap)))
     scale = 0.85 if optimization_mode == "economy" else (1.15 if optimization_mode == "quality" else 1.0)
     art = (artifact or "design").strip().lower()
 

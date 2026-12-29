@@ -98,35 +98,30 @@ class IngestError(Exception):
 
 
 def normalize_local_path(raw: str) -> str:
-    """
-    Chuẩn hóa đường dẫn nội bộ từ QML FileDialog / kéo thả / người dùng nhập:
-    - Xử lý đúng `file:///C:/...`, `file:///home/...`, đường dẫn tiếng Việt & khoảng trắng percent-encoded.
-    - Xử lý đúng Windows UNC (`file://server/share/...`, `file:////server/share/...`, `\\\\server\\share\\...`).
-    """
+    """Chuẩn hóa đường dẫn FileDialog/kéo thả: file URL, UNC, tiếng Việt, khoảng trắng, dấu # (vd thư mục C#)."""
     txt = (raw or "").strip()
     if len(txt) >= 2 and ((txt[0] == '"' and txt[-1] == '"') or (txt[0] == "'" and txt[-1] == "'")):
         txt = txt[1:-1].strip()
     if not txt:
         return ""
     if txt.lower().startswith("file:"):
-        parsed = urlparse(txt)
-        netloc = unquote(parsed.netloc or "")
-        path_part = unquote(parsed.path or "")
-        if netloc and netloc.lower() != "localhost":
-            # Windows UNC path: file://server/share/dir/file.xlsx
-            combined = f"//{netloc}{path_part}"
-            if os.name == "nt":
-                return combined.replace("/", "\\")
-            return combined
-        # Đường dẫn ổ đĩa Windows dạng file:///C:/Users/... -> /C:/Users/...
-        if re.match(r"^/[A-Za-z]:[\\/]", path_part):
-            path_part = path_part[1:]
-            if os.name == "nt":
-                path_part = path_part.replace("/", "\\")
-        elif path_part.startswith("//"):
-            # file:////server/share/...
-            if os.name == "nt":
-                path_part = path_part.replace("/", "\\")
+        rest = txt[5:]
+        # KHÔNG dùng urlparse: dấu # trong tên thư mục (C#) sẽ bị cắt thành fragment -> không tìm thấy tệp
+        if rest.startswith("///"):
+            rest = rest[2:]  # ///C:/ -> /C:/ ; ///home -> /home
+            # ///C:/ -> /C:/ ; ///home -> /home
+            if re.match(r"^/[A-Za-z]:[\\/]", rest):
+                rest = rest[1:]
+        elif rest.startswith("//"):
+            # //server/share (UNC) hoặc //localhost/path
+            body = rest[2:]
+            if body.lower().startswith("localhost/"):
+                rest = body[len("localhost"):]
+            else:
+                rest = "//" + body
+        path_part = unquote(rest)
+        if os.name == "nt":
+            path_part = path_part.replace("/", "\\")
         return path_part
     return txt
 
@@ -838,7 +833,7 @@ def parse_pptx_to_slide_plan(
     return {
         "title": deck_title,
         "subtitle": deck_subtitle,
-        "theme": "executive-light",
+        "theme": "editorial-executive",
         "source_pptx_id": source_pptx_id,
         "source_pptx_name": filename,
         "slides": slides_data,
@@ -910,11 +905,19 @@ def ingest_file(
 
     ext = Path(filename).suffix.lower()
     if ext not in SUPPORTED_EXTENSIONS:
-        supported_str = ", ".join(sorted(SUPPORTED_EXTENSIONS))
-        raise IngestError(
-            f"Định dạng '{ext or 'không rõ'}' chưa được hỗ trợ. Hỗ trợ: {supported_str}.",
-            filename=filename,
-        )
+        # Đuôi lạ/không đuôi: đọc dạng text nếu nội dung an toàn (không byte NUL, giải mã được)
+        if b"\x00" not in content[:8192]:
+            try:
+                content[:8192].decode("utf-8")
+                ext = ".txt"
+            except UnicodeDecodeError:
+                pass
+        if ext not in SUPPORTED_EXTENSIONS:
+            supported_str = ", ".join(sorted(SUPPORTED_EXTENSIONS))
+            raise IngestError(
+                f"Định dạng '{ext or 'không rõ'}' chưa được hỗ trợ. Hỗ trợ: {supported_str}.",
+                filename=filename,
+            )
 
     sha256 = compute_sha256_bytes(content)
     source_id = f"src_{sha256[:10]}"

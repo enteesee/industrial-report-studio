@@ -11,7 +11,7 @@ CODE_EXTENSIONS: set[str] = {
     ".py", ".js", ".ts", ".tsx", ".jsx", ".java", ".c", ".h", ".cpp", ".hpp",
     ".cs", ".go", ".rs", ".html", ".htm", ".css", ".scss", ".json", ".yaml", ".yml", ".toml",
     ".sql", ".sh", ".bash", ".ps1", ".bat", ".cmd", ".xml", ".ini", ".cfg",
-    ".php", ".rb", ".kt", ".swift", ".r", ".vb",
+    ".php", ".rb", ".kt", ".kts", ".swift", ".r", ".vb", ".cc", ".cxx", ".hxx", ".csx", ".fs", ".pl", ".lua", ".dart", ".scala", ".groovy", ".vue", ".svelte", ".env", ".properties", ".gradle", ".cmake", ".tf", ".proto", ".graphql", ".sol",
 }
 
 EXT_TO_LANGUAGE: dict[str, str] = {

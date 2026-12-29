@@ -24,7 +24,7 @@ Rectangle {
 
     function submitPrompt() {
         var txt = chatInputArea.text.trim()
-        if (txt.length === 0 || studio.isChatStreaming) return
+        if (txt.length === 0 || studio.isChatStreaming || studio.isChatStopping) return
         chatInputArea.text = ""
         studio.sendChatMessage(txt)
     }
@@ -313,6 +313,7 @@ Rectangle {
                     TextArea {
                         id: chatInputArea
                         objectName: "chatInputArea"
+                        readOnly: studio.isChatStreaming || studio.isChatStopping
                         placeholderText: "Nhập tin nhắn..."
                         color: studio.palette.text
                         placeholderTextColor: studio.palette.textMuted
@@ -338,15 +339,26 @@ Rectangle {
                 StudioButton {
                     objectName: "chatSendBtn"
                     Layout.alignment: Qt.AlignBottom
-                    text: studio.isChatStreaming ? "Dừng" : "Gửi"
-                    iconName: studio.isChatStreaming ? "stop" : "send"
-                    variant: studio.isChatStreaming ? "danger" : "primary"
+                    text: "Gửi"
+                    iconName: "send"
+                    variant: "primary"
+                    enabled: !studio.isChatStreaming && !studio.isChatStopping
                     implicitHeight: 34; fontSize: 12; iconSize: 13; horizontalPadding: 14
-                    tooltipText: studio.isChatStreaming ? "Dừng stream" : "Gửi (Enter · Shift+Enter xuống dòng)"
-                    onClicked: {
-                        if (studio.isChatStreaming) studio.stopChat()
-                        else chatPanel.submitPrompt()
-                    }
+                    tooltipText: studio.isChatStreaming ? "Đang chờ phản hồi…" : "Gửi (Enter · Shift+Enter xuống dòng)"
+                    onClicked: chatPanel.submitPrompt()
+                }
+
+                StudioButton {
+                    objectName: "chatStopBtn"
+                    Layout.alignment: Qt.AlignBottom
+                    visible: studio.isChatStreaming || studio.isChatStopping
+                    enabled: studio.isChatStreaming && !studio.isChatStopping
+                    text: studio.isChatStopping ? "Đang dừng…" : "Dừng"
+                    iconName: "stop"
+                    variant: "danger"
+                    implicitHeight: 34; fontSize: 12; iconSize: 13; horizontalPadding: 13
+                    tooltipText: studio.isChatStopping ? "Đang hủy stream…" : "Dừng ngay phản hồi đang stream"
+                    onClicked: studio.stopChat()
                 }
             }
         }

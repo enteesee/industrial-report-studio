@@ -44,6 +44,28 @@ def run_code_qc(
         slides = []
         plan["slides"] = slides
 
+    if len(slides) == 0:
+        empty_issue = {
+            "slide_index": 0,
+            "severity": "high",
+            "category": "schema",
+            "message": "Bộ slide rỗng (0 slide) — không thể báo hoàn tất báo cáo.",
+            "fixed": False,
+        }
+        return {
+            "engine": "code_qc",
+            "passed": False,
+            "score": 0,
+            "auto_fixed_count": 0,
+            "failed_slide_indices": [],
+            "summary": "QC Code lỗi: Bộ slide rỗng (0 slide) — không có slide để hiển thị hoặc xuất.",
+            "issues": [empty_issue],
+            "checklist": [
+                {"item": "Có ít nhất 1 slide hợp lệ", "ok": False},
+            ],
+            "revised_slide_plan": plan,
+        }
+
     issues: list[dict[str, Any]] = []
     auto_fixed = 0
     is_demo = bool(plan.get("is_demo")) or ("DỮ LIỆU MẪU" in str(plan.get("title", "")).upper())
@@ -91,7 +113,7 @@ def run_code_qc(
 
     has_cover = bool(slides and str(slides[0].get("layout", "")).lower() == "cover")
     has_conclusion = bool(
-        slides and any(str(s.get("layout", "")).lower() == "conclusion" for s in slides)
+        slides and any(str(s.get("layout", "")).lower() in ("conclusion", "tech-conclusion") for s in slides)
     )
     if slides and not has_cover:
         issues.append(
@@ -364,6 +386,75 @@ def run_code_qc(
                     }
                 )
 
+        # 4c. Kiểm tra các layout kỹ thuật mở rộng (chống tràn / thiếu dữ kiện)
+        if layout == "spec-sheet":
+            sgs = slide.get("spec_groups") or []
+            if len(sgs) > 3:
+                overflow_ok = False
+                issues.append(
+                    {
+                        "slide_index": idx,
+                        "severity": "medium",
+                        "category": "overflow",
+                        "message": f"Slide {idx + 1}: spec-sheet có {len(sgs)} nhóm (>3), nên gộp về 2–3 nhóm.",
+                        "fixed": False,
+                    }
+                )
+        elif layout == "system-diagram":
+            dgm = slide.get("diagram")
+            if isinstance(dgm, dict):
+                nodes = dgm.get("nodes") or []
+                if len(nodes) > 8:
+                    overflow_ok = False
+                    issues.append(
+                        {
+                            "slide_index": idx,
+                            "severity": "medium",
+                            "category": "overflow",
+                            "message": f"Slide {idx + 1}: system-diagram có {len(nodes)} khối (>8), nên rút gọn ≤6 khối.",
+                            "fixed": False,
+                        }
+                    )
+        elif layout == "measurement":
+            meas = slide.get("measurements") or []
+            if len(meas) > 7:
+                overflow_ok = False
+                issues.append(
+                    {
+                        "slide_index": idx,
+                        "severity": "medium",
+                        "category": "overflow",
+                        "message": f"Slide {idx + 1}: measurement có {len(meas)} phép đo (>7), có nguy cơ tràn dọc.",
+                        "fixed": False,
+                    }
+                )
+        elif layout == "tolerance-table":
+            tols = slide.get("tolerances") or []
+            if len(tols) > 9:
+                overflow_ok = False
+                issues.append(
+                    {
+                        "slide_index": idx,
+                        "severity": "medium",
+                        "category": "overflow",
+                        "message": f"Slide {idx + 1}: tolerance-table có {len(tols)} dòng (>9), có nguy cơ tràn dọc.",
+                        "fixed": False,
+                    }
+                )
+        elif layout == "fmea":
+            fmeas = slide.get("fmea_items") or slide.get("risks") or []
+            if len(fmeas) > 7:
+                overflow_ok = False
+                issues.append(
+                    {
+                        "slide_index": idx,
+                        "severity": "medium",
+                        "category": "overflow",
+                        "message": f"Slide {idx + 1}: fmea có {len(fmeas)} dạng lỗi (>7), nên tách nhóm mức độ.",
+                        "fixed": False,
+                    }
+                )
+
         # 5. Speaker notes & source / citations
         if speaker_notes_enabled and not str(slide.get("notes") or "").strip():
             notes_ok = False
@@ -410,11 +501,11 @@ def run_code_qc(
     )
 
     checklist = [
-        {"item": "Cấu trúc bố cục & schema hợp lệ (14 layout gồm code)", "ok": True},
+        {"item": "Cấu trúc bố cục & schema hợp lệ (20 layout gồm code & kỹ thuật)", "ok": True},
         {"item": "Không tràn chữ / lưới 12 cột & bảng biểu cân đối", "ok": overflow_ok},
         {"item": "Số liệu đối chiếu nguồn / không có cờ lỗi cao", "ok": data_ok},
         {"item": "Biểu đồ & bảng hợp lệ cho PPTX native", "ok": chart_table_ok},
-        {"item": "Đầy đủ speaker notes & kết luận điều hành", "ok": notes_ok and has_conclusion},
+        {"item": "Đầy đủ speaker notes & kết luận điều hành/kỹ thuật", "ok": notes_ok and has_conclusion},
     ]
 
     summary = (

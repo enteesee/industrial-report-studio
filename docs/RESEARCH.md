@@ -199,3 +199,37 @@ golden samples hồi quy renderer/theme.
   - Lucide ISC, stroke 1.75 (đã có từ redesign lượt 1); WCAG contrast >=4.5:1 (test tự động đã có).
 - **Đã áp dụng:** Be Vietnam Pro ưu tiên UI+slide/PPTX; số KPI hero chuyển mono→sans hết giãn "79 . 4" (preview + PPTX); motion tokens hover 120/press 100/dropdown 170/dialog 200ms + reduce-motion (`IRS_REDUCE_MOTION=1`); radius thêm 14/16; `assumption_tag` chuẩn hóa trong Slide IR + QC chặn None/NaN/null dạng chữ và citation giả định thiếu thẻ; skill bổ sung pp vs %, Fact/Interpretation/Recommendation, cấm bịa số (null+assumption_tag), cấm CSS/XML/tọa độ thô, patch-only ops, >=90% trung tính, token dùng chung UI+PPTX, ngân sách ký tự cứng, cổng app>=85/slide>=90, checklist empty/error/running; screenshot QA thêm 1366x768 + 1920x1080 sáng/tối.
 - **Chưa áp dụng + lý do:** IBM Plex Mono thay JetBrains Mono (JetBrains đã đóng gói + đủ dấu, đổi không thêm giá trị); design system 5 lớp tách file riêng (token singleton hiện tại đủ gọn, tránh phình scope); lộ trình 18-30 ngày của guide (user chốt gọn, ngon bổ rẻ); FluentWinUI3 style (custom control hiện tại đã đạt, đổi style rủi ro lệch sáng/tối).
+
+---
+
+## Redesign Bộ 6 Theme Hệ Thiết Kế — Phân tích Mẫu PPT Master (29/12/2026)
+
+### Nguồn tham khảo (chỉ học nguyên tắc, không chép code/tài nguyên/ảnh mẫu)
+- **PPT Master**: https://github.com/hugohe3/ppt-master (MIT)
+- **PPT Master Examples**: https://github.com/hugohe3/ppt-master-examples
+- **Thư viện trưng bày mẫu (Gallery)**: https://hugohe3.github.io/ppt-master-examples
+
+### 5 Nguyên tắc cốt lõi tạo nên đẳng cấp thị giác
+1. **Mỗi deck mang một ngôn ngữ thị giác trọn vẹn (không chỉ đổi bảng màu):**
+   - *Editorial Magazine*: giấy ấm, lưới tạp chí typographic điềm tĩnh, tiêu đề serif/sans cỡ lớn, đường kẻ mảnh, cột bất đối xứng.
+   - *Data Journalism* (kiểu Bloomberg/FT): nền mực đậm, biểu đồ dẫn dắt câu chuyện, nhãn dữ liệu trực tiếp, accent vàng/cyan tiết chế, mật độ số liệu cao.
+   - *Swiss Grid* (International Typographic Style): lưới module nghiêm khắc, trắng/đen + đúng 1 màu nhấn đỏ/cam, chữ grotesk đậm, khối màu phẳng không bo góc, số chương khổng lồ.
+   - *Glassmorphism*: lớp kính mờ chồng lớp tạo chiều sâu trên nền gradient sâu tiết chế (tránh tím AI đại trà), bo góc lớn, bóng mềm và viền sáng mảnh.
+   - *Memphis / Risograph Duotone*: hai tông màu in ấn tương phản mạnh, hình học lớn (khối băng, hình bán nguyệt/góc cắt), bìa poster ấn tượng, bảng zebra đậm.
+2. **Bìa & chuyển phần full-bleed có lực, phân cấp chữ cực mạnh, ít chữ đóng khung:**
+   - Số hero và tiêu đề chương cỡ rất lớn; tỷ lệ văn bản đóng khung hộp kín giữ rất thấp (0–3% diện tích chữ) thay vì bọc mọi dòng chữ vào card bo góc đều nhau; sử dụng khoảng trắng chủ đích và đường kẻ mảnh tạo nhịp thở.
+3. **Biểu đồ & bảng native dẫn dữ liệu trực tiếp:**
+   - Nhãn giá trị trực tiếp trên cột/điểm, đường chuẩn mục tiêu có tag, annotation chỉ thẳng điểm bất thường; bảng dùng header đậm + sọc zebra có tiết chế + nhấn rõ hàng nguy cơ.
+4. **Hệ hình khối trang trí có cấu trúc:**
+   - Dùng hình học bản sắc (đường kẻ mảnh Editorial, lưới tọa độ & góc ngắm Blueprint, khối phẳng & số khổng lồ Swiss, lớp bán trong suốt Glass, khối hình học in ấn Duotone, vạch ticker Data Journalism) thay cho mô-típ card bo góc lặp lại nhàm chán.
+5. **Nhịp điệu deck có cao trào:**
+   - Bìa ấn tượng → Mục lục / Chuyển phần số lớn → Nội dung phân tích dày dữ liệu (KPI / Biểu đồ / Bảng / Quy trình) → Kết luận & Quyết định khối lớn; tránh hai slide kế tiếp giống hệt khung hình.
+
+### Áp dụng thành 6 Theme Hệ Thiết Kế Mới trong Industrial Report Studio
+Bỏ toàn bộ 6 theme cơ bản cũ (`executive-light`, `industrial-steel`, `corporate-navy`, `safety-amber-light`, `minimal-white`, `presentation-dark` — giữ alias tự động map sang theme mới gần nhất để project cũ không vỡ) và dựng 6 hệ thiết kế riêng biệt cả trên **PPTX Native Renderer (`app/pptx_export.py`)** lẫn **QML Live Preview (`app/ui/qml/SlidePreview.qml`)**:
+1. **`editorial-executive` — Editorial Điều Hành** *(mặc định)*: giấy ấm, lưới tạp chí, tiêu đề serif/sans lớn (`Noto Serif` + `Be Vietnam Pro`), đường kẻ mảnh, số hero, cột bất đối xứng.
+2. **`data-journalism-dark` — Data Journalism Tối**: nền mực đậm, biểu đồ dẫn dắt, nhãn trực tiếp, accent vàng hổ phách + cyan tiết chế, mật độ số liệu cao.
+3. **`swiss-industrial` — Swiss Công Nghiệp**: lưới module nghiêm, trắng/đen + 1 accent đỏ tín hiệu, khối phẳng không bo góc (`radius: 0`), số phần khổng lồ.
+4. **`technical-blueprint` — Blueprint Kỹ Thuật**: nền xanh bản vẽ CAD, lưới grid mảnh, dấu ngắm góc & đường đo kích thước, font mono cho mã số và chỉ số kỹ thuật.
+5. **`modern-glass` — Glass Hiện Đại**: nền xanh vịnh sâu gradient tiết chế (không tím AI), các lớp kính bán trong suốt (PPTX native dùng `a:alpha` trong OOXML), bo góc lớn (`14px`), bóng mềm.
+6. **`duotone-manufacturing` — Duotone Sản Xuất**: giấy kem in ấn + cặp màu xanh dầu đậm & cam công nghiệp, hình học poster lớn, bảng zebra đậm nhấn hàng nguy cơ.

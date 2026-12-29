@@ -32,7 +32,7 @@ from app.translate import translate_pptx_deck
 
 
 class PipelineWorker(QThread):
-    """Chạy pipeline AI trên thread nền, phát signal cập nhật live view từng bước/slide & hỗ trợ dừng tức thì."""
+    """Chạy pipeline AI trên thread nền, phát signal cập nhật live view từng bước/slide & hỗ trợ dừng tức thì (hủy httpx)."""
 
     logEmitted = Signal(str, str)
     stepStarted = Signal(str, str)
@@ -49,14 +49,35 @@ class PipelineWorker(QThread):
     def __init__(self, params: dict[str, Any], parent: Optional[Any] = None) -> None:
         super().__init__(parent)
         self._params = params
+        self._client: Optional[OpenAICompatibleClient] = params.get("client")
         self._cancel_event = threading.Event()
+        self._lock = threading.Lock()
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._task: Optional[asyncio.Task[Any]] = None
 
     def request_stop(self) -> None:
+        """Dừng ngay 1 phát: bật cancel_event + đóng httpx client/stream đang mở + cancel asyncio Task."""
         self._cancel_event.set()
+        with self._lock:
+            loop = self._loop
+            task = self._task
+            client = self._client
+        if loop is not None and not loop.is_closed():
+            def _abort_in_loop() -> None:
+                if client is not None:
+                    asyncio.ensure_future(client.aclose_active(), loop=loop)
+                if task is not None and not task.done():
+                    task.cancel()
+            try:
+                loop.call_soon_threadsafe(_abort_in_loop)
+            except RuntimeError:
+                pass
 
     def run(self) -> None:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
+        with self._lock:
+            self._loop = loop
         try:
             async def _emit_cb(event_type: str, payload: dict[str, Any]) -> None:
                 if event_type == "log":
@@ -69,7 +90,7 @@ class PipelineWorker(QThread):
                 elif event_type == "step_started":
                     self.stepStarted.emit(
                         str(payload.get("step") or ""),
-                        str(payload.get("label") or ""),
+                        json.dumps(payload, ensure_ascii=False),
                     )
                 elif event_type == "step_completed":
                     self.stepCompleted.emit(
@@ -80,7 +101,7 @@ class PipelineWorker(QThread):
                     self.slideProgress.emit(
                         int(payload.get("slide_index", 0)),
                         int(payload.get("total_slides", 0)),
-                        json.dumps(payload.get("slide") or {}, ensure_ascii=False),
+                        json.dumps(payload, ensure_ascii=False),
                     )
                 elif event_type == "diff":
                     self.diffReady.emit(
@@ -97,12 +118,22 @@ class PipelineWorker(QThread):
             call_kwargs["cancel_event"] = self._cancel_event
             call_kwargs["emit_cb"] = _emit_cb
 
-            result = loop.run_until_complete(run_pipeline(**call_kwargs))
+            async def _runner() -> dict[str, Any]:
+                if self._cancel_event.is_set():
+                    raise PipelineCancelledError("Người dùng đã dừng tác vụ pipeline.")
+                return await run_pipeline(**call_kwargs)
+
+            task = loop.create_task(_runner())
+            with self._lock:
+                self._task = task
             if self._cancel_event.is_set():
-                self.cancelled.emit("Đã dừng tác vụ theo yêu cầu người dùng.")
+                task.cancel()
+            result = loop.run_until_complete(task)
+            if self._cancel_event.is_set():
+                self.cancelled.emit("Đã dừng")
             else:
                 self.finishedOk.emit(json.dumps(result, ensure_ascii=False))
-        except PipelineCancelledError:
+        except (PipelineCancelledError, asyncio.CancelledError):
             feat = normalize_feature_key(str(self._params.get("mode") or "create_from_text"))
             log_ai_event(
                 feature=feat,
@@ -111,11 +142,14 @@ class PipelineWorker(QThread):
                 status="cancelled",
                 summary="Đã dừng tác vụ pipeline theo yêu cầu người dùng.",
             )
-            self.cancelled.emit("Đã dừng tác vụ theo yêu cầu người dùng.")
+            self.cancelled.emit("Đã dừng")
         except BudgetExceededError as err:
             self.budgetExceeded.emit(json.dumps(err.to_dict(), ensure_ascii=False))
         except AIClientError as err:
-            self.failed.emit(json.dumps(err.to_dict(), ensure_ascii=False))
+            if self._cancel_event.is_set():
+                self.cancelled.emit("Đã dừng")
+            else:
+                self.failed.emit(json.dumps(err.to_dict(), ensure_ascii=False))
         except PipelineParseError as err:
             self.failed.emit(
                 json.dumps(
@@ -123,23 +157,34 @@ class PipelineWorker(QThread):
                         "code": "INVALID_PIPELINE_JSON",
                         "step": err.step,
                         "message": err.message,
-                        "hint": "Thử chạy lại hoặc giảm temperature xuống 0.1–0.2.",
+                        "hint": "Thử chạy lại, giảm temperature xuống 0.1–0.2 hoặc tăng Token đầu ra tối đa mỗi lượt gọi.",
                     },
                     ensure_ascii=False,
                 )
             )
         except Exception as exc:
-            self.failed.emit(
-                json.dumps(
-                    {
-                        "code": "PIPELINE_ERROR",
-                        "message": str(exc),
-                        "hint": "Kiểm tra lại dữ liệu đầu vào hoặc kết nối API.",
-                    },
-                    ensure_ascii=False,
+            if self._cancel_event.is_set():
+                self.cancelled.emit("Đã dừng")
+            else:
+                self.failed.emit(
+                    json.dumps(
+                        {
+                            "code": "PIPELINE_ERROR",
+                            "message": str(exc),
+                            "hint": "Kiểm tra lại dữ liệu đầu vào hoặc kết nối API.",
+                        },
+                        ensure_ascii=False,
+                    )
                 )
-            )
         finally:
+            if self._client is not None:
+                try:
+                    loop.run_until_complete(self._client.aclose_active())
+                except Exception:
+                    pass
+            with self._lock:
+                self._task = None
+                self._loop = None
             try:
                 loop.close()
             except Exception:
@@ -147,7 +192,7 @@ class PipelineWorker(QThread):
 
 
 class TranslateWorker(QThread):
-    """Chạy dịch PPTX ngoài main thread (SPEC 15), hỗ trợ dừng giữa chừng."""
+    """Chạy dịch PPTX ngoài main thread (SPEC 15), hỗ trợ dừng tức thì (hủy httpx)."""
 
     logEmitted = Signal(str, str)
     finishedOk = Signal(object)  # trả dict chứa translated_pptx_bytes + diff + warnings
@@ -157,14 +202,34 @@ class TranslateWorker(QThread):
     def __init__(self, params: dict[str, Any], parent: Optional[Any] = None) -> None:
         super().__init__(parent)
         self._params = params
+        self._client: Optional[OpenAICompatibleClient] = params.get("client")
         self._cancel_event = threading.Event()
+        self._lock = threading.Lock()
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._task: Optional[asyncio.Task[Any]] = None
 
     def request_stop(self) -> None:
         self._cancel_event.set()
+        with self._lock:
+            loop = self._loop
+            task = self._task
+            client = self._client
+        if loop is not None and not loop.is_closed():
+            def _abort_in_loop() -> None:
+                if client is not None:
+                    asyncio.ensure_future(client.aclose_active(), loop=loop)
+                if task is not None and not task.done():
+                    task.cancel()
+            try:
+                loop.call_soon_threadsafe(_abort_in_loop)
+            except RuntimeError:
+                pass
 
     def run(self) -> None:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
+        with self._lock:
+            self._loop = loop
         try:
             async def _emit(ev: str, payload: dict[str, Any]) -> None:
                 if ev == "log":
@@ -173,21 +238,37 @@ class TranslateWorker(QThread):
             kwargs = dict(self._params)
             kwargs["emit_cb"] = _emit
             kwargs["cancel_event"] = self._cancel_event
-            res = loop.run_until_complete(translate_pptx_deck(**kwargs))
+            task = loop.create_task(translate_pptx_deck(**kwargs))
+            with self._lock:
+                self._task = task
             if self._cancel_event.is_set():
-                self.cancelled.emit("Đã dừng tác vụ dịch theo yêu cầu người dùng.")
+                task.cancel()
+            res = loop.run_until_complete(task)
+            if self._cancel_event.is_set():
+                self.cancelled.emit("Đã dừng")
             else:
                 self.finishedOk.emit(res)
         except asyncio.CancelledError:
-            self.cancelled.emit("Đã dừng tác vụ dịch theo yêu cầu người dùng.")
+            self.cancelled.emit("Đã dừng")
         except (AIClientError, BudgetExceededError) as err:
-            self.failed.emit(json.dumps(err.to_dict(), ensure_ascii=False))
+            if self._cancel_event.is_set():
+                self.cancelled.emit("Đã dừng")
+            else:
+                self.failed.emit(json.dumps(err.to_dict(), ensure_ascii=False))
         except Exception as exc:
             if self._cancel_event.is_set():
-                self.cancelled.emit("Đã dừng tác vụ dịch theo yêu cầu người dùng.")
+                self.cancelled.emit("Đã dừng")
             else:
                 self.failed.emit(json.dumps({"code": "TRANSLATE_ERROR", "message": str(exc)}, ensure_ascii=False))
         finally:
+            if self._client is not None:
+                try:
+                    loop.run_until_complete(self._client.aclose_active())
+                except Exception:
+                    pass
+            with self._lock:
+                self._task = None
+                self._loop = None
             try:
                 loop.close()
             except Exception:
@@ -212,7 +293,7 @@ class ChatWorker(QThread):
         messages: list[dict[str, Any]],
         model: str,
         temperature: float = 0.25,
-        max_tokens: int = 4096,
+        max_tokens: int = 16384,
         parent: Optional[Any] = None,
     ) -> None:
         super().__init__(parent)
@@ -222,13 +303,32 @@ class ChatWorker(QThread):
         self._temperature = temperature
         self._max_tokens = max_tokens
         self._cancel_event = threading.Event()
+        self._lock = threading.Lock()
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._task: Optional[asyncio.Task[Any]] = None
 
     def request_stop(self) -> None:
         self._cancel_event.set()
+        with self._lock:
+            loop = self._loop
+            task = self._task
+            client = self._client
+        if loop is not None and not loop.is_closed():
+            def _abort_in_loop() -> None:
+                if client is not None:
+                    asyncio.ensure_future(client.aclose_active(), loop=loop)
+                if task is not None and not task.done():
+                    task.cancel()
+            try:
+                loop.call_soon_threadsafe(_abort_in_loop)
+            except RuntimeError:
+                pass
 
     def run(self) -> None:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
+        with self._lock:
+            self._loop = loop
         try:
             def _on_chunk(piece: str) -> None:
                 self.chunkEmitted.emit(piece)
@@ -242,7 +342,7 @@ class ChatWorker(QThread):
             def _on_reset() -> None:
                 self.resetEmitted.emit()
 
-            res = loop.run_until_complete(
+            task = loop.create_task(
                 self._client.chat_completion(
                     messages=self._messages,
                     model=self._model,
@@ -258,6 +358,11 @@ class ChatWorker(QThread):
                     log_step="chat_stream",
                 )
             )
+            with self._lock:
+                self._task = task
+            if self._cancel_event.is_set():
+                task.cancel()
+            res = loop.run_until_complete(task)
             if self._cancel_event.is_set():
                 log_ai_event(
                     feature="chat",
@@ -270,7 +375,7 @@ class ChatWorker(QThread):
                     proxy_url=self._client.proxy_url,
                     extra_headers=self._client.extra_headers,
                 )
-                self.cancelled.emit("Đã dừng phản hồi Chat AI.")
+                self.cancelled.emit("Đã dừng")
                 return
 
             log_ai_event(
@@ -320,8 +425,11 @@ class ChatWorker(QThread):
                 proxy_url=self._client.proxy_url,
                 extra_headers=self._client.extra_headers,
             )
-            self.cancelled.emit("Đã dừng phản hồi Chat AI.")
+            self.cancelled.emit("Đã dừng")
         except AIClientError as err:
+            if self._cancel_event.is_set():
+                self.cancelled.emit("Đã dừng")
+                return
             log_ai_event(
                 feature="chat",
                 step="chat_stream",
@@ -335,6 +443,9 @@ class ChatWorker(QThread):
             )
             self.failed.emit(json.dumps(err.to_dict(), ensure_ascii=False))
         except Exception as exc:
+            if self._cancel_event.is_set():
+                self.cancelled.emit("Đã dừng")
+                return
             safe_msg = scrub_secret(
                 str(exc),
                 self._client.api_key,
@@ -372,6 +483,13 @@ class ChatWorker(QThread):
                 )
             )
         finally:
+            try:
+                loop.run_until_complete(self._client.aclose_active())
+            except Exception:
+                pass
+            with self._lock:
+                self._task = None
+                self._loop = None
             try:
                 loop.close()
             except Exception:

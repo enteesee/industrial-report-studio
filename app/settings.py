@@ -41,7 +41,7 @@ class ReportSettings:
     custom_unit: str = "in"          # "in" | "cm"
     orientation: str = "landscape"   # "landscape" | "portrait"
     margin_inches: float = 0.55
-    theme_id: str = "executive-light"
+    theme_id: str = "editorial-executive"
     accent_color: str = ""
     bg_color: str = ""
     font_family: str = ""
@@ -210,11 +210,11 @@ def get_presets_path() -> Path:
 BUILTIN_PRESETS: list[dict[str, Any]] = [
     {
         "id": "preset_factory_zip",
-        "name": "Chuẩn Nhà máy 16:9 (Xuất ZIP an toàn)",
+        "name": "Chuẩn Nhà máy 16:9 (Duotone · Xuất ZIP an toàn)",
         "builtin": True,
         "settings": ReportSettings(
             slide_size="16:9",
-            theme_id="safety-amber-light",
+            theme_id="duotone-manufacturing",
             confidentiality_label="Nội bộ — Sản xuất",
             export_format="zip",
             density="balanced",
@@ -222,11 +222,11 @@ BUILTIN_PRESETS: list[dict[str, Any]] = [
     },
     {
         "id": "preset_exec_a4",
-        "name": "Họp Điều hành A4 Ngang (Sáng in ấn)",
+        "name": "Họp Điều hành A4 Ngang (Editorial Sáng)",
         "builtin": True,
         "settings": ReportSettings(
             slide_size="a4_landscape",
-            theme_id="executive-light",
+            theme_id="editorial-executive",
             confidentiality_label="Nội bộ — Ban Giám đốc",
             export_format="pptx",
             density="compact",
@@ -234,11 +234,11 @@ BUILTIN_PRESETS: list[dict[str, Any]] = [
     },
     {
         "id": "preset_tech_1610",
-        "name": "Kỹ thuật Chi tiết 16:10 (Xanh Thép)",
+        "name": "Kỹ thuật Chi tiết 16:10 (Blueprint CAD)",
         "builtin": True,
         "settings": ReportSettings(
             slide_size="16:10",
-            theme_id="industrial-steel",
+            theme_id="technical-blueprint",
             confidentiality_label="Tài liệu Kỹ thuật",
             export_format="both",
             density="detailed",

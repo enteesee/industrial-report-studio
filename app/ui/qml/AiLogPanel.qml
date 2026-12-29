@@ -184,7 +184,8 @@ Rectangle {
 
                 StudioButton {
                     objectName: "aiLogStopBtn"
-                    text: "Dừng"
+                    enabled: studio.isAnyAiRunning && !studio.isStopping && !studio.isChatStopping
+                    text: (studio.isStopping || studio.isChatStopping) ? "Đang dừng…" : "Dừng"
                     iconName: "stop"
                     variant: "danger"
                     implicitHeight: 28; fontSize: 11; iconSize: 12; horizontalPadding: 11
@@ -381,8 +382,34 @@ Rectangle {
                                 }
                             }
                         }
+                        MouseArea {
+                            anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                            ToolTip.visible: containsMouse && (modelData.summary || "").length > 0
+                            ToolTip.delay: 350; ToolTip.timeout: 8000
+                            ToolTip.text: modelData.summary || ""
+                            onClicked: { logDetailDialog.fullText = modelData.summary || ""; logDetailDialog.open() }
+                        }
                     }
                 }
+            }
+        }
+    }
+
+    Dialog {
+        id: logDetailDialog
+        modal: true; anchors.centerIn: parent
+        width: Math.min(720, logPanel.width - 40); height: Math.min(520, logPanel.height - 40)
+        title: "Chi tiết nhật ký"
+        property string fullText: ""
+        contentItem: ColumnLayout {
+            spacing: 8
+            ScrollView { Layout.fillWidth: true; Layout.fillHeight: true
+                TextArea { text: logDetailDialog.fullText; readOnly: true; wrapMode: TextArea.Wrap; font.family: studio.sansFont; font.pixelSize: 12; color: studio.palette.text; background: Item {} }
+            }
+            RowLayout { Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                StudioButton { text: "Sao chép"; implicitHeight: 28; onClicked: studio.copyTextToClipboard(logDetailDialog.fullText) }
+                StudioButton { text: "Đóng"; implicitHeight: 28; onClicked: logDetailDialog.close() }
             }
         }
     }

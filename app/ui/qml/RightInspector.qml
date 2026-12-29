@@ -8,6 +8,7 @@ Rectangle {
     color: studio.palette.surface
 
     property bool showAdvanced: false
+    property bool showSkillSlots: true
     property bool compactMode: false
     signal requestExport()
     signal requestOpenSettings(int sectionIndex)
@@ -223,6 +224,95 @@ Rectangle {
                     }
                 }
 
+                // 5. Chọn Kỹ năng theo loại slide / chức năng (gọn ít chữ, áp dụng thật & lưu bền vững)
+                Rectangle {
+                    id: skillSelectorCard
+                    objectName: "skillSelectorCard"
+                    Layout.fillWidth: true
+                    implicitHeight: skCardCol.implicitHeight + 14
+                    radius: DesignTokens.rMd
+                    color: studio.palette.surfaceRaised
+                    border.width: 1
+                    border.color: studio.palette.border
+
+                    ColumnLayout {
+                        id: skCardCol
+                        anchors.fill: parent
+                        anchors.margins: 7
+                        spacing: 5
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 5
+                            Text {
+                                text: "KỸ NĂNG"
+                                color: studio.palette.textMuted
+                                font.family: studio.sansFont; font.pixelSize: 9; font.weight: Font.DemiBold; font.letterSpacing: 0.8
+                                Layout.fillWidth: true
+                            }
+                            StudioHelpTip {
+                                title: "Kỹ năng theo chức năng"
+                                text: "Chọn kỹ năng áp dụng cho từng nhóm slide/bước pipeline. Tự lưu và hiện rõ trong Nhật ký."
+                                iconSize: 11
+                            }
+                            Text {
+                                text: insp.showSkillSlots ? "Ẩn" : "Mở"
+                                color: studio.palette.accentFg
+                                font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.DemiBold
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: insp.showSkillSlots = !insp.showSkillSlots
+                                }
+                            }
+                        }
+
+                        ColumnLayout {
+                            visible: insp.showSkillSlots
+                            Layout.fillWidth: true
+                            spacing: 4
+
+                            Repeater {
+                                model: studio.skillSlots
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 5
+
+                                    Text {
+                                        Layout.preferredWidth: 56
+                                        text: modelData.short_label || modelData.label
+                                        color: studio.palette.textSecondary
+                                        font.family: studio.sansFont
+                                        font.pixelSize: 10
+                                        font.weight: Font.Medium
+                                        elide: Text.ElideRight
+                                    }
+
+                                    StudioDropdown {
+                                        objectName: "skillSlotDropdown_" + modelData.key
+                                        Layout.fillWidth: true
+                                        compact: true
+                                        popupMinWidth: 215
+                                        model: modelData.options || []
+                                        textRole: "label"
+                                        currentIndex: {
+                                            var opts = modelData.options || []
+                                            for (var i = 0; i < opts.length; i++)
+                                                if (opts[i].id === modelData.selected_skill_id) return i
+                                            return 0
+                                        }
+                                        onActivated: function(idx) {
+                                            var opts = modelData.options || []
+                                            if (idx >= 0 && idx < opts.length)
+                                                studio.setSkillAssignment(modelData.key, opts[idx].id)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Kiểm định & Diff thu gọn (không lặp số slide/archetype đã hiện ở sân khấu)
                 Rectangle {
                     visible: !insp.compactMode
@@ -355,6 +445,7 @@ Rectangle {
 
         // ==================== NGÂN SÁCH TOKEN GỌN ====================
         Rectangle {
+            objectName: "rightTokenCard"
             Layout.fillWidth: true
             implicitHeight: tokCol.implicitHeight + 14
             radius: DesignTokens.rMd
@@ -365,8 +456,9 @@ Rectangle {
             property int tokIn: (studio.liveUsage.total_tokens || 0) > 0 ? (studio.liveUsage.prompt_tokens || 0) : (studio.tokenEstimate.estimated_input_tokens || 0)
             property int tokOut: (studio.liveUsage.total_tokens || 0) > 0 ? (studio.liveUsage.completion_tokens || 0) : (studio.tokenEstimate.estimated_output_tokens || 0)
             property int tokTotal: tokIn + tokOut
-            property int tokBudget: (studio.budgetConfig.total_budget_tokens || 0) > 0 ? studio.budgetConfig.total_budget_tokens : 80000
-            property real tokRatio: Math.min(1.0, tokTotal / Math.max(1, tokBudget))
+            property int tokMaxOut: studio.appConfig.max_tokens || 16384
+            property int tokBudget: (studio.budgetConfig.total_budget_tokens !== undefined) ? Number(studio.budgetConfig.total_budget_tokens) : 1000000
+            property real tokRatio: tokBudget > 0 ? Math.min(1.0, tokTotal / Math.max(1, tokBudget)) : 0.0
 
             ColumnLayout {
                 id: tokCol
@@ -376,16 +468,32 @@ Rectangle {
 
                 RowLayout {
                     Layout.fillWidth: true
+                    spacing: 4
+                    Text {
+                        text: "NGÂN SÁCH TỔNG"
+                        color: studio.palette.textMuted
+                        font.family: studio.sansFont; font.pixelSize: 9; font.weight: Font.DemiBold; font.letterSpacing: 0.7
+                        Layout.fillWidth: true
+                    }
+                    StudioHelpTip {
+                        title: "Token đầu ra/lượt vs Ngân sách tổng"
+                        text: "• Đầu ra tối đa mỗi lượt gọi (max_tokens): giới hạn AI sinh ra trong 1 lần gọi (mặc định 16.384, trần 65.536).\n• Ngân sách tổng: giới hạn cộng dồn (vào + ra) cho cả lượt chạy nhiều bước (mặc định 1.000.000 token)."
+                        iconSize: 11
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
                     ColumnLayout {
                         spacing: 1
                         Text { text: "VÀO"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 9; font.weight: Font.DemiBold; font.letterSpacing: 0.7 }
-                        Text { text: insp.formatNumber(parent.parent.parent.parent.tokIn); color: studio.palette.text; font.family: studio.monoFont; font.pixelSize: 14; font.weight: Font.Bold }
+                        Text { text: insp.formatNumber(parent.parent.parent.parent.tokIn); color: studio.palette.text; font.family: studio.monoFont; font.pixelSize: 13; font.weight: Font.Bold }
                     }
                     Item { Layout.fillWidth: true }
                     ColumnLayout {
                         spacing: 1
                         Text { Layout.alignment: Qt.AlignRight; text: "RA"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 9; font.weight: Font.DemiBold; font.letterSpacing: 0.7 }
-                        Text { Layout.alignment: Qt.AlignRight; text: insp.formatNumber(parent.parent.parent.parent.tokOut); color: studio.palette.text; font.family: studio.monoFont; font.pixelSize: 14; font.weight: Font.Bold }
+                        Text { Layout.alignment: Qt.AlignRight; text: insp.formatNumber(parent.parent.parent.parent.tokOut); color: studio.palette.text; font.family: studio.monoFont; font.pixelSize: 13; font.weight: Font.Bold }
                     }
                 }
 
@@ -407,13 +515,16 @@ Rectangle {
                     Layout.fillWidth: true
                     Text {
                         Layout.fillWidth: true
-                        text: insp.formatNumber(parent.parent.parent.tokTotal) + " / " + insp.formatNumber(parent.parent.parent.tokBudget)
+                        text: parent.parent.parent.tokBudget > 0
+                              ? (insp.formatNumber(parent.parent.parent.tokTotal) + " / " + insp.formatNumber(parent.parent.parent.tokBudget))
+                              : (insp.formatNumber(parent.parent.parent.tokTotal) + " / ∞")
                         color: studio.tokenEstimate.exceeds_budget ? studio.palette.ragRed : studio.palette.textMuted
                         font.family: studio.monoFont
                         font.pixelSize: 10
                         elide: Text.ElideRight
                     }
                     Text {
+                        visible: parent.parent.parent.tokBudget > 0
                         text: Math.round(parent.parent.parent.tokRatio * 100) + "%"
                         color: studio.palette.textSecondary
                         font.family: studio.monoFont
@@ -421,18 +532,28 @@ Rectangle {
                         font.weight: Font.DemiBold
                     }
                 }
-            }
 
-            MouseArea {
-                id: tokMa
-                anchors.fill: parent
-                hoverEnabled: true
+                RowLayout {
+                    Layout.fillWidth: true
+                    Text {
+                        Layout.fillWidth: true
+                        text: "Đầu ra/lượt: " + insp.formatNumber(parent.parent.parent.tokMaxOut)
+                        color: studio.palette.textMuted
+                        font.family: studio.monoFont
+                        font.pixelSize: 9
+                        elide: Text.ElideRight
+                    }
+                    Text {
+                        text: "Chỉnh"
+                        color: studio.palette.accentFg
+                        font.family: studio.sansFont; font.pixelSize: 9; font.weight: Font.DemiBold
+                        MouseArea {
+                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                            onClicked: insp.requestOpenSettings(2)
+                        }
+                    }
+                }
             }
-            ToolTip.visible: tokMa.containsMouse
-            ToolTip.delay: 350
-            ToolTip.text: (studio.liveUsage.total_tokens || 0) === 0
-                          ? "Ngân sách token ước tính trước khi chạy"
-                          : "Tổng token đã sử dụng trong phiên"
         }
 
         // ==================== NÚT XUẤT CHÍNH ====================

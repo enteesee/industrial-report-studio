@@ -11,7 +11,7 @@ from pptx import Presentation
 from PySide6.QtCore import QSize
 from PySide6.QtGui import QFontDatabase, QGuiApplication
 
-from app.design_system import ARCHETYPE_MAP, contrast_ratio
+from app.design_system import ARCHETYPE_MAP, CORE_ARCHETYPE_IDS, TECHNICAL_ARCHETYPE_IDS, contrast_ratio
 from app.pptx_export import export_pptx_bytes
 from app.skills_loader import parse_agent_skill_markdown
 from app.templates import THEME_PRESETS, build_demo_slide_plan
@@ -208,8 +208,9 @@ def test_rich_golden_deck_and_demo_pptx_parity_all_14_archetypes() -> None:
     assert len(slides) == 14
 
     seen_layouts = {s["layout"] for s in slides}
-    expected_layouts = {spec["layout"] for spec in ARCHETYPE_MAP.values()}
-    assert seen_layouts == expected_layouts
+    core_layouts = {ARCHETYPE_MAP[a]["layout"] for a in CORE_ARCHETYPE_IDS}
+    assert seen_layouts == core_layouts
+    assert len(ARCHETYPE_MAP) == len(CORE_ARCHETYPE_IDS) + len(TECHNICAL_ARCHETYPE_IDS) == 20
 
     # Kiểm KPI giàu ngữ cảnh (target, progress, sparkline, reason)
     kpi_slide = next(s for s in slides if s["layout"] == "kpi")

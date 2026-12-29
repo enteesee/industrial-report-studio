@@ -105,6 +105,8 @@ Mỗi slide trong dàn ý phải chọn đúng archetype và cam kết đạt **
   `cover` → `agenda` → `kpi` (SLA/chu kỳ) → `process` (luồng dữ liệu) → `code` (hàm lõi) → `comparison` (PA A vs B) → `risk-action` → `conclusion`.
 - **Nghiên cứu Khả thi Đầu tư (8 slide)**:
   `cover` → `kpi` (CAPEX/ROI) → `comparison` (PA) → `chart` (dòng tiền/hiệu quả) → `table` (định mức) → `timeline` (gate) → `risk-action` → `conclusion`.
+- **Báo cáo Kỹ thuật & Nghiệm thu Thiết bị (8–10 slide)**:
+  `cover` → `spec-sheet` (thông số máy) → `system-diagram` (sơ đồ khối + nhãn tín hiệu) → `measurement` (đo kiểm vs LSL/USL) → `tolerance-table` (bảng dung sai ISO) → `image-caption` (thiết bị + callout đánh số) → `process` (quy trình thử tải đủ Vào/Ra/Thời lượng/Chủ trì) → `fmea` (rủi ro kỹ thuật FMEA-lite) → `tech-conclusion` (đạt chuẩn / khuyến nghị / giới hạn áp dụng).
 
 ---
 

@@ -68,7 +68,7 @@ ApplicationWindow {
 
     // Phím tắt chuyên nghiệp
     Shortcut { sequence: "Ctrl+S"; onActivated: studio.saveCurrentProject(false) }
-    Shortcut { sequence: "Ctrl+Return"; onActivated: if (!studio.isRunning) studio.runWithPrompt(freePromptInput.text) }
+    Shortcut { sequence: "Ctrl+Return"; onActivated: if (!studio.isRunning && !studio.isStopping) studio.runWithPrompt(freePromptInput.text) }
     Shortcut { sequence: "Ctrl+Z"; onActivated: studio.undo() }
     Shortcut { sequence: "Ctrl+Y"; onActivated: studio.redo() }
 
@@ -406,7 +406,7 @@ ApplicationWindow {
                     }
 
                     StudioButton {
-                        visible: !studio.isRunning && studio.reportMode === "create_from_files" && win.width >= 960
+                        visible: !studio.isRunning && !studio.isStopping && studio.reportMode === "create_from_files" && win.width >= 960
                         text: "Dàn ý"
                         iconName: "file"
                         variant: "secondary"
@@ -418,7 +418,7 @@ ApplicationWindow {
                     }
 
                     StudioButton {
-                        visible: win.width >= 1040 && !studio.isRunning && studio.reportMode !== "edit_pptx" && studio.reportMode !== "translate_pptx"
+                        visible: win.width >= 1040 && !studio.isRunning && !studio.isStopping && studio.reportMode !== "edit_pptx" && studio.reportMode !== "translate_pptx"
                         text: "Mẫu"
                         iconName: "grid"
                         variant: "secondary"
@@ -430,17 +430,30 @@ ApplicationWindow {
                     }
 
                     StudioButton {
-                        text: studio.isRunning ? "Dừng" : win.shortRunLabel(studio.reportMode)
-                        iconName: studio.isRunning ? "stop" : "play"
-                        variant: studio.isRunning ? "danger" : "primary"
+                        objectName: "runPipelineBtn"
+                        text: studio.isRunning ? "Đang chạy…" : win.shortRunLabel(studio.reportMode)
+                        iconName: "play"
+                        variant: "primary"
+                        enabled: !studio.isRunning && !studio.isStopping
                         implicitHeight: win.isCompactWindow ? 30 : 32
                         fontSize: 12
                         horizontalPadding: win.isCompactWindow ? 12 : 14
-                        tooltipText: studio.isRunning ? "Dừng tiến trình AI" : (studio.modeMeta.run_label || "Chạy AI")
-                        onClicked: {
-                            if (studio.isRunning) studio.stopPipeline()
-                            else studio.runWithPrompt(freePromptInput.text)
-                        }
+                        tooltipText: studio.isRunning ? "Đang chạy tiến trình AI" : (studio.modeMeta.run_label || "Chạy AI")
+                        onClicked: studio.runWithPrompt(freePromptInput.text)
+                    }
+
+                    StudioButton {
+                        objectName: "stopPipelineBtn"
+                        visible: studio.isRunning || studio.isStopping
+                        enabled: studio.isRunning && !studio.isStopping
+                        text: studio.isStopping ? "Đang dừng…" : "Dừng"
+                        iconName: "stop"
+                        variant: "danger"
+                        implicitHeight: win.isCompactWindow ? 30 : 32
+                        fontSize: 12
+                        horizontalPadding: win.isCompactWindow ? 11 : 13
+                        tooltipText: studio.isStopping ? "Đang hủy request/stream…" : "Dừng ngay tiến trình AI đang chạy"
+                        onClicked: studio.stopPipeline()
                     }
                 }
 
@@ -756,25 +769,257 @@ ApplicationWindow {
                     }
                 }
 
-                // Sân khấu Slide Preview
+                // Sân khấu Slide Preview + LIVE VIEW trạng thái thời gian thực
                 Rectangle {
+                    id: stageContainer
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     Layout.minimumHeight: 220
                     radius: DesignTokens.rLg
                     color: studio.palette.stageBg
-                    border.width: 1
-                    border.color: studio.palette.border
+                    border.width: studio.liveStageState === "building" ? 1.5 : 1
+                    border.color: studio.liveStageState === "building" ? studio.palette.accent : studio.palette.border
 
-                    SlidePreview {
+                    ColumnLayout {
                         anchors.fill: parent
-                        anchors.margins: win.isCompactWindow ? 6 : 10
-                        slideData: studio.selectedSlide
-                        slideTheme: studio.activeSlideTheme
-                        slideIndex: studio.selectedSlideIndex
-                        totalSlides: studio.slidesList.length
-                        isProcessing: studio.selectedSlideIndex === studio.currentProcessingSlide
-                        slideSizeKey: studio.reportSettings.slide_size || "16:9"
+                        spacing: 0
+
+                        // Dải LIVE VIEW mỏng ở đỉnh sân khấu (chấm mờ khi analysis / chấm LIVE heartbeat khi dựng slide)
+                        Rectangle {
+                            id: liveViewBar
+                            objectName: "liveViewBar"
+                            visible: studio.liveStageState !== "idle"
+                            Layout.fillWidth: true
+                            height: 30
+                            radius: DesignTokens.rLg
+                            color: studio.liveStageState === "building"
+                                   ? studio.palette.accentSoft
+                                   : (studio.liveStageState === "error"
+                                      ? studio.palette.ragRedSoft
+                                      : (studio.liveStageState === "done"
+                                         ? studio.palette.ragGreenSoft
+                                         : studio.palette.surfaceRaised))
+
+                            Rectangle {
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+                                height: 10; color: parent.color
+                            }
+                            Rectangle {
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+                                height: 1; color: studio.palette.borderSubtle
+                            }
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 12; anchors.rightMargin: 10
+                                spacing: 8
+
+                                // 1. Chấm LIVE heartbeat khi đang dựng/sửa slide
+                                Item {
+                                    id: liveHeartbeatBadge
+                                    objectName: "liveHeartbeatBadge"
+                                    visible: studio.liveStageState === "building"
+                                    implicitWidth: liveBadgeRow.implicitWidth + 12
+                                    height: 20
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: 10
+                                        color: DesignTokens.withAlpha(studio.palette.ragRed, 0.16)
+                                        border.width: 1
+                                        border.color: DesignTokens.withAlpha(studio.palette.ragRed, 0.55)
+                                    }
+
+                                    RowLayout {
+                                        id: liveBadgeRow
+                                        anchors.centerIn: parent
+                                        spacing: 5
+
+                                        Item {
+                                            width: 12; height: 12
+                                            Rectangle {
+                                                id: livePulseRing
+                                                anchors.centerIn: parent
+                                                width: 12; height: 12; radius: 6
+                                                color: "transparent"
+                                                border.width: 1.5
+                                                border.color: studio.palette.ragRed
+                                                opacity: 0.45
+                                                SequentialAnimation {
+                                                    id: heartbeatAnim
+                                                    objectName: "liveHeartbeatAnim"
+                                                    running: studio.liveStageState === "building" && !DesignTokens.reduceMotion
+                                                    loops: Animation.Infinite
+                                                    ParallelAnimation {
+                                                        NumberAnimation { target: livePulseRing; property: "scale"; from: 0.72; to: 1.38; duration: 240; easing.type: Easing.OutCubic }
+                                                        NumberAnimation { target: livePulseRing; property: "opacity"; from: 0.85; to: 0.12; duration: 240 }
+                                                    }
+                                                    ParallelAnimation {
+                                                        NumberAnimation { target: livePulseRing; property: "scale"; from: 1.38; to: 0.78; duration: 180; easing.type: Easing.InOutSine }
+                                                        NumberAnimation { target: livePulseRing; property: "opacity"; from: 0.12; to: 0.65; duration: 180 }
+                                                    }
+                                                    ParallelAnimation {
+                                                        NumberAnimation { target: livePulseRing; property: "scale"; from: 0.78; to: 1.24; duration: 220; easing.type: Easing.OutCubic }
+                                                        NumberAnimation { target: livePulseRing; property: "opacity"; from: 0.65; to: 0.08; duration: 220 }
+                                                    }
+                                                    PauseAnimation { duration: 480 }
+                                                }
+                                            }
+                                            Rectangle {
+                                                id: liveHeartbeatDot
+                                                objectName: "liveHeartbeatDot"
+                                                anchors.centerIn: parent
+                                                width: 7; height: 7; radius: 3.5
+                                                color: studio.palette.ragRed
+                                                SequentialAnimation on opacity {
+                                                    running: studio.liveStageState === "building" && !DesignTokens.reduceMotion
+                                                    loops: Animation.Infinite
+                                                    NumberAnimation { from: 1.0; to: 0.45; duration: 260; easing.type: Easing.InOutSine }
+                                                    NumberAnimation { from: 0.45; to: 1.0; duration: 200; easing.type: Easing.InOutSine }
+                                                    NumberAnimation { from: 1.0; to: 0.6; duration: 200; easing.type: Easing.InOutSine }
+                                                    NumberAnimation { from: 0.6; to: 1.0; duration: 460; easing.type: Easing.InOutSine }
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            text: "LIVE"
+                                            color: studio.palette.ragRed
+                                            font.family: studio.monoFont
+                                            font.pixelSize: 9
+                                            font.weight: Font.Bold
+                                            font.letterSpacing: 0.8
+                                        }
+                                    }
+                                }
+
+                                // 2. Chấm mờ tĩnh khi đang ở bước phân tích (chưa có slide)
+                                Rectangle {
+                                    id: liveDimmedDot
+                                    objectName: "liveDimmedDot"
+                                    visible: studio.liveStageState === "analysis"
+                                    width: 8; height: 8; radius: 4
+                                    color: studio.palette.textMuted
+                                    opacity: 0.42
+                                }
+
+                                // 3. Chấm trạng thái khác (stopping / stopped / done / error)
+                                Rectangle {
+                                    visible: studio.liveStageState !== "building" && studio.liveStageState !== "analysis"
+                                    width: 7; height: 7; radius: 3.5
+                                    color: studio.liveStageState === "done"
+                                           ? studio.palette.ragGreen
+                                           : (studio.liveStageState === "error"
+                                              ? studio.palette.ragRed
+                                              : (studio.liveStageState === "stopping" ? studio.palette.ragAmber : studio.palette.textMuted))
+                                }
+
+                                Text {
+                                    objectName: "liveStageText"
+                                    Layout.fillWidth: true
+                                    text: {
+                                        if (studio.liveStageState === "building" && studio.liveSlideSummary.length > 0)
+                                            return studio.liveSlideSummary
+                                        return studio.liveStepLabel || studio.statusMessage
+                                    }
+                                    color: studio.liveStageState === "error"
+                                           ? studio.palette.ragRed
+                                           : (studio.liveStageState === "done" ? studio.palette.ragGreen : studio.palette.text)
+                                    font.family: studio.sansFont
+                                    font.pixelSize: 11
+                                    font.weight: Font.Medium
+                                    elide: Text.ElideRight
+                                }
+
+                                StudioChip {
+                                    objectName: "liveActiveSkillChip"
+                                    visible: studio.liveActiveSkill.length > 0 && (studio.liveStageState === "analysis" || studio.liveStageState === "building")
+                                    text: studio.liveActiveSkill
+                                    tone: studio.liveStageState === "building" ? "accent" : "neutral"
+                                    implicitHeight: 20
+                                    tooltipText: "Kỹ năng đang áp dụng cho bước/slide này"
+                                }
+                            }
+                        }
+
+                        Item {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+
+                            SlidePreview {
+                                id: mainSlidePreview
+                                objectName: "mainSlidePreview"
+                                anchors.fill: parent
+                                anchors.margins: win.isCompactWindow ? 6 : 10
+                                opacity: studio.liveStageState === "analysis" ? 0.36 : 1.0
+                                Behavior on opacity { NumberAnimation { duration: DesignTokens.animNormal } }
+                                slideData: studio.selectedSlide
+                                slideTheme: studio.activeSlideTheme
+                                slideIndex: studio.selectedSlideIndex
+                                totalSlides: studio.slidesList.length
+                                isProcessing: studio.liveStageState === "building" && studio.selectedSlideIndex === studio.currentProcessingSlide
+                                slideSizeKey: studio.reportSettings.slide_size || "16:9"
+                            }
+
+                            // Lớp phủ bước Analysis (khi chưa dựng slide): chấm mờ + tên bước đang chạy
+                            Rectangle {
+                                id: liveAnalysisOverlay
+                                objectName: "liveAnalysisOverlay"
+                                visible: studio.liveStageState === "analysis"
+                                anchors.centerIn: parent
+                                width: Math.min(430, parent.width - 36)
+                                implicitHeight: analysisCol.implicitHeight + 24
+                                radius: DesignTokens.rLg
+                                color: DesignTokens.withAlpha(studio.palette.surfaceRaised, 0.94)
+                                border.width: 1
+                                border.color: studio.palette.borderStrong
+
+                                ColumnLayout {
+                                    id: analysisCol
+                                    anchors.left: parent.left; anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.margins: 14
+                                    spacing: 6
+
+                                    RowLayout {
+                                        spacing: 8
+                                        Rectangle {
+                                            width: 9; height: 9; radius: 4.5
+                                            color: studio.palette.textMuted
+                                            opacity: 0.45
+                                        }
+                                        Text {
+                                            text: "ĐANG PHÂN TÍCH (CHƯA DỰNG SLIDE)"
+                                            color: studio.palette.textMuted
+                                            font.family: studio.monoFont
+                                            font.pixelSize: 10
+                                            font.weight: Font.Bold
+                                            font.letterSpacing: 0.6
+                                        }
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: studio.liveStepLabel || "Đang phân tích yêu cầu…"
+                                        color: studio.palette.text
+                                        font.family: studio.sansFont
+                                        font.pixelSize: 13
+                                        font.weight: Font.DemiBold
+                                        wrapMode: Text.WordWrap
+                                    }
+
+                                    Text {
+                                        visible: studio.liveActiveSkill.length > 0
+                                        Layout.fillWidth: true
+                                        text: "Kỹ năng đang dùng: " + studio.liveActiveSkill
+                                        color: studio.palette.accentFg
+                                        font.family: studio.sansFont
+                                        font.pixelSize: 11
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -785,8 +1030,16 @@ ApplicationWindow {
 
                     Item {
                         Layout.fillWidth: true
-                        height: win.isCompactWindow ? 38 : 42
+                        height: Math.max(38, studio.promptHeight)
 
+                        MouseArea {
+                            anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                            height: 8; z: 5; cursorShape: Qt.SizeVerCursor
+                            property real startY: 0; property int startH: 42
+                            onPressed: function(mouse) { startY = mouse.y; startH = studio.promptHeight }
+                            onPositionChanged: function(mouse) { if (pressed) studio.setPromptHeight(startH + (startY - mouse.y)) }
+                            Rectangle { anchors.horizontalCenter: parent.horizontalCenter; anchors.top: parent.top; width: 36; height: 3; radius: 2; color: studio.palette.borderStrong }
+                        }
                         Rectangle {
                             anchors.fill: parent
                             anchors.margins: -2
@@ -817,9 +1070,13 @@ ApplicationWindow {
                                     strokeColor: freePromptInput.activeFocus ? studio.palette.accentFg : studio.palette.textMuted
                                 }
 
-                                TextField {
+                                TextArea {
                                     id: freePromptInput
+                                    wrapMode: TextArea.Wrap
+                                    Layout.fillHeight: true
+                                    objectName: "freePromptInput"
                                     Layout.fillWidth: true
+                                    readOnly: studio.isRunning || studio.isStopping
                                     text: studio.userPrompt
                                     placeholderText: win.shortPromptPlaceholder(studio.reportMode)
                                     color: studio.palette.text
@@ -829,12 +1086,13 @@ ApplicationWindow {
                                     font.pixelSize: win.isCompactWindow ? 12 : 13
                                     background: Item {}
                                     onEditingFinished: studio.setUserPrompt(text)
-                                    onAccepted: studio.runWithPrompt(text)
+                                    Keys.onPressed: function(event) { if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && (event.modifiers & Qt.ControlModifier)) { if (!studio.isRunning && !studio.isStopping) studio.runWithPrompt(text); event.accepted = true } }
                                 }
 
                                 StudioButton {
                                     text: "Mẫu"
                                     variant: win.showPromptPresets ? "accentSoft" : "ghost"
+                                    enabled: !studio.isRunning && !studio.isStopping
                                     implicitHeight: 28
                                     fontSize: 11
                                     horizontalPadding: 8
@@ -843,14 +1101,16 @@ ApplicationWindow {
                                 }
 
                                 StudioButton {
-                                    text: "Gửi"
+                                    objectName: "promptSendBtn"
+                                    text: studio.isStopping ? "Đang dừng…" : (studio.isRunning ? "Đang chạy" : "Gửi")
                                     iconName: "send"
                                     variant: "accentSoft"
+                                    enabled: !studio.isRunning && !studio.isStopping
                                     implicitHeight: 28
                                     iconSize: 12
                                     fontSize: 12
                                     horizontalPadding: 10
-                                    tooltipText: "Chạy với prompt (Ctrl+Enter)"
+                                    tooltipText: studio.isRunning ? "Đang chạy tiến trình AI — bấm Dừng để hủy" : "Chạy với prompt (Ctrl+Enter)"
                                     onClicked: studio.runWithPrompt(freePromptInput.text)
                                 }
                             }
@@ -876,10 +1136,121 @@ ApplicationWindow {
                     }
                 }
 
-                // Thanh trạng thái gọn + Điều hướng slide
-                RowLayout {
+                // Filmstrip đủ toàn bộ slide (bấm từng slide xem ngay) + Thanh trạng thái
+                ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: 8
+                    spacing: 4
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        StudioButton {
+                            iconName: "chevron-left"
+                            variant: "ghost"
+                            implicitWidth: 24; implicitHeight: 32; iconSize: 13
+                            enabled: studio.selectedSlideIndex > 0
+                            tooltipText: "Slide trước"
+                            onClicked: studio.selectSlide(studio.selectedSlideIndex - 1)
+                        }
+
+                        ListView {
+                            id: slideFilmstrip
+                            objectName: "slideFilmstrip"
+                            Layout.fillWidth: true
+                            height: 36
+                            orientation: ListView.Horizontal
+                            spacing: 5
+                            clip: true
+                            model: studio.slidesList
+
+                            onCurrentIndexChanged: positionViewAtIndex(studio.selectedSlideIndex, ListView.Contain)
+                            Connections {
+                                target: studio
+                                function onSelectedSlideChanged() {
+                                    if (studio.selectedSlideIndex >= 0 && studio.selectedSlideIndex < slideFilmstrip.count)
+                                        slideFilmstrip.positionViewAtIndex(studio.selectedSlideIndex, ListView.Contain)
+                                }
+                            }
+
+                            delegate: Rectangle {
+                                height: 34
+                                width: Math.max(76, Math.min(132, thumbRow.implicitWidth + 16))
+                                radius: DesignTokens.rSm
+                                property bool active: index === studio.selectedSlideIndex
+                                property bool buildingNow: studio.liveStageState === "building" && index === studio.currentProcessingSlide
+                                color: active
+                                       ? (navMa.containsMouse ? studio.palette.selectedHoverBg : studio.palette.selectedBg)
+                                       : (navMa.pressed ? studio.palette.surfaceActive : (navMa.containsMouse ? studio.palette.surfaceHover : studio.palette.surfaceRaised))
+                                border.width: (active || buildingNow) ? 1.5 : 1
+                                border.color: buildingNow
+                                              ? studio.palette.ragRed
+                                              : (active ? studio.palette.selectedBorder : studio.palette.border)
+                                Behavior on color { ColorAnimation { duration: DesignTokens.animFast } }
+
+                                RowLayout {
+                                    id: thumbRow
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 7; anchors.rightMargin: 7
+                                    spacing: 5
+
+                                    Rectangle {
+                                        visible: parent.parent.buildingNow
+                                        width: 6; height: 6; radius: 3
+                                        color: studio.palette.ragRed
+                                    }
+
+                                    Text {
+                                        text: String(index + 1).padStart(2, "0")
+                                        color: parent.parent.active ? studio.palette.selectedAccent : studio.palette.textMuted
+                                        font.family: studio.monoFont
+                                        font.pixelSize: 10
+                                        font.weight: Font.Bold
+                                    }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 0
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: String((modelData && modelData.title) || ("Slide " + (index + 1)))
+                                            color: parent.parent.parent.active ? studio.palette.selectedText : studio.palette.textSecondary
+                                            font.family: studio.sansFont
+                                            font.pixelSize: 10
+                                            font.weight: parent.parent.parent.active ? Font.DemiBold : Font.Normal
+                                            elide: Text.ElideRight
+                                        }
+                                        Text {
+                                            text: String((modelData && modelData.layout) || "agenda").toUpperCase()
+                                            color: studio.palette.textMuted
+                                            font.family: studio.monoFont
+                                            font.pixelSize: 8
+                                        }
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: navMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: studio.selectSlide(index)
+                                }
+                                ToolTip.visible: navMa.containsMouse
+                                ToolTip.delay: 350
+                                ToolTip.text: "Slide " + (index + 1) + ": " + String((modelData && modelData.title) || "")
+                            }
+                        }
+
+                        StudioButton {
+                            iconName: "chevron-right"
+                            variant: "ghost"
+                            implicitWidth: 24; implicitHeight: 32; iconSize: 13
+                            enabled: studio.selectedSlideIndex + 1 < studio.slidesList.length
+                            tooltipText: "Slide sau"
+                            onClicked: studio.selectSlide(studio.selectedSlideIndex + 1)
+                        }
+                    }
 
                     RowLayout {
                         Layout.fillWidth: true
@@ -887,14 +1258,21 @@ ApplicationWindow {
 
                         Rectangle {
                             width: 7; height: 7; radius: 3.5
-                            color: studio.isAnyAiRunning ? studio.palette.accent : studio.palette.ragGreen
+                            color: studio.isStopping
+                                   ? studio.palette.ragAmber
+                                   : (studio.isAnyAiRunning
+                                      ? studio.palette.accent
+                                      : (studio.liveStageState === "error" ? studio.palette.ragRed : studio.palette.ragGreen))
                         }
 
                         Text {
+                            objectName: "bottomStatusText"
                             Layout.fillWidth: true
-                            text: studio.isAnyAiRunning
-                                  ? (studio.activeAiFeatureLabel + ": " + studio.activeAiStepLabel)
-                                  : studio.statusMessage
+                            text: studio.isStopping
+                                  ? "Đang dừng…"
+                                  : (studio.isAnyAiRunning
+                                     ? (studio.activeAiFeatureLabel + ": " + studio.activeAiStepLabel)
+                                     : studio.statusMessage)
                             color: studio.isAnyAiRunning ? studio.palette.accentFg : studio.palette.textMuted
                             font.family: studio.sansFont
                             font.pixelSize: 11
@@ -910,63 +1288,12 @@ ApplicationWindow {
                             ToolTip.delay: 400
                             ToolTip.text: "Mở Nhật ký AI"
                         }
-                    }
 
-                    RowLayout {
-                        spacing: 4
-
-                        StudioButton {
-                            iconName: "chevron-left"
-                            variant: "ghost"
-                            implicitWidth: 24; implicitHeight: 24; iconSize: 13
-                            enabled: studio.selectedSlideIndex > 0
-                            tooltipText: "Slide trước"
-                            onClicked: studio.selectSlide(studio.selectedSlideIndex - 1)
-                        }
-
-                        Repeater {
-                            model: {
-                                var total = studio.slidesList.length
-                                var maxShow = win.isCompactWindow ? 5 : 8
-                                var start = Math.max(0, Math.min(studio.selectedSlideIndex - Math.floor(maxShow / 2), total - maxShow))
-                                var arr = []
-                                for (var i = start; i < Math.min(total, start + maxShow); i++) arr.push(i)
-                                return arr
-                            }
-                            Rectangle {
-                                width: 26; height: 22; radius: 5
-                                property bool active: modelData === studio.selectedSlideIndex
-                                color: active
-                                       ? (navMa.containsMouse ? studio.palette.selectedHoverBg : studio.palette.selectedBg)
-                                       : (navMa.pressed ? studio.palette.surfaceActive : (navMa.containsMouse ? studio.palette.surfaceHover : studio.palette.surfaceAlt))
-                                border.width: 1
-                                border.color: active ? studio.palette.selectedBorder : studio.palette.border
-                                Behavior on color { ColorAnimation { duration: DesignTokens.animFast } }
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: String(modelData + 1)
-                                    color: active ? studio.palette.selectedAccent : studio.palette.textSecondary
-                                    font.family: studio.monoFont
-                                    font.pixelSize: 10
-                                    font.weight: active ? Font.Bold : Font.Medium
-                                }
-                                MouseArea {
-                                    id: navMa
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: studio.selectSlide(modelData)
-                                }
-                            }
-                        }
-
-                        StudioButton {
-                            iconName: "chevron-right"
-                            variant: "ghost"
-                            implicitWidth: 24; implicitHeight: 24; iconSize: 13
-                            enabled: studio.selectedSlideIndex + 1 < studio.slidesList.length
-                            tooltipText: "Slide sau"
-                            onClicked: studio.selectSlide(studio.selectedSlideIndex + 1)
+                        Text {
+                            text: studio.slidesList.length + " slide"
+                            color: studio.palette.textMuted
+                            font.family: studio.monoFont
+                            font.pixelSize: 10
                         }
                     }
                 }

@@ -191,6 +191,23 @@ def upgrade_slide_to_ir(
         s["chart"]["element_id"] = _stable_id("el_cht", f"{sid}:chart")
     if isinstance(s.get("code_block"), dict) and not s["code_block"].get("element_id"):
         s["code_block"]["element_id"] = _stable_id("el_cod", f"{sid}:code")
+    if isinstance(s.get("diagram"), dict) and not s["diagram"].get("element_id"):
+        s["diagram"]["element_id"] = _stable_id("el_dgm", f"{sid}:diagram")
+    for idx_m, meas in enumerate(s.get("measurements") or []):
+        if isinstance(meas, dict) and not meas.get("element_id"):
+            meas["element_id"] = _stable_id("el_msr", f"{sid}:{idx_m}:{meas.get('name', '')}")
+    for idx_t, tol in enumerate(s.get("tolerances") or []):
+        if isinstance(tol, dict) and not tol.get("element_id"):
+            tol["element_id"] = _stable_id("el_tol", f"{sid}:{idx_t}:{tol.get('feature', '')}")
+    for idx_c, co in enumerate(s.get("callouts") or []):
+        if isinstance(co, dict) and not co.get("element_id"):
+            co["element_id"] = _stable_id("el_cal", f"{sid}:{idx_c}:{co.get('part', '')}")
+    for idx_f, fm in enumerate(s.get("fmea_items") or []):
+        if isinstance(fm, dict) and not fm.get("element_id"):
+            fm["element_id"] = _stable_id("el_fma", f"{sid}:{idx_f}:{fm.get('failure', '')[:30]}")
+    for idx_sg, sg in enumerate(s.get("spec_groups") or []):
+        if isinstance(sg, dict) and not sg.get("element_id"):
+            sg["element_id"] = _stable_id("el_spc", f"{sid}:{idx_sg}:{sg.get('group', '')}")
 
     # Chuẩn hóa citations truy ngược
     raw_cits = s.get("citations")

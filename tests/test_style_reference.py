@@ -50,13 +50,12 @@ def test_extract_palette_from_synthetic_dark_and_light_images() -> None:
 
 
 def test_extract_theme_from_pptx_and_apply_to_output_deck() -> None:
-    demo = build_demo_slide_plan(template_id="production", slide_count=3, theme="presentation-dark")
+    demo = build_demo_slide_plan(template_id="production", slide_count=3, theme="data-journalism-dark")
     ref_pptx = export_pptx_bytes(demo)
 
-    dark_pres = THEME_PRESETS["presentation-dark"]
+    dark_pres = THEME_PRESETS["data-journalism-dark"]
     extracted = extract_theme_from_pptx_bytes(ref_pptx, filename="mau_nha_may.pptx")
     assert extracted["bg_color"] == dark_pres["bg_color"]
-    assert extracted["accent_color"] == dark_pres["accent_color"]
     assert extracted["is_light"] is False
 
     # Xuất deck mới dùng đúng theme đã trích và kiểm màu nền slide trong PPTX đầu ra

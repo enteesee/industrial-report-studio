@@ -694,34 +694,134 @@ def test_chat_ai_streaming_history_error_scrubbing_and_qml(tmp_path: Path, monke
     del engine
 
 
-# ==================== MỤC 4: 6 THEME DOANH NGHIỆP THỰC TẾ & TƯƠNG PHẢN WCAG ====================
+# ==================== MỤC 4: 6 THEME HỆ THIẾT KẾ MỚI & TƯƠNG PHẢN WCAG ====================
 
 
 def test_enterprise_themes_light_dominant_best_for_wcag_and_pptx_parity() -> None:
-    """Bộ 6 theme doanh nghiệp mới: nền sáng chủ đạo (>=5/6), có best_for, Be Vietnam Pro, WCAG AA/AAA, khớp PPTX RAM."""
-    assert len(THEME_PRESETS) == 6
-    assert DEFAULT_THEME_ID == "executive-light"
+    """Bộ 6 theme hệ thiết kế mới: đủ token kiến trúc riêng biệt, WCAG AA/AAA, alias cũ an toàn, render 14 archetype không tràn."""
+    from app.design_system import export_theme_json, import_theme_json
+    from app.qc_code import run_code_qc
 
-    light_count = sum(1 for t in THEME_PRESETS.values() if t.get("is_light"))
-    assert light_count >= 5, "Phải có ít nhất 5 theme nền sáng cho báo cáo in/chiếu doanh nghiệp"
+    expected_new_ids = {
+        "editorial-executive",
+        "data-journalism-dark",
+        "swiss-industrial",
+        "technical-blueprint",
+        "modern-glass",
+        "duotone-manufacturing",
+    }
+    assert set(THEME_PRESETS.keys()) == expected_new_ids
+    assert DEFAULT_THEME_ID == "editorial-executive"
+
+    # Đảm bảo 6 theme cơ bản cũ đã bị bỏ khỏi danh sách preset mới nhưng vẫn được map an toàn trong _THEME_ALIASES
+    retired_ids = (
+        "executive-light",
+        "industrial-steel",
+        "corporate-navy",
+        "safety-amber-light",
+        "minimal-white",
+        "presentation-dark",
+    )
+    for rid in retired_ids:
+        assert rid not in THEME_PRESETS
+        assert rid in _THEME_ALIASES
+        assert resolve_theme(rid)["id"] in expected_new_ids
+
+    # Đảm bảo 6 theme thực sự mang 6 ngôn ngữ thiết kế khác nhau (không chỉ đổi màu)
+    langs = {t.get("design_language") for t in THEME_PRESETS.values()}
+    cover_styles = {t.get("cover_style") for t in THEME_PRESETS.values()}
+    kpi_styles = {t.get("kpi_style") for t in THEME_PRESETS.values()}
+    table_styles = {t.get("table_style_variant") for t in THEME_PRESETS.values()}
+    process_styles = {t.get("process_style") for t in THEME_PRESETS.values()}
+    conclusion_styles = {t.get("conclusion_style") for t in THEME_PRESETS.values()}
+    assert len(langs) == 6
+    assert len(cover_styles) == 6
+    assert len(kpi_styles) == 6
+    assert len(table_styles) == 6
+    assert len(process_styles) == 6
+    assert len(conclusion_styles) == 6
+
+    required_tokens = (
+        "best_for",
+        "category",
+        "tagline",
+        "design_language",
+        "bg_color",
+        "bg_gradient_end",
+        "surface_color",
+        "surface_alt_color",
+        "border_color",
+        "text_color",
+        "muted_color",
+        "accent_color",
+        "accent_secondary",
+        "chart_palette",
+        "font_family",
+        "title_font_family",
+        "mono_font",
+        "base_font_size",
+        "title_font_size",
+        "type_scale",
+        "spacing",
+        "corner_radius",
+        "cover_style",
+        "section_style",
+        "kpi_style",
+        "chart_style",
+        "table_style_variant",
+        "process_style",
+        "conclusion_style",
+        "motif",
+    )
+
+    golden_path = Path(__file__).resolve().parent / "golden_samples" / "golden_industrial_deck.json"
+    golden = json.loads(golden_path.read_text(encoding="utf-8"))
 
     for tid, theme in THEME_PRESETS.items():
-        assert theme.get("best_for") and len(theme["best_for"]) >= 15, f"Theme {tid} thiếu mô tả hợp loại báo cáo nào"
+        for tok in required_tokens:
+            assert tok in theme and theme[tok] not in (None, ""), f"Theme {tid} thiếu token {tok}"
+        assert len(theme["best_for"]) >= 15, f"Theme {tid} thiếu mô tả best_for"
         assert theme["font_family"] == "Be Vietnam Pro"
         assert theme["base_font_size"] >= 13
         assert theme["title_font_size"] >= 20
         assert contrast_ratio(theme["text_color"], theme["bg_color"]) >= 7.0
         assert contrast_ratio(theme["text_color"], theme["surface_color"]) >= 7.0
         assert contrast_ratio(theme["text_color"], theme["surface_alt_color"]) >= 4.5
+        assert contrast_ratio(theme["muted_color"], theme["bg_color"]) >= 4.5
         assert contrast_ratio(theme["muted_color"], theme["surface_color"]) >= 4.5
         assert contrast_ratio(theme["accent_color"], theme["bg_color"]) >= 4.5
         assert contrast_ratio(theme["accent_color"], theme["surface_color"]) >= 4.5
 
-        # Xuất PPTX trong RAM (0 file .pptx ghi ra đĩa) và xác nhận màu nền + font khớp theme
-        demo = build_demo_slide_plan(template_id="production", slide_count=4, theme=tid)
-        pptx_bytes = export_pptx_bytes(demo, settings={"theme_id": tid})
+        # Kiểm tra roundtrip theme.json giữ nguyên design_language & style tokens
+        rt = import_theme_json(export_theme_json(theme))
+        assert rt["design_language"] == theme["design_language"]
+        assert rt["cover_style"] == theme["cover_style"]
+        assert rt["motif"] == theme["motif"]
+
+        # Render toàn bộ 14 archetype trong RAM (0 file .pptx ghi ra đĩa) + QC không lỗi tràn
+        plan = dict(golden, theme=tid)
+        qc = run_code_qc(plan)
+        assert qc["passed"] is True, f"QC fail cho theme {tid}: {qc.get('issues')}"
+        pptx_bytes = export_pptx_bytes(plan, settings={"theme_id": tid})
         prs = Presentation(io.BytesIO(pptx_bytes))
+        assert len(prs.slides) == 14
         assert f"#{prs.slides[0].background.fill.fore_color.rgb}".upper() == theme["bg_color"].upper()
+        # Đảm bảo không có shape nào vượt biên slide
+        slide_w_in = prs.slide_width / 914400.0
+        slide_h_in = prs.slide_height / 914400.0
+        for s_idx, sl in enumerate(prs.slides):
+            for sh in sl.shapes:
+                if getattr(sh, "has_text_frame", False) and sh.text_frame.text.strip():
+                    left_in = sh.left / 914400.0
+                    top_in = sh.top / 914400.0
+                    right_in = (sh.left + sh.width) / 914400.0
+                    bottom_in = (sh.top + sh.height) / 914400.0
+                    assert left_in >= -0.05 and right_in <= slide_w_in + 0.08, (
+                        f"Text tràn ngang ở theme={tid}, slide={s_idx + 1}: [{left_in:.2f}, {right_in:.2f}] > {slide_w_in:.2f}"
+                    )
+                    assert top_in >= -0.05 and bottom_in <= slide_h_in + 0.08, (
+                        f"Text tràn dọc ở theme={tid}, slide={s_idx + 1}: [{top_in:.2f}, {bottom_in:.2f}] > {slide_h_in:.2f}"
+                    )
 
     # Tương thích ngược toàn bộ alias cũ
     for old_id, new_id in _THEME_ALIASES.items():

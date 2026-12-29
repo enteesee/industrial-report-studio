@@ -25,6 +25,8 @@ Dialog {
     property bool showExtractionDetails: false
     property string lastSyncedBaseUrl: ""
     property string lastSyncedModel: ""
+    property string lastSyncedMaxTokens: "16384"
+    property string lastSyncedTotalBudget: "1000000"
     property string lastSyncedContextWindow: "250000"
     property string lastSyncedReasoningEffort: "medium"
     property string lastSyncedProxyMode: "system"
@@ -69,7 +71,7 @@ Dialog {
             model: modelIn.text,
             cheap_model: cheapModelIn.text,
             temperature: studio.appConfig.temperature || 0.25,
-            max_tokens: parseInt(maxTokensIn.text) || studio.appConfig.max_tokens || 8192,
+            max_tokens: parseInt(maxTokensIn.text) || studio.appConfig.max_tokens || 16384,
             context_window: parseInt(contextWindowIn.text) || studio.appConfig.context_window || 250000,
             reasoning_effort: dlg.reasoningEffortSelected,
             proxy_mode: dlg.proxyModeSelected,
@@ -83,8 +85,11 @@ Dialog {
 
     function syncApiFieldsFromConfig(force) {
         var cfg = studio.appConfig || ({})
+        var bcfg = studio.budgetConfig || ({})
         var cfgBase = cfg.base_url || ""
         var cfgModel = cfg.model || ""
+        var cfgMaxTok = String(cfg.max_tokens || 16384)
+        var cfgTotalBud = String(bcfg.total_budget_tokens !== undefined ? bcfg.total_budget_tokens : 1000000)
         var cfgContextWindow = String(cfg.context_window || 250000)
         var cfgReasoningEffort = String(cfg.reasoning_effort || "medium").toLowerCase()
         var cfgProxyMode = cfg.proxy_mode || "system"
@@ -100,6 +105,14 @@ Dialog {
         if (force || cfgModel !== dlg.lastSyncedModel) {
             modelIn.text = cfgModel || "qwen3.8-flash"
             dlg.lastSyncedModel = cfgModel
+        }
+        if (force || cfgMaxTok !== dlg.lastSyncedMaxTokens) {
+            maxTokensIn.text = cfgMaxTok
+            dlg.lastSyncedMaxTokens = cfgMaxTok
+        }
+        if (force || cfgTotalBud !== dlg.lastSyncedTotalBudget) {
+            budgetCapIn.text = cfgTotalBud
+            dlg.lastSyncedTotalBudget = cfgTotalBud
         }
         if (force || cfgContextWindow !== dlg.lastSyncedContextWindow) {
             contextWindowIn.text = cfgContextWindow
@@ -334,10 +347,94 @@ Dialog {
         Rectangle { Layout.fillWidth: true; height: 1; color: studio.palette.border }
 
         // ==================== TAB 0: KỸ NĂNG .MD ====================
-        RowLayout {
+        ColumnLayout {
             visible: dlg.activeSection === 0
             Layout.fillWidth: true; Layout.fillHeight: true
-            Layout.margins: 14; spacing: 14
+            Layout.margins: 14; spacing: 10
+
+            // Dải chọn nhanh kỹ năng theo chức năng / loại slide
+            Rectangle {
+                id: settingsSkillRoutingBar
+                objectName: "settingsSkillRoutingBar"
+                Layout.fillWidth: true
+                implicitHeight: routeCol.implicitHeight + 14
+                radius: DesignTokens.rMd
+                color: studio.palette.surfaceRaised
+                border.width: 1
+                border.color: studio.palette.border
+
+                ColumnLayout {
+                    id: routeCol
+                    anchors.fill: parent
+                    anchors.margins: 7
+                    spacing: 6
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Text {
+                            text: "Áp dụng theo loại slide / chức năng"
+                            color: studio.palette.text
+                            font.family: studio.sansFont; font.pixelSize: 12; font.weight: Font.DemiBold
+                        }
+                        StudioHelpTip {
+                            title: "Chọn kỹ năng theo chức năng"
+                            text: "Mỗi nhóm bước/loại slide có thể gán 1 kỹ năng cụ thể. Hệ thống áp dụng trực tiếp vào prompt, ghi rõ trong Nhật ký và tự lưu."
+                            iconSize: 12
+                        }
+                        Item { Layout.fillWidth: true }
+                        StudioButton {
+                            text: "Mặc định"
+                            variant: "ghost"
+                            implicitHeight: 24; fontSize: 10; horizontalPadding: 8
+                            tooltipText: "Khôi phục 5 kỹ năng mặc định"
+                            onClicked: studio.resetSkillAssignments()
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 7
+                        Repeater {
+                            model: studio.skillSlots
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: modelData.short_label || modelData.label
+                                    color: studio.palette.textMuted
+                                    font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium
+                                    elide: Text.ElideRight
+                                }
+                                StudioDropdown {
+                                    objectName: "settingsSkillSlot_" + modelData.key
+                                    Layout.fillWidth: true
+                                    compact: true
+                                    popupMinWidth: 220
+                                    model: modelData.options || []
+                                    textRole: "label"
+                                    currentIndex: {
+                                        var opts = modelData.options || []
+                                        for (var i = 0; i < opts.length; i++)
+                                            if (opts[i].id === modelData.selected_skill_id) return i
+                                        return 0
+                                    }
+                                    onActivated: function(idx) {
+                                        var opts = modelData.options || []
+                                        if (idx >= 0 && idx < opts.length)
+                                            studio.setSkillAssignment(modelData.key, opts[idx].id)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true; Layout.fillHeight: true
+                spacing: 14
 
             ColumnLayout {
                 Layout.preferredWidth: 310; Layout.fillHeight: true; spacing: 8
@@ -511,6 +608,7 @@ Dialog {
                         }
                     }
                 }
+            }
             }
         }
 
@@ -1041,8 +1139,8 @@ Dialog {
                         spacing: 6
                         Text { text: "THEME MẶC ĐỊNH"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.DemiBold; font.letterSpacing: 0.9 }
                         StudioHelpTip {
-                            title: "6 Theme chuẩn WCAG AA"
-                            text: "5 theme nền sáng tối ưu in/chiếu + 1 theme tối phòng họp. Rê chuột lên thẻ để xem loại báo cáo phù hợp, bấm để áp dụng."
+                            title: "6 Hệ Thiết Kế chuẩn WCAG AA"
+                            text: "6 ngôn ngữ thị giác khác biệt hoàn toàn (Editorial, Data Journalism, Swiss, Blueprint, Glass, Duotone). Rê chuột lên thẻ để xem loại báo cáo phù hợp, bấm để áp dụng."
                         }
                         Item { Layout.fillWidth: true }
                     }
@@ -1816,10 +1914,12 @@ Dialog {
                     }
                 }
 
-                // Ngân sách Token
+                // Giới hạn Token & Ngân sách tổng
                 Rectangle {
+                    id: tokenBudgetSection
+                    objectName: "tokenBudgetSection"
                     Layout.fillWidth: true
-                    implicitHeight: budCol.implicitHeight + 18
+                    implicitHeight: budCol.implicitHeight + 20
                     radius: DesignTokens.rLg
                     color: studio.palette.surfaceRaised
                     border.width: 1
@@ -1828,35 +1928,87 @@ Dialog {
                     ColumnLayout {
                         id: budCol
                         anchors.fill: parent
-                        anchors.margins: 9
-                        spacing: 7
+                        anchors.margins: 10
+                        spacing: 8
 
                         RowLayout {
+                            Layout.fillWidth: true
                             spacing: 6
-                            Text { text: "Ngân sách Token"; color: studio.palette.text; font.family: studio.sansFont; font.pixelSize: 13; font.weight: Font.DemiBold }
-                            StudioHelpTip { text: "Max output: trần token mỗi lần gọi (mặc định 8192).\nTrần tổng: giới hạn dự án (0 = không giới hạn)."; iconSize: 12 }
+                            Text { text: "Giới hạn Token & Ngân sách"; color: studio.palette.text; font.family: studio.sansFont; font.pixelSize: 13; font.weight: Font.DemiBold }
+                            StudioHelpTip {
+                                title: "Phân biệt 2 mức giới hạn Token"
+                                text: "• Token đầu ra tối đa mỗi lượt gọi (max_tokens): giới hạn cho 1 lần gọi API (gồm suy luận reasoning + nội dung). Mặc định 16.384 cho model reasoning, trần tối đa 65.536.\n• Ngân sách tổng: tổng giới hạn token (đầu vào + đầu ra) cộng dồn cho cả lượt chạy nhiều bước. Mặc định 1.000.000 token (nhập 0 = không giới hạn)."
+                                iconSize: 12
+                                popupWidth: 340
+                            }
+                            Item { Layout.fillWidth: true }
+                            StudioChip {
+                                text: "Trần đầu ra: 65.536"
+                                monospace: true
+                                tone: "neutral"
+                                implicitHeight: 20
+                            }
                         }
 
-                        RowLayout {
-                            Layout.fillWidth: true; spacing: 8
+                        GridLayout {
+                            Layout.fillWidth: true
+                            columns: 2
+                            columnSpacing: 12
+                            rowSpacing: 4
+
+                            RowLayout {
+                                spacing: 4
+                                Text {
+                                    text: "Token đầu ra tối đa mỗi lượt gọi"
+                                    color: studio.palette.textSecondary
+                                    font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium
+                                }
+                                StudioHelpTip {
+                                    text: "Tham số max_tokens gửi lên API cho mỗi lượt gọi (gồm cả token suy luận reasoning). Mặc định 16.384, tối đa 65.536."
+                                    iconSize: 11
+                                }
+                            }
+
+                            RowLayout {
+                                spacing: 4
+                                Text {
+                                    text: "Ngân sách tổng"
+                                    color: studio.palette.textSecondary
+                                    font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium
+                                }
+                                StudioHelpTip {
+                                    text: "Tổng giới hạn token vào + ra cho cả lượt chạy pipeline qua nhiều bước. Mặc định 1.000.000 token (0 = không giới hạn)."
+                                    iconSize: 11
+                                }
+                            }
+
                             StudioTextField {
                                 id: maxTokensIn
                                 objectName: "apiMaxTokensField"
-                                Layout.preferredWidth: 165; monospace: true; fontSize: 11
-                                text: String(studio.appConfig.max_tokens || 8192)
-                                placeholderText: "Max output (8192)"
+                                Layout.fillWidth: true; monospace: true; fontSize: 11
+                                text: String(studio.appConfig.max_tokens || 16384)
+                                placeholderText: "16384 (tối đa 65536)"
                             }
-                            StudioTextField {
-                                id: budgetCapIn; Layout.fillWidth: true; monospace: true; fontSize: 11
-                                text: String(studio.budgetConfig.total_budget_tokens || 0)
-                                placeholderText: "Trần tổng (0 = không giới hạn)"
-                            }
-                            StudioButton {
-                                text: "Lưu"; iconName: "save"; variant: "secondary"; implicitHeight: 34; fontSize: 11; iconSize: 12
-                                onClicked: {
-                                    var mt = parseInt(maxTokensIn.text) || studio.appConfig.max_tokens || 8192
-                                    studio.saveFullApiConfig(dlg.buildApiPayloadJson())
-                                    studio.saveBudgetConfig(JSON.stringify({ total_budget_tokens: parseInt(budgetCapIn.text) || 0, max_output_tokens: mt }))
+
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 8
+                                StudioTextField {
+                                    id: budgetCapIn
+                                    objectName: "apiTotalBudgetField"
+                                    Layout.fillWidth: true; monospace: true; fontSize: 11
+                                    text: String(studio.budgetConfig.total_budget_tokens !== undefined ? studio.budgetConfig.total_budget_tokens : 1000000)
+                                    placeholderText: "1000000 (0 = không giới hạn)"
+                                }
+                                StudioButton {
+                                    objectName: "saveTokenBudgetBtn"
+                                    text: "Lưu"; iconName: "save"; variant: "secondary"; implicitHeight: 34; fontSize: 11; iconSize: 12
+                                    onClicked: {
+                                        var mt = parseInt(maxTokensIn.text) || studio.appConfig.max_tokens || 16384
+                                        var parsedBud = parseInt(budgetCapIn.text)
+                                        var tb = isNaN(parsedBud) ? 1000000 : Math.max(0, parsedBud)
+                                        studio.saveFullApiConfig(dlg.buildApiPayloadJson())
+                                        studio.saveBudgetConfig(JSON.stringify({ total_budget_tokens: tb, max_output_tokens: mt }))
+                                    }
                                 }
                             }
                         }

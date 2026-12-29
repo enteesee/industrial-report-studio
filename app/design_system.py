@@ -92,9 +92,9 @@ ARCHETYPE_MAP: dict[str, dict[str, Any]] = {
     "visual_callout": {
         "layout": "image-caption",
         "label": "Ảnh & Chú thích",
-        "variants": ("image_left_60", "image_left_50"),
+        "variants": ("image_left_60", "image_left_50", "callout_table"),
         "default_variant": "image_left_60",
-        "limits": {"title_chars": 75, "conclusion_chars": 145, "bullets": 5},
+        "limits": {"title_chars": 75, "conclusion_chars": 145, "bullets": 5, "max_callouts": 6},
     },
     "code_guide": {
         "layout": "code",
@@ -117,7 +117,82 @@ ARCHETYPE_MAP: dict[str, dict[str, Any]] = {
         "default_variant": "standard",
         "limits": {"title_chars": 75, "bullets": 8},
     },
+    # ==================== NHÓM ARCHETYPE BÁO CÁO KỸ THUẬT (MỞ RỘNG) ====================
+    "spec_sheet": {
+        "layout": "spec-sheet",
+        "label": "Thông số kỹ thuật (Spec Sheet)",
+        "category": "technical",
+        "variants": ("two_group_grid", "spec_with_limits"),
+        "default_variant": "two_group_grid",
+        "limits": {"title_chars": 75, "conclusion_chars": 145, "max_groups": 3, "max_items_per_group": 6},
+    },
+    "system_diagram": {
+        "layout": "system-diagram",
+        "label": "Sơ đồ hệ thống / Quy trình kỹ thuật",
+        "category": "technical",
+        "variants": ("block_flow", "control_loop"),
+        "default_variant": "block_flow",
+        "limits": {"title_chars": 75, "conclusion_chars": 145, "max_nodes": 6, "max_edges": 8},
+    },
+    "measurement_result": {
+        "layout": "measurement",
+        "label": "Kết quả đo & Biểu đồ dung sai",
+        "category": "technical",
+        "variants": ("tolerance_bars", "cards_and_bars"),
+        "default_variant": "tolerance_bars",
+        "limits": {"title_chars": 75, "conclusion_chars": 145, "max_measurements": 6},
+    },
+    "tolerance_table": {
+        "layout": "tolerance-table",
+        "label": "Bảng đặc tính & Dung sai",
+        "category": "technical",
+        "variants": ("iso_tolerance", "compact_dense"),
+        "default_variant": "iso_tolerance",
+        "limits": {"title_chars": 75, "conclusion_chars": 145, "max_rows": 8},
+    },
+    "fmea_risk": {
+        "layout": "fmea",
+        "label": "Rủi ro & Biện pháp kỹ thuật (FMEA-lite)",
+        "category": "technical",
+        "variants": ("fmea_table", "severity_cards"),
+        "default_variant": "fmea_table",
+        "limits": {"title_chars": 75, "conclusion_chars": 145, "max_items": 6},
+    },
+    "tech_conclusion": {
+        "layout": "tech-conclusion",
+        "label": "Kết luận kỹ thuật & Giới hạn áp dụng",
+        "category": "technical",
+        "variants": ("verdict_3zone", "acceptance_signoff"),
+        "default_variant": "verdict_3zone",
+        "limits": {"title_chars": 75, "conclusion_chars": 145, "max_recommendations": 4, "max_limitations": 4},
+    },
 }
+
+CORE_ARCHETYPE_IDS: tuple[str, ...] = (
+    "cover",
+    "section",
+    "exec_kpi",
+    "split_diag",
+    "data_table",
+    "chart_insight",
+    "process_flow",
+    "timeline_gate",
+    "risk_matrix",
+    "before_after",
+    "visual_callout",
+    "code_guide",
+    "conclusion",
+    "appendix_ref",
+)
+
+TECHNICAL_ARCHETYPE_IDS: tuple[str, ...] = (
+    "spec_sheet",
+    "system_diagram",
+    "measurement_result",
+    "tolerance_table",
+    "fmea_risk",
+    "tech_conclusion",
+)
 
 LAYOUT_TO_ARCHETYPE: dict[str, str] = {
     spec["layout"]: arch_id for arch_id, spec in ARCHETYPE_MAP.items()
@@ -567,16 +642,22 @@ def export_theme_json(theme: Any) -> str:
         "schema": "industrial-report-studio.theme.v2",
         "id": resolved["id"],
         "name": resolved.get("name", resolved["id"]),
+        "category": resolved.get("category", ""),
+        "best_for": resolved.get("best_for", ""),
         "tagline": resolved.get("tagline", ""),
         "is_light": bool(resolved.get("is_light", False)),
+        "design_language": str(resolved.get("design_language") or "editorial"),
         "colors": {
             "bg": resolved["bg_color"],
+            "bg_gradient_end": resolved.get("bg_gradient_end", resolved["bg_color"]),
             "surface": resolved["surface_color"],
             "surface_alt": resolved["surface_alt_color"],
+            "surface_alpha": float(resolved.get("surface_alpha", 1.0)),
             "border": resolved["border_color"],
             "text": resolved["text_color"],
             "muted": resolved["muted_color"],
             "accent": resolved["accent_color"],
+            "accent_secondary": resolved.get("accent_secondary", resolved["accent_color"]),
             "chart_palette": list(resolved.get("chart_palette") or []),
         },
         "typography": {
@@ -585,14 +666,26 @@ def export_theme_json(theme: Any) -> str:
             "mono_font": resolved["mono_font"],
             "base_font_size": int(resolved.get("base_font_size", 13)),
             "title_font_size": title_font_size,
+            "type_scale": dict(resolved.get("type_scale") or {}),
         },
         "layout": {
             "corner_radius": corner_radius,
+            "spacing": dict(resolved.get("spacing") or {}),
             "slide_size": str(resolved.get("slide_size") or raw.get("slide_size") or ""),
             "slide_width_inches": resolved.get("slide_width_inches") or raw.get("slide_width_inches"),
             "slide_height_inches": resolved.get("slide_height_inches") or raw.get("slide_height_inches"),
             "footer_position": footer_pos,
             "logo_position": logo_pos,
+        },
+        "styles": {
+            "cover_style": str(resolved.get("cover_style") or ""),
+            "section_style": str(resolved.get("section_style") or ""),
+            "kpi_style": str(resolved.get("kpi_style") or ""),
+            "chart_style": str(resolved.get("chart_style") or ""),
+            "table_style_variant": str(resolved.get("table_style_variant") or ""),
+            "process_style": str(resolved.get("process_style") or ""),
+            "conclusion_style": str(resolved.get("conclusion_style") or ""),
+            "motif": str(resolved.get("motif") or ""),
         },
         "grid": {"columns": 12, "safe_margin_inches": 0.55, "gutter_inches": 0.16},
         "meta": {
@@ -612,6 +705,7 @@ def import_theme_json(raw_json: str) -> dict[str, Any]:
     colors = data.get("colors") if isinstance(data.get("colors"), dict) else {}
     typo = data.get("typography") if isinstance(data.get("typography"), dict) else {}
     layout_cfg = data.get("layout") if isinstance(data.get("layout"), dict) else {}
+    styles_cfg = data.get("styles") if isinstance(data.get("styles"), dict) else {}
     meta_cfg = data.get("meta") if isinstance(data.get("meta"), dict) else {}
 
     def _pick_hex(nested_key: str, flat_key: str, fallback: str) -> str:
@@ -681,15 +775,21 @@ def import_theme_json(raw_json: str) -> dict[str, Any]:
     result: dict[str, Any] = {
         "id": theme_id,
         "name": str(data.get("name") or theme_id).strip(),
+        "category": str(data.get("category") or "").strip(),
+        "best_for": str(data.get("best_for") or "").strip(),
         "tagline": str(data.get("tagline") or "Theme nhập từ theme.json").strip(),
         "is_light": bool(is_light),
+        "design_language": str(data.get("design_language") or ("editorial" if is_light else "data_journalism")).strip(),
         "bg_color": bg,
+        "bg_gradient_end": _pick_hex("bg_gradient_end", "bg_gradient_end", bg),
         "surface_color": _pick_hex("surface", "surface_color", "#FFFFFF" if is_light else "#232A33"),
         "surface_alt_color": _pick_hex("surface_alt", "surface_alt_color", "#E6ECF2" if is_light else "#2B3440"),
+        "surface_alpha": max(0.25, min(1.0, float(colors.get("surface_alpha", data.get("surface_alpha", 1.0)) or 1.0))),
         "border_color": _pick_hex("border", "border_color", "#C2CCD6" if is_light else "#3B4654"),
         "text_color": _pick_hex("text", "text_color", "#1B232C" if is_light else "#E6EDF3"),
         "muted_color": _pick_hex("muted", "muted_color", "#52606F" if is_light else "#9BA7B4"),
         "accent_color": accent,
+        "accent_secondary": _pick_hex("accent_secondary", "accent_secondary", clean_palette[1] if len(clean_palette) > 1 else accent),
         "chart_palette": clean_palette,
         "font_family": font_family,
         "title_font_family": title_font_family,
@@ -702,6 +802,27 @@ def import_theme_json(raw_json: str) -> dict[str, Any]:
         "source_kind": str(meta_cfg.get("source_kind") or data.get("source_kind") or "custom"),
         "source_filename": str(meta_cfg.get("source_filename") or data.get("source_filename") or ""),
     }
+    if isinstance(typo.get("type_scale"), dict) and typo["type_scale"]:
+        result["type_scale"] = copy.deepcopy(typo["type_scale"])
+    elif isinstance(data.get("type_scale"), dict) and data["type_scale"]:
+        result["type_scale"] = copy.deepcopy(data["type_scale"])
+    if isinstance(layout_cfg.get("spacing"), dict) and layout_cfg["spacing"]:
+        result["spacing"] = copy.deepcopy(layout_cfg["spacing"])
+    elif isinstance(data.get("spacing"), dict) and data["spacing"]:
+        result["spacing"] = copy.deepcopy(data["spacing"])
+    for skey in (
+        "cover_style",
+        "section_style",
+        "kpi_style",
+        "chart_style",
+        "table_style_variant",
+        "process_style",
+        "conclusion_style",
+        "motif",
+    ):
+        sval = str(styles_cfg.get(skey) or data.get(skey) or "").strip()
+        if sval:
+            result[skey] = sval
 
     slide_size = str(layout_cfg.get("slide_size") or data.get("slide_size") or "").strip()
     if slide_size:

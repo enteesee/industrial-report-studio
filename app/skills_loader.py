@@ -26,6 +26,76 @@ STEP_TO_SKILL_PREFIX = {
     "qa": "05-",
 }
 
+# 5 khe chọn kỹ năng gọn theo loại slide / chức năng trong UI
+SKILL_SLOTS: tuple[dict[str, Any], ...] = (
+    {
+        "key": "planner",
+        "label": "Dàn ý / Bìa",
+        "short_label": "Dàn ý",
+        "slide_types": ("cover", "agenda", "section"),
+        "default_skill_id": "01-ppt-master-workflow",
+        "hint": "Áp dụng cho bước lập dàn ý & slide bìa/mục lục",
+    },
+    {
+        "key": "analyst",
+        "label": "Số liệu / KPI / Biểu đồ",
+        "short_label": "Số liệu",
+        "slide_types": ("kpi", "chart", "table", "measurement", "tolerance-table"),
+        "default_skill_id": "02-data-analysis",
+        "hint": "Áp dụng cho phân tích số liệu & slide KPI, biểu đồ, bảng, đo kiểm",
+    },
+    {
+        "key": "writer",
+        "label": "Nội dung / Kỹ thuật",
+        "short_label": "Nội dung",
+        "slide_types": (
+            "two-col",
+            "comparison",
+            "process",
+            "timeline",
+            "risk-action",
+            "conclusion",
+            "code",
+            "spec-sheet",
+            "system-diagram",
+            "callout",
+            "fmea",
+            "tech-conclusion",
+            "appendix",
+        ),
+        "default_skill_id": "03-industrial-report-writing",
+        "hint": "Áp dụng cho biên tập nội dung, quy trình, kỹ thuật, rủi ro & kết luận",
+    },
+    {
+        "key": "designer",
+        "label": "Thiết kế / Bố cục",
+        "short_label": "Thiết kế",
+        "slide_types": ("all",),
+        "default_skill_id": "04-presentation-design",
+        "hint": "Áp dụng khi dựng JSON Slide IR & bố cục trực quan cho mọi slide",
+    },
+    {
+        "key": "qa",
+        "label": "Kiểm định QC",
+        "short_label": "QC",
+        "slide_types": ("qa",),
+        "default_skill_id": "05-qc-review",
+        "hint": "Áp dụng cho bước kiểm định & rà soát chất lượng slide",
+    },
+)
+
+DEFAULT_SKILL_ASSIGNMENTS: dict[str, str] = {
+    slot["key"]: str(slot["default_skill_id"]) for slot in SKILL_SLOTS
+}
+
+SKILL_SHORT_LABELS: dict[str, str] = {
+    "01-ppt-master-workflow": "01 · Dàn ý & Storytelling",
+    "02-data-analysis": "02 · Phân tích KPI & Dữ liệu",
+    "03-industrial-report-writing": "03 · Biên tập Điều hành & Kỹ thuật",
+    "04-presentation-design": "04 · Thiết kế Slide IR & Bố cục",
+    "05-qc-review": "05 · Kiểm định QC & Rubric",
+}
+
 ALL_SKILL_STEPS = ("planner", "analyst", "writer", "designer", "qa", "translate", "style", "all")
 ALL_SKILL_MODES = ("create_from_text", "create_from_files", "edit_pptx", "translate_pptx", "all")
 
@@ -392,14 +462,41 @@ def get_skill_for_step(
     *,
     user_skills_dir: Optional[Path] = None,
     mode: str = "all",
+    skill_assignments: Optional[dict[str, str]] = None,
 ) -> SkillInfo:
     """
     Lấy skill cho một bước trong pipeline (progressive disclosure: chỉ nạp thân skill của bước đang chạy).
-    Nếu có skill user bổ sung bật cho cùng bước/chế độ, tự động ghép theo thứ tự ưu tiên.
+    Ưu tiên lựa chọn người dùng trong `skill_assignments[step]`; nếu có skill user bổ sung bật cho cùng bước/chế độ,
+    tự động ghép theo thứ tự ưu tiên.
     """
     step_low = step.lower()
     prefix = STEP_TO_SKILL_PREFIX.get(step_low)
     all_skills = list_skills(skills_dir=skills_dir, user_skills_dir=user_skills_dir)
+    by_id = {sk.id: sk for sk in all_skills}
+
+    # 1. Nếu người dùng chọn tường minh 1 kỹ năng cho khe bước này -> áp dụng thật vào prompt!
+    assigned_id = ""
+    if isinstance(skill_assignments, dict):
+        assigned_id = str(skill_assignments.get(step_low) or "").strip()
+
+    if assigned_id and assigned_id != "auto" and assigned_id in by_id:
+        chosen = by_id[assigned_id]
+        # Với bước xuất JSON bắt buộc (designer/qa), nếu người dùng chọn kỹ năng khác (vd 02-data-analysis),
+        # đặt kỹ năng người dùng chọn lên đầu ưu tiên và giữ lại khung schema JSON lõi của bước để không vỡ output.
+        default_id = DEFAULT_SKILL_ASSIGNMENTS.get(step_low, "")
+        if step_low in ("designer", "qa") and assigned_id != default_id and default_id in by_id:
+            schema_sk = by_id[default_id]
+            combined = (
+                f"<!-- Kỹ năng ưu tiên do người dùng chọn: {chosen.name} ({chosen.filename}) -->\n"
+                f"{chosen.content}\n\n---\n\n"
+                f"<!-- Chuẩn đầu ra JSON bắt buộc ({schema_sk.filename}) -->\n"
+                f"{schema_sk.content}"
+            )
+            merged = copy.deepcopy(chosen)
+            merged.content = combined
+            merged.estimated_tokens = estimate_tokens_heuristic(combined)
+            return merged
+        return copy.deepcopy(chosen)
 
     matched: list[SkillInfo] = []
     for sk in all_skills:
@@ -432,6 +529,131 @@ def get_skill_for_step(
     merged.content = combined_body
     merged.estimated_tokens = estimate_tokens_heuristic(combined_body)
     return merged
+
+
+def get_skill_display_label(skill_id: str, skills: Optional[list[SkillInfo]] = None) -> str:
+    """Tên ngắn gọn tiếng Việt của kỹ năng để hiện gọn trên UI và Nhật ký."""
+    sid = str(skill_id or "").strip()
+    if sid in SKILL_SHORT_LABELS:
+        return SKILL_SHORT_LABELS[sid]
+    if skills:
+        for sk in skills:
+            if sk.id == sid:
+                return sk.name or sk.filename
+    return sid or "Tự động"
+
+
+def resolve_slot_for_layout(layout: str) -> str:
+    """Ánh xạ layout slide về khe chức năng tương ứng (planner | analyst | writer)."""
+    low = str(layout or "agenda").strip().lower()
+    for slot in SKILL_SLOTS:
+        key = str(slot["key"])
+        if key in ("planner", "analyst", "writer") and low in slot["slide_types"]:
+            return key
+    return "writer"
+
+
+def resolve_skills_for_slide(
+    layout: str,
+    *,
+    skill_assignments: Optional[dict[str, str]] = None,
+    skills_dir: Optional[Path] = None,
+    user_skills_dir: Optional[Path] = None,
+) -> dict[str, Any]:
+    """Xác định kỹ năng đang áp dụng cho một slide cụ thể (dùng cho prompt Designer & Log từng slide)."""
+    all_skills = list_skills(skills_dir=skills_dir, user_skills_dir=user_skills_dir)
+    slot_key = resolve_slot_for_layout(layout)
+    assign = dict(DEFAULT_SKILL_ASSIGNMENTS)
+    if isinstance(skill_assignments, dict):
+        for k, v in skill_assignments.items():
+            if k in assign and str(v or "").strip() and str(v).strip() != "auto":
+                assign[k] = str(v).strip()
+
+    content_skill_id = assign.get(slot_key, DEFAULT_SKILL_ASSIGNMENTS[slot_key])
+    design_skill_id = assign.get("designer", DEFAULT_SKILL_ASSIGNMENTS["designer"])
+    content_label = get_skill_display_label(content_skill_id, all_skills)
+    design_label = get_skill_display_label(design_skill_id, all_skills)
+    if content_skill_id == design_skill_id:
+        combined_label = content_label
+    else:
+        combined_label = f"{content_label} + {design_label}"
+    return {
+        "slot_key": slot_key,
+        "content_skill_id": content_skill_id,
+        "design_skill_id": design_skill_id,
+        "content_skill_label": content_label,
+        "design_skill_label": design_label,
+        "display_label": combined_label,
+    }
+
+
+def build_slide_type_skill_guidance(
+    skill_assignments: Optional[dict[str, str]] = None,
+    *,
+    skills_dir: Optional[Path] = None,
+    user_skills_dir: Optional[Path] = None,
+) -> str:
+    """Tạo khối chỉ dẫn ngắn gọn (ít token) ánh xạ kỹ năng theo loại slide để đưa thật vào prompt Designer."""
+    all_skills = list_skills(skills_dir=skills_dir, user_skills_dir=user_skills_dir)
+    by_id = {sk.id: sk for sk in all_skills}
+    assign = dict(DEFAULT_SKILL_ASSIGNMENTS)
+    if isinstance(skill_assignments, dict):
+        for k, v in skill_assignments.items():
+            if k in assign and str(v or "").strip() and str(v).strip() != "auto":
+                assign[k] = str(v).strip()
+
+    lines = ["=== KỸ NĂNG ÁP DỤNG THEO LOẠI SLIDE / CHỨC NĂNG (NGƯỜI DÙNG CHỌN) ==="]
+    for slot in SKILL_SLOTS:
+        key = str(slot["key"])
+        sid = assign.get(key, str(slot["default_skill_id"]))
+        sk = by_id.get(sid)
+        sk_name = get_skill_display_label(sid, all_skills)
+        sk_desc = (sk.description if sk else "")[:140]
+        lines.append(f"- {slot['label']} → [{sk_name}] ({sid}): {sk_desc}")
+    return "\n".join(lines)
+
+
+def list_skill_slots_with_selection(
+    skill_assignments: Optional[dict[str, str]] = None,
+    *,
+    skills_dir: Optional[Path] = None,
+    user_skills_dir: Optional[Path] = None,
+) -> list[dict[str, Any]]:
+    """Trả về 5 khe chọn kỹ năng kèm kỹ năng đang chọn & danh sách lựa chọn gọn cho UI."""
+    all_skills = list_skills(skills_dir=skills_dir, user_skills_dir=user_skills_dir)
+    options = [
+        {
+            "id": sk.id,
+            "label": get_skill_display_label(sk.id, all_skills),
+            "name": sk.name,
+            "filename": sk.filename,
+            "enabled": sk.enabled,
+        }
+        for sk in all_skills
+    ]
+    assign = dict(DEFAULT_SKILL_ASSIGNMENTS)
+    if isinstance(skill_assignments, dict):
+        for k, v in skill_assignments.items():
+            if k in assign and str(v or "").strip() and str(v).strip() != "auto":
+                assign[k] = str(v).strip()
+
+    result: list[dict[str, Any]] = []
+    for slot in SKILL_SLOTS:
+        key = str(slot["key"])
+        sel_id = assign.get(key, str(slot["default_skill_id"]))
+        result.append(
+            {
+                "key": key,
+                "label": str(slot["label"]),
+                "short_label": str(slot["short_label"]),
+                "hint": str(slot["hint"]),
+                "selected_skill_id": sel_id,
+                "selected_skill_label": get_skill_display_label(sel_id, all_skills),
+                "default_skill_id": str(slot["default_skill_id"]),
+                "options": options,
+            }
+        )
+    return result
 
 
 def _safe_skill_filename(name: str) -> str:
@@ -584,3 +806,15 @@ def set_skill_priority(
     state = _load_state(user_skills_dir)
     state.setdefault(skill_id, {})["priority"] = max(1, min(999, int(priority)))
     _save_state(state, user_skills_dir)
+
+
+def is_step_skill_disabled(step: str, *, skills_dir=None, user_skills_dir=None, skill_assignments=None) -> bool:
+    """True khi kỹ năng được gán cho bước đang tắt (user chủ động tắt bước)."""
+    step_low = str(step or "").strip().lower()
+    assigned = str((skill_assignments or {}).get(step_low) or DEFAULT_SKILL_ASSIGNMENTS.get(step_low) or "").strip()
+    if not assigned:
+        return False
+    for sk in list_skills(skills_dir, user_skills_dir=user_skills_dir):
+        if sk.id == assigned:
+            return not sk.enabled
+    return False

@@ -15,8 +15,9 @@ from urllib.parse import quote, unquote, urlsplit, urlunsplit
 DEFAULT_BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 DEFAULT_MODEL = "qwen3.8-flash"
 DEFAULT_TEMPERATURE = 0.25
-DEFAULT_MAX_TOKENS = 8192
+DEFAULT_MAX_TOKENS = 16384
 MAX_OUTPUT_TOKENS = 65536
+DEFAULT_TOTAL_BUDGET_TOKENS = 1_000_000
 DEFAULT_CONTEXT_WINDOW = 250000
 MIN_CONTEXT_WINDOW = 4096
 MAX_CONTEXT_WINDOW = 2_000_000
@@ -370,6 +371,8 @@ class AppConfig:
     ui_theme: str = DEFAULT_UI_THEME
     budget: dict[str, Any] = field(default_factory=dict)
     default_report_settings: dict[str, Any] = field(default_factory=dict)
+    skill_assignments: dict[str, str] = field(default_factory=dict)
+    prompt_height: int = 42
     extra: dict[str, Any] = field(default_factory=dict)
 
     def to_public_dict(self) -> dict[str, Any]:
@@ -406,6 +409,11 @@ class AppConfig:
             "ui_theme": self.ui_theme,
             "budget": dict(self.budget),
             "default_report_settings": dict(self.default_report_settings),
+            "skill_assignments": dict(self.skill_assignments),
+            "prompt_height": self.prompt_height,
+            "max_output_tokens_ceiling": MAX_OUTPUT_TOKENS,
+            "default_max_tokens": DEFAULT_MAX_TOKENS,
+            "default_total_budget_tokens": DEFAULT_TOTAL_BUDGET_TOKENS,
             "config_path": str(get_config_path()),
             "suggested_models": list(SUGGESTED_MODELS),
             "provider_presets": [dict(p) for p in API_PROVIDER_PRESETS],
@@ -523,6 +531,14 @@ def load_config(config_path: Optional[Path] = None) -> AppConfig:
         if isinstance(data.get("default_report_settings"), dict)
         else {}
     )
+    raw_skills = data.get("skill_assignments")
+    skill_assignments: dict[str, str] = {}
+    if isinstance(raw_skills, dict):
+        for sk_k, sk_v in raw_skills.items():
+            k_clean = str(sk_k or "").strip().lower()
+            v_clean = str(sk_v or "").strip()
+            if k_clean and v_clean:
+                skill_assignments[k_clean] = v_clean
 
     return AppConfig(
         base_url=base_url,
@@ -547,6 +563,8 @@ def load_config(config_path: Optional[Path] = None) -> AppConfig:
         ui_theme=ui_theme,
         budget=budget,
         default_report_settings=default_report_settings,
+        skill_assignments=skill_assignments,
+        prompt_height=max(38, min(240, int(data.get('prompt_height') or 42))),
     )
 
 
@@ -575,6 +593,8 @@ def save_config(
     ui_theme: Optional[str] = None,
     budget: Optional[dict[str, Any]] = None,
     default_report_settings: Optional[dict[str, Any]] = None,
+    skill_assignments: Optional[dict[str, str]] = None,
+    prompt_height: Optional[int] = None,
     config_path: Optional[Path] = None,
 ) -> AppConfig:
     """Lưu cấu hình ra file ngoài repo với quyền chmod 600 (gồm API key, mật khẩu proxy & header phụ)."""
@@ -683,6 +703,14 @@ def save_config(
         if isinstance(default_report_settings, dict)
         else dict(current.default_report_settings)
     )
+    if isinstance(skill_assignments, dict):
+        new_skill_assignments = {
+            str(k).strip().lower(): str(v).strip()
+            for k, v in skill_assignments.items()
+            if str(k).strip() and str(v).strip()
+        }
+    else:
+        new_skill_assignments = dict(current.skill_assignments)
 
     payload = {
         "base_url": new_base,
@@ -706,6 +734,8 @@ def save_config(
         "ui_theme": new_ui_theme,
         "budget": new_budget,
         "default_report_settings": new_settings,
+        "skill_assignments": new_skill_assignments,
+        "prompt_height": max(38, min(240, int(prompt_height))) if prompt_height is not None else current.prompt_height,
     }
 
     path.parent.mkdir(parents=True, exist_ok=True)

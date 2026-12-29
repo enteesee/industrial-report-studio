@@ -2017,6 +2017,8 @@ class OpenAICompatibleClient:
         self.verify_ssl = bool(verify_ssl)
         self._env = env
         self._platform_name = platform_name
+        self._active_clients: set[httpx.AsyncClient] = set()
+        self._active_responses: set[httpx.Response] = set()
 
         try:
             self.extra_headers: dict[str, str] = validate_extra_headers(extra_headers)
@@ -2029,6 +2031,21 @@ class OpenAICompatibleClient:
 
     def _active_base_url(self) -> str:
         return self.resolved_base_url or self.base_url
+
+    async def aclose_active(self) -> None:
+        """Đóng ngay lập tức mọi stream/connection httpx.AsyncClient đang chạy khi người dùng bấm Dừng."""
+        for resp in list(self._active_responses):
+            try:
+                await resp.aclose()
+            except Exception:
+                pass
+        self._active_responses.clear()
+        for cl in list(self._active_clients):
+            try:
+                await cl.aclose()
+            except Exception:
+                pass
+        self._active_clients.clear()
 
     def _ordered_candidates(self) -> list[str]:
         raw = [self.resolved_base_url] + candidate_base_urls(self.base_url)
@@ -2181,9 +2198,13 @@ class OpenAICompatibleClient:
         *,
         accept_sse: bool = False,
         attempts_log: Optional[list[dict[str, Any]]] = None,
+        cancel_event: Optional[Any] = None,
     ) -> tuple[httpx.Response, ProxyResolution, SSLResolution]:
         last_exc: Optional[Exception] = None
         has_body = json_body is not None and method.upper() != "GET"
+
+        if cancel_event is not None and cancel_event.is_set():
+            raise asyncio.CancelledError("Đã dừng yêu cầu AI theo yêu cầu người dùng.")
 
         client_obj, proxy_res, ssl_res = self._build_client(
             url,
@@ -2194,94 +2215,108 @@ class OpenAICompatibleClient:
         net_info = self._network_info(proxy_res, ssl_res)
         safe_url = self._scrub_req_url(url, proxy_res)
 
-        async with client_obj as client:
-            for attempt in range(self.max_retries + 1):
-                try:
-                    if has_body:
-                        response = await client.request(method, url, json=json_body)
-                    else:
-                        response = await client.request(method, url)
-                except httpx.TimeoutException as exc:
-                    last_exc = exc
-                    if attempt < self.max_retries:
-                        await asyncio.sleep(self.backoff_base * (2**attempt))
-                        continue
-                    fail_attempts = list(attempts_log or []) + [
-                        {
-                            "url": safe_url,
-                            "status_code": None,
-                            "code": "TIMEOUT",
-                            "detail": f"Timeout {self.timeout_seconds:.0f}s",
-                        }
-                    ]
-                    raise AIClientError(
-                        code="TIMEOUT",
-                        url=safe_url,
-                        attempts=fail_attempts,
-                        network_info=net_info,
-                        message=f"Hết thời gian chờ phản hồi từ máy chủ AI sau {self.timeout_seconds:.0f}s [{safe_url}].",
-                        hint=(
-                            "Kiểm tra kết nối mạng/VPN công ty, đường đi proxy (thử chuyển Hệ thống / Tắt hoặc cấu hình NO_PROXY), "
-                            "hoặc tăng timeout."
-                        ),
-                        **scrub_kw,
-                    ) from exc
-                except (httpx.RequestError, ssl.SSLError) as exc:
-                    last_exc = exc
-                    is_ssl = _is_ssl_exception(exc)
-                    is_proxy = _is_proxy_exception(exc, proxy_res)
-                    # Lỗi chứng chỉ SSL không tự khỏi khi retry -> dừng sớm để phản hồi nhanh
-                    if not is_ssl and attempt < self.max_retries:
-                        await asyncio.sleep(self.backoff_base * (2**attempt))
-                        continue
-                    safe_err = self._scrub_text(str(exc), proxy_res)
-                    if is_ssl:
-                        code = "SSL_ERROR"
-                        msg = f"Lỗi xác minh chứng chỉ SSL/TLS khi kết nối [{safe_url}]: {safe_err}"
-                        hint = (
-                            "Chứng chỉ SSL của gateway/proxy công ty không nằm trong kho chứng chỉ mặc định của Python/httpx. "
-                            "Xuất chứng chỉ Root CA công ty (.pem/.crt) và chọn ở mục 'Chứng chỉ CA nội bộ'. "
-                            "Chỉ tắt xác minh SSL tạm thời khi cần chẩn đoán."
-                        )
-                    elif is_proxy:
-                        code = "PROXY_ERROR"
-                        proxy_lbl = proxy_res.proxy_display or "proxy đã cấu hình"
-                        msg = f"Không thể kết nối qua {proxy_lbl} tới [{safe_url}]: {safe_err}"
-                        hint = (
-                            "Kiểm tra lại địa chỉ/cổng proxy, tài khoản proxy (nếu yêu cầu xác thực 407), "
-                            "hoặc thêm tên miền gateway nội bộ vào NO_PROXY / chuyển chế độ proxy sang 'Tắt (đi thẳng)'."
-                        )
-                    else:
-                        code = "CONNECTION_ERROR"
-                        msg = f"Không thể kết nối tới máy chủ AI [{safe_url}]: {safe_err}"
-                        hint = (
-                            "Kiểm tra Base URL, kết nối mạng nội bộ/VPN công ty, chế độ Proxy (Hệ thống / Thủ công / Tắt) "
-                            "hoặc tường lửa."
-                        )
-                    fail_attempts = list(attempts_log or []) + [
-                        {"url": safe_url, "status_code": None, "code": code, "detail": safe_err}
-                    ]
-                    raise AIClientError(
-                        code=code,
-                        url=safe_url,
-                        attempts=fail_attempts,
-                        network_info=net_info,
-                        message=msg,
-                        hint=hint,
-                        **scrub_kw,
-                    ) from exc
+        self._active_clients.add(client_obj)
+        try:
+            async with client_obj as client:
+                for attempt in range(self.max_retries + 1):
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise asyncio.CancelledError("Đã dừng yêu cầu AI theo yêu cầu người dùng.")
+                    try:
+                        if has_body:
+                            response = await client.request(method, url, json=json_body)
+                        else:
+                            response = await client.request(method, url)
+                    except asyncio.CancelledError:
+                        raise
+                    except httpx.TimeoutException as exc:
+                        if cancel_event is not None and cancel_event.is_set():
+                            raise asyncio.CancelledError("Đã dừng yêu cầu AI theo yêu cầu người dùng.") from exc
+                        last_exc = exc
+                        if attempt < self.max_retries:
+                            await asyncio.sleep(self.backoff_base * (2**attempt))
+                            continue
+                        fail_attempts = list(attempts_log or []) + [
+                            {
+                                "url": safe_url,
+                                "status_code": None,
+                                "code": "TIMEOUT",
+                                "detail": f"Timeout {self.timeout_seconds:.0f}s",
+                            }
+                        ]
+                        raise AIClientError(
+                            code="TIMEOUT",
+                            url=safe_url,
+                            attempts=fail_attempts,
+                            network_info=net_info,
+                            message=f"Hết thời gian chờ phản hồi từ máy chủ AI sau {self.timeout_seconds:.0f}s [{safe_url}].",
+                            hint=(
+                                "Kiểm tra kết nối mạng/VPN công ty, đường đi proxy (thử chuyển Hệ thống / Tắt hoặc cấu hình NO_PROXY), "
+                                "hoặc tăng timeout."
+                            ),
+                            **scrub_kw,
+                        ) from exc
+                    except (httpx.RequestError, ssl.SSLError, RuntimeError) as exc:
+                        if cancel_event is not None and cancel_event.is_set():
+                            raise asyncio.CancelledError("Đã dừng yêu cầu AI theo yêu cầu người dùng.") from exc
+                        if isinstance(exc, RuntimeError):
+                            raise
+                        last_exc = exc
+                        is_ssl = _is_ssl_exception(exc)
+                        is_proxy = _is_proxy_exception(exc, proxy_res)
+                        # Lỗi chứng chỉ SSL không tự khỏi khi retry -> dừng sớm để phản hồi nhanh
+                        if not is_ssl and attempt < self.max_retries:
+                            await asyncio.sleep(self.backoff_base * (2**attempt))
+                            continue
+                        safe_err = self._scrub_text(str(exc), proxy_res)
+                        if is_ssl:
+                            code = "SSL_ERROR"
+                            msg = f"Lỗi xác minh chứng chỉ SSL/TLS khi kết nối [{safe_url}]: {safe_err}"
+                            hint = (
+                                "Chứng chỉ SSL của gateway/proxy công ty không nằm trong kho chứng chỉ mặc định của Python/httpx. "
+                                "Xuất chứng chỉ Root CA công ty (.pem/.crt) và chọn ở mục 'Chứng chỉ CA nội bộ'. "
+                                "Chỉ tắt xác minh SSL tạm thời khi cần chẩn đoán."
+                            )
+                        elif is_proxy:
+                            code = "PROXY_ERROR"
+                            proxy_lbl = proxy_res.proxy_display or "proxy đã cấu hình"
+                            msg = f"Không thể kết nối qua {proxy_lbl} tới [{safe_url}]: {safe_err}"
+                            hint = (
+                                "Kiểm tra lại địa chỉ/cổng proxy, tài khoản proxy (nếu yêu cầu xác thực 407), "
+                                "hoặc thêm tên miền gateway nội bộ vào NO_PROXY / chuyển chế độ proxy sang 'Tắt (đi thẳng)'."
+                            )
+                        else:
+                            code = "CONNECTION_ERROR"
+                            msg = f"Không thể kết nối tới máy chủ AI [{safe_url}]: {safe_err}"
+                            hint = (
+                                "Kiểm tra Base URL, kết nối mạng nội bộ/VPN công ty, chế độ Proxy (Hệ thống / Thủ công / Tắt) "
+                                "hoặc tường lửa."
+                            )
+                        fail_attempts = list(attempts_log or []) + [
+                            {"url": safe_url, "status_code": None, "code": code, "detail": safe_err}
+                        ]
+                        raise AIClientError(
+                            code=code,
+                            url=safe_url,
+                            attempts=fail_attempts,
+                            network_info=net_info,
+                            message=msg,
+                            hint=hint,
+                            **scrub_kw,
+                        ) from exc
 
-                if response.status_code in (429, 500, 502, 503, 504) and attempt < self.max_retries:
-                    retry_after = response.headers.get("Retry-After")
-                    delay = self.backoff_base * (2**attempt)
-                    if retry_after:
-                        try:
-                            delay = min(5.0, max(delay, float(retry_after)))
-                        except ValueError:
-                            pass
-                    await asyncio.sleep(delay)
-                    continue
-                return response, proxy_res, ssl_res
+                    if response.status_code in (429, 500, 502, 503, 504) and attempt < self.max_retries:
+                        retry_after = response.headers.get("Retry-After")
+                        delay = self.backoff_base * (2**attempt)
+                        if retry_after:
+                            try:
+                                delay = min(5.0, max(delay, float(retry_after)))
+                            except ValueError:
+                                pass
+                        await asyncio.sleep(delay)
+                        continue
+                    return response, proxy_res, ssl_res
+        finally:
+            self._active_clients.discard(client_obj)
 
         raise AIClientError(
             code="UNKNOWN_ERROR",
@@ -2678,7 +2713,7 @@ class OpenAICompatibleClient:
         messages: list[dict[str, Any]],
         model: str,
         temperature: float = 0.25,
-        max_tokens: int = 8192,
+        max_tokens: int = 16384,
         response_format: Optional[dict[str, Any]] = None,
         reasoning_effort: Optional[str] = None,
         stream: bool = False,
@@ -2762,6 +2797,7 @@ class OpenAICompatibleClient:
                     max_tokens=cur_max,
                     response_format=response_format,
                     reasoning_effort=cur_reasoning,
+                    cancel_event=cancel_event,
                 )
 
             total_latency_ms += outcome["latency_ms"]
@@ -2933,6 +2969,7 @@ class OpenAICompatibleClient:
         max_tokens: int,
         response_format: Optional[dict[str, Any]],
         reasoning_effort: Optional[str],
+        cancel_event: Optional[Any] = None,
     ) -> dict[str, Any]:
         """Thực thi 1 lượt gọi non-streaming POST /chat/completions và trích đầy đủ content/reasoning/finish_reason/usage."""
         candidates = self._ordered_candidates()
@@ -2940,6 +2977,8 @@ class OpenAICompatibleClient:
         last_err: Optional[AIClientError] = None
 
         for idx, cand_base in enumerate(candidates):
+            if cancel_event is not None and cancel_event.is_set():
+                raise asyncio.CancelledError("Đã dừng yêu cầu AI theo yêu cầu người dùng.")
             has_more = idx < len(candidates) - 1
             url = f"{cand_base}/chat/completions"
             payload: dict[str, Any] = {
@@ -2959,7 +2998,7 @@ class OpenAICompatibleClient:
             rf_dropped = False
             t0 = time.perf_counter()
             response, proxy_res, ssl_res = await self._request_with_retry(
-                "POST", url, json_body=active_payload, attempts_log=attempts
+                "POST", url, json_body=active_payload, attempts_log=attempts, cancel_event=cancel_event
             )
             scrub_kw = self._scrub_ctx(proxy_res)
             net_info = self._network_info(proxy_res, ssl_res)
@@ -2999,7 +3038,7 @@ class OpenAICompatibleClient:
                 if not changed:
                     break
                 response, proxy_res, ssl_res = await self._request_with_retry(
-                    "POST", url, json_body=active_payload, attempts_log=attempts
+                    "POST", url, json_body=active_payload, attempts_log=attempts, cancel_event=cancel_event
                 )
 
             latency_ms = int((time.perf_counter() - t0) * 1000)
@@ -3180,254 +3219,272 @@ class OpenAICompatibleClient:
         finish_reason = ""
         status_code = 200
 
-        async with client_obj as client:
-            for _param_try in range(4):
-                try:
-                    async with client.stream("POST", url, json=active_payload) as response:
-                        status_code = response.status_code
+        self._active_clients.add(client_obj)
+        try:
+            async with client_obj as client:
+                for _param_try in range(4):
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise asyncio.CancelledError("Đã dừng streaming theo yêu cầu người dùng.")
+                    try:
+                        async with client.stream("POST", url, json=active_payload) as response:
+                            self._active_responses.add(response)
+                            try:
+                                status_code = response.status_code
 
-                        # Xử lý lỗi HTTP / redirect / HTML / 400-422 fallback bằng cách đọc body đầy đủ
-                        ct_low = (response.headers.get("content-type") or "").lower()
-                        is_pre_html = (
-                            _is_redirect_status(status_code)
-                            or status_code == 407
-                            or bool((response.headers.get("proxy-authenticate") or "").strip())
-                            or "text/html" in ct_low
-                            or "application/xhtml" in ct_low
-                        )
+                                # Xử lý lỗi HTTP / redirect / HTML / 400-422 fallback bằng cách đọc body đầy đủ
+                                ct_low = (response.headers.get("content-type") or "").lower()
+                                is_pre_html = (
+                                    _is_redirect_status(status_code)
+                                    or status_code == 407
+                                    or bool((response.headers.get("proxy-authenticate") or "").strip())
+                                    or "text/html" in ct_low
+                                    or "application/xhtml" in ct_low
+                                )
 
-                        if status_code in (400, 422) and not is_pre_html:
-                            await response.aread()
-                            if _should_diagnose_non_json(response):
-                                diag = diagnose_html_or_redirect_response(
-                                    response,
-                                    endpoint="/chat/completions",
-                                    request_url=url,
-                                    **scrub_kw,
-                                )
-                                attempts = [
-                                    {
-                                        "url": safe_url,
-                                        "status_code": status_code,
-                                        "code": diag.error_code,
-                                        "detail": diag.attempt_detail,
-                                    }
-                                ]
-                                raise _build_error_from_diagnosis(
-                                    diag, attempts=attempts, network_info=net_info, **scrub_kw
-                                )
-                            detail = _extract_error_detail(response, **scrub_kw)
-                            changed = False
-                            if (
-                                not stream_opts_fallback
-                                and "stream_options" in active_payload
-                                and _rejects_stream_options(status_code, detail)
-                            ):
-                                active_payload.pop("stream_options", None)
-                                stream_opts_fallback = True
-                                changed = True
-                            if (
-                                not used_fallback
-                                and "max_tokens" in active_payload
-                                and _needs_max_completion_tokens(status_code, detail)
-                            ):
-                                active_payload.pop("max_tokens", None)
-                                active_payload["max_completion_tokens"] = int(max_tokens)
-                                used_fallback = True
-                                changed = True
-                            if (
-                                not reasoning_fallback
-                                and "reasoning_effort" in active_payload
-                                and _rejects_reasoning_effort(status_code, detail)
-                            ):
-                                active_payload.pop("reasoning_effort", None)
-                                reasoning_fallback = True
-                                self.last_reasoning_effort_fallback = True
-                                changed = True
-                            if (
-                                not rf_dropped
-                                and "response_format" in active_payload
-                                and "response_format" in detail.lower()
-                            ):
-                                active_payload.pop("response_format", None)
-                                rf_dropped = True
-                                changed = True
-                            if changed:
-                                continue
-                            summary, server_detail, resp_headers = _extract_error_info(response, **scrub_kw)
-                            attempts = [{"url": safe_url, "status_code": status_code, "detail": summary}]
-                            raise _map_http_error(
-                                status_code,
-                                summary,
-                                "/chat/completions",
-                                model,
-                                url=safe_url,
-                                attempts=attempts,
-                                server_detail=server_detail,
-                                response_headers=resp_headers,
-                                network_info=net_info,
-                                **scrub_kw,
-                            )
+                                if status_code in (400, 422) and not is_pre_html:
+                                    await response.aread()
+                                    if _should_diagnose_non_json(response):
+                                        diag = diagnose_html_or_redirect_response(
+                                            response,
+                                            endpoint="/chat/completions",
+                                            request_url=url,
+                                            **scrub_kw,
+                                        )
+                                        attempts = [
+                                            {
+                                                "url": safe_url,
+                                                "status_code": status_code,
+                                                "code": diag.error_code,
+                                                "detail": diag.attempt_detail,
+                                            }
+                                        ]
+                                        raise _build_error_from_diagnosis(
+                                            diag, attempts=attempts, network_info=net_info, **scrub_kw
+                                        )
+                                    detail = _extract_error_detail(response, **scrub_kw)
+                                    changed = False
+                                    if (
+                                        not stream_opts_fallback
+                                        and "stream_options" in active_payload
+                                        and _rejects_stream_options(status_code, detail)
+                                    ):
+                                        active_payload.pop("stream_options", None)
+                                        stream_opts_fallback = True
+                                        changed = True
+                                    if (
+                                        not used_fallback
+                                        and "max_tokens" in active_payload
+                                        and _needs_max_completion_tokens(status_code, detail)
+                                    ):
+                                        active_payload.pop("max_tokens", None)
+                                        active_payload["max_completion_tokens"] = int(max_tokens)
+                                        used_fallback = True
+                                        changed = True
+                                    if (
+                                        not reasoning_fallback
+                                        and "reasoning_effort" in active_payload
+                                        and _rejects_reasoning_effort(status_code, detail)
+                                    ):
+                                        active_payload.pop("reasoning_effort", None)
+                                        reasoning_fallback = True
+                                        self.last_reasoning_effort_fallback = True
+                                        changed = True
+                                    if (
+                                        not rf_dropped
+                                        and "response_format" in active_payload
+                                        and "response_format" in detail.lower()
+                                    ):
+                                        active_payload.pop("response_format", None)
+                                        rf_dropped = True
+                                        changed = True
+                                    if changed:
+                                        continue
+                                    summary, server_detail, resp_headers = _extract_error_info(response, **scrub_kw)
+                                    attempts = [{"url": safe_url, "status_code": status_code, "detail": summary}]
+                                    raise _map_http_error(
+                                        status_code,
+                                        summary,
+                                        "/chat/completions",
+                                        model,
+                                        url=safe_url,
+                                        attempts=attempts,
+                                        server_detail=server_detail,
+                                        response_headers=resp_headers,
+                                        network_info=net_info,
+                                        **scrub_kw,
+                                    )
 
-                        if is_pre_html or status_code >= 400:
-                            await response.aread()
-                            if _should_diagnose_non_json(response):
-                                diag = diagnose_html_or_redirect_response(
-                                    response,
-                                    endpoint="/chat/completions",
-                                    request_url=url,
-                                    **scrub_kw,
-                                )
-                                attempts = [
-                                    {
-                                        "url": safe_url,
-                                        "status_code": status_code,
-                                        "code": diag.error_code,
-                                        "detail": diag.attempt_detail,
-                                    }
-                                ]
-                                raise _build_error_from_diagnosis(
-                                    diag, attempts=attempts, network_info=net_info, **scrub_kw
-                                )
-                            summary, server_detail, resp_headers = _extract_error_info(response, **scrub_kw)
-                            attempts = [{"url": safe_url, "status_code": status_code, "detail": summary}]
-                            raise _map_http_error(
-                                status_code,
-                                summary,
-                                "/chat/completions",
-                                model,
-                                url=safe_url,
-                                attempts=attempts,
-                                server_detail=server_detail,
-                                response_headers=resp_headers,
-                                network_info=net_info,
-                                **scrub_kw,
-                            )
+                                if is_pre_html or status_code >= 400:
+                                    await response.aread()
+                                    if _should_diagnose_non_json(response):
+                                        diag = diagnose_html_or_redirect_response(
+                                            response,
+                                            endpoint="/chat/completions",
+                                            request_url=url,
+                                            **scrub_kw,
+                                        )
+                                        attempts = [
+                                            {
+                                                "url": safe_url,
+                                                "status_code": status_code,
+                                                "code": diag.error_code,
+                                                "detail": diag.attempt_detail,
+                                            }
+                                        ]
+                                        raise _build_error_from_diagnosis(
+                                            diag, attempts=attempts, network_info=net_info, **scrub_kw
+                                        )
+                                    summary, server_detail, resp_headers = _extract_error_info(response, **scrub_kw)
+                                    attempts = [{"url": safe_url, "status_code": status_code, "detail": summary}]
+                                    raise _map_http_error(
+                                        status_code,
+                                        summary,
+                                        "/chat/completions",
+                                        model,
+                                        url=safe_url,
+                                        attempts=attempts,
+                                        server_detail=server_detail,
+                                        response_headers=resp_headers,
+                                        network_info=net_info,
+                                        **scrub_kw,
+                                    )
 
-                        # Đọc SSE tăng dần theo từng dòng
-                        raw_non_sse_lines: list[str] = []
-                        saw_sse = False
-                        async for line in response.aiter_lines():
-                            if cancel_event is not None and cancel_event.is_set():
-                                raise asyncio.CancelledError("Đã dừng streaming theo yêu cầu người dùng.")
-                            stripped = line.strip()
-                            if not stripped:
-                                continue
-                            if not stripped.startswith("data:"):
-                                if not saw_sse:
-                                    raw_non_sse_lines.append(line)
-                                continue
-                            saw_sse = True
-                            data_str = stripped[5:].strip()
-                            if data_str == "[DONE]":
+                                # Đọc SSE tăng dần theo từng dòng
+                                raw_non_sse_lines: list[str] = []
+                                saw_sse = False
+                                async for line in response.aiter_lines():
+                                    if cancel_event is not None and cancel_event.is_set():
+                                        raise asyncio.CancelledError("Đã dừng streaming theo yêu cầu người dùng.")
+                                    stripped = line.strip()
+                                    if not stripped:
+                                        continue
+                                    if not stripped.startswith("data:"):
+                                        if not saw_sse:
+                                            raw_non_sse_lines.append(line)
+                                        continue
+                                    saw_sse = True
+                                    data_str = stripped[5:].strip()
+                                    if data_str == "[DONE]":
+                                        break
+                                    try:
+                                        chunk = json.loads(data_str)
+                                    except json.JSONDecodeError:
+                                        continue
+                                    if not isinstance(chunk, dict):
+                                        continue
+                                    if chunk.get("model"):
+                                        returned_model = str(chunk["model"])
+                                    if isinstance(chunk.get("usage"), dict):
+                                        raw_usage = chunk["usage"]
+                                    choices = chunk.get("choices")
+                                    if isinstance(choices, list) and choices:
+                                        ch0 = choices[0] if isinstance(choices[0], dict) else {}
+                                        fr_chunk = _extract_finish_reason(ch0)
+                                        if fr_chunk:
+                                            finish_reason = fr_chunk
+                                        delta = ch0.get("delta")
+                                        c_piece, r_piece = _extract_delta_content_and_reasoning(delta)
+                                        if r_piece:
+                                            reasoning_parts.append(r_piece)
+                                            if on_reasoning_chunk is not None:
+                                                try:
+                                                    on_reasoning_chunk(r_piece)
+                                                except Exception:
+                                                    pass
+                                        if c_piece:
+                                            content_parts.append(c_piece)
+                                            if on_chunk is not None:
+                                                try:
+                                                    on_chunk(c_piece)
+                                                except Exception:
+                                                    pass
+
+                                # Nếu server trả 200 HTML/JSON thường không có tiền tố data:
+                                if not saw_sse and raw_non_sse_lines:
+                                    joined_raw = "\n".join(raw_non_sse_lines)
+                                    if is_html_response(response, joined_raw):
+                                        fake_resp = httpx.Response(
+                                            status_code=status_code,
+                                            headers=response.headers,
+                                            text=joined_raw,
+                                            request=response.request,
+                                        )
+                                        diag = diagnose_html_or_redirect_response(
+                                            fake_resp,
+                                            endpoint="/chat/completions",
+                                            request_url=url,
+                                            **scrub_kw,
+                                        )
+                                        attempts = [
+                                            {
+                                                "url": safe_url,
+                                                "status_code": status_code,
+                                                "code": diag.error_code,
+                                                "detail": diag.attempt_detail,
+                                            }
+                                        ]
+                                        raise _build_error_from_diagnosis(
+                                            diag, attempts=attempts, network_info=net_info, **scrub_kw
+                                        )
+                                    # Một số gateway bỏ qua stream=true và trả 1 JSON object chuẩn OpenAI
+                                    try:
+                                        body_obj = json.loads(joined_raw)
+                                        if isinstance(body_obj, dict) and isinstance(body_obj.get("choices"), list) and body_obj["choices"]:
+                                            ch0 = body_obj["choices"][0] if isinstance(body_obj["choices"][0], dict) else {}
+                                            c_txt, r_txt = _extract_message_content_and_reasoning(ch0.get("message"))
+                                            fr_val = _extract_finish_reason(ch0)
+                                            if fr_val:
+                                                finish_reason = fr_val
+                                            if r_txt:
+                                                reasoning_parts.append(r_txt)
+                                            if c_txt:
+                                                content_parts.append(c_txt)
+                                                if on_chunk is not None:
+                                                    try:
+                                                        on_chunk(c_txt)
+                                                    except Exception:
+                                                        pass
+                                            if isinstance(body_obj.get("usage"), dict):
+                                                raw_usage = body_obj["usage"]
+                                            if body_obj.get("model"):
+                                                returned_model = str(body_obj["model"])
+                                    except json.JSONDecodeError:
+                                        pass
                                 break
-                            try:
-                                chunk = json.loads(data_str)
-                            except json.JSONDecodeError:
-                                continue
-                            if not isinstance(chunk, dict):
-                                continue
-                            if chunk.get("model"):
-                                returned_model = str(chunk["model"])
-                            if isinstance(chunk.get("usage"), dict):
-                                raw_usage = chunk["usage"]
-                            choices = chunk.get("choices")
-                            if isinstance(choices, list) and choices:
-                                ch0 = choices[0] if isinstance(choices[0], dict) else {}
-                                fr_chunk = _extract_finish_reason(ch0)
-                                if fr_chunk:
-                                    finish_reason = fr_chunk
-                                delta = ch0.get("delta")
-                                c_piece, r_piece = _extract_delta_content_and_reasoning(delta)
-                                if r_piece:
-                                    reasoning_parts.append(r_piece)
-                                    if on_reasoning_chunk is not None:
-                                        try:
-                                            on_reasoning_chunk(r_piece)
-                                        except Exception:
-                                            pass
-                                if c_piece:
-                                    content_parts.append(c_piece)
-                                    if on_chunk is not None:
-                                        try:
-                                            on_chunk(c_piece)
-                                        except Exception:
-                                            pass
-
-                        # Nếu server trả 200 HTML/JSON thường không có tiền tố data:
-                        if not saw_sse and raw_non_sse_lines:
-                            joined_raw = "\n".join(raw_non_sse_lines)
-                            if is_html_response(response, joined_raw):
-                                fake_resp = httpx.Response(
-                                    status_code=status_code,
-                                    headers=response.headers,
-                                    text=joined_raw,
-                                    request=response.request,
-                                )
-                                diag = diagnose_html_or_redirect_response(
-                                    fake_resp,
-                                    endpoint="/chat/completions",
-                                    request_url=url,
-                                    **scrub_kw,
-                                )
-                                attempts = [
-                                    {
-                                        "url": safe_url,
-                                        "status_code": status_code,
-                                        "code": diag.error_code,
-                                        "detail": diag.attempt_detail,
-                                    }
-                                ]
-                                raise _build_error_from_diagnosis(
-                                    diag, attempts=attempts, network_info=net_info, **scrub_kw
-                                )
-                            # Một số gateway bỏ qua stream=true và trả 1 JSON object chuẩn OpenAI
-                            try:
-                                body_obj = json.loads(joined_raw)
-                                if isinstance(body_obj, dict) and isinstance(body_obj.get("choices"), list) and body_obj["choices"]:
-                                    ch0 = body_obj["choices"][0] if isinstance(body_obj["choices"][0], dict) else {}
-                                    c_txt, r_txt = _extract_message_content_and_reasoning(ch0.get("message"))
-                                    fr_val = _extract_finish_reason(ch0)
-                                    if fr_val:
-                                        finish_reason = fr_val
-                                    if r_txt:
-                                        reasoning_parts.append(r_txt)
-                                    if c_txt:
-                                        content_parts.append(c_txt)
-                                        if on_chunk is not None:
-                                            try:
-                                                on_chunk(c_txt)
-                                            except Exception:
-                                                pass
-                                    if isinstance(body_obj.get("usage"), dict):
-                                        raw_usage = body_obj["usage"]
-                                    if body_obj.get("model"):
-                                        returned_model = str(body_obj["model"])
-                            except json.JSONDecodeError:
-                                pass
-                        break
-                except httpx.TimeoutException as exc:
-                    raise AIClientError(
-                        code="TIMEOUT",
-                        url=safe_url,
-                        network_info=net_info,
-                        message=f"Hết thời gian chờ phản hồi streaming từ máy chủ AI sau {self.timeout_seconds:.0f}s [{safe_url}].",
-                        hint="Kiểm tra kết nối mạng/VPN công ty, proxy hoặc tăng timeout.",
-                        **scrub_kw,
-                    ) from exc
-                except (httpx.RequestError, ssl.SSLError) as exc:
-                    is_ssl = _is_ssl_exception(exc)
-                    is_proxy = _is_proxy_exception(exc, proxy_res)
-                    safe_err = self._scrub_text(str(exc), proxy_res)
-                    code = "SSL_ERROR" if is_ssl else ("PROXY_ERROR" if is_proxy else "CONNECTION_ERROR")
-                    raise AIClientError(
-                        code=code,
-                        url=safe_url,
-                        network_info=net_info,
-                        message=f"Lỗi kết nối streaming tới [{safe_url}]: {safe_err}",
-                        hint="Kiểm tra Base URL, chứng chỉ CA nội bộ hoặc cấu hình proxy.",
-                        **scrub_kw,
-                    ) from exc
+                            finally:
+                                self._active_responses.discard(response)
+                    except asyncio.CancelledError:
+                        raise
+                    except httpx.TimeoutException as exc:
+                        if cancel_event is not None and cancel_event.is_set():
+                            raise asyncio.CancelledError("Đã dừng streaming theo yêu cầu người dùng.") from exc
+                        raise AIClientError(
+                            code="TIMEOUT",
+                            url=safe_url,
+                            network_info=net_info,
+                            message=f"Hết thời gian chờ phản hồi streaming từ máy chủ AI sau {self.timeout_seconds:.0f}s [{safe_url}].",
+                            hint="Kiểm tra kết nối mạng/VPN công ty, proxy hoặc tăng timeout.",
+                            **scrub_kw,
+                        ) from exc
+                    except (httpx.RequestError, ssl.SSLError, RuntimeError) as exc:
+                        if cancel_event is not None and cancel_event.is_set():
+                            raise asyncio.CancelledError("Đã dừng streaming theo yêu cầu người dùng.") from exc
+                        if isinstance(exc, RuntimeError):
+                            raise
+                        is_ssl = _is_ssl_exception(exc)
+                        is_proxy = _is_proxy_exception(exc, proxy_res)
+                        safe_err = self._scrub_text(str(exc), proxy_res)
+                        code = "SSL_ERROR" if is_ssl else ("PROXY_ERROR" if is_proxy else "CONNECTION_ERROR")
+                        raise AIClientError(
+                            code=code,
+                            url=safe_url,
+                            network_info=net_info,
+                            message=f"Lỗi kết nối streaming tới [{safe_url}]: {safe_err}",
+                            hint="Kiểm tra Base URL, chứng chỉ CA nội bộ hoặc cấu hình proxy.",
+                            **scrub_kw,
+                        ) from exc
+        finally:
+            self._active_clients.discard(client_obj)
 
         latency_ms = int((time.perf_counter() - t0) * 1000)
         content = "".join(content_parts)

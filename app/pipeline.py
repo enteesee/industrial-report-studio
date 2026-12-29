@@ -24,7 +24,13 @@ from app.ingest import (
     retrieve_relevant_chunks,
 )
 from app.qc_code import run_code_qc
-from app.skills_loader import get_skill_for_step
+from app.skills_loader import (
+    build_slide_type_skill_guidance,
+    get_skill_display_label,
+    get_skill_for_step,
+    is_step_skill_disabled,
+    resolve_skills_for_slide,
+)
 from app.slide_ir import (
     PERMISSION_LEVELS,
     normalize_locks,
@@ -87,16 +93,24 @@ class PipelineParseError(Exception):
 def extract_json_object(raw_text: str, step: str = "designer") -> dict[str, Any]:
     """
     Parse JSON chịu lỗi: bóc code fence ```json ... ```, cắt chữ thừa xung quanh,
+    hỗ trợ cả JSON array `[ {...}, ... ]` bọc thành `{"slides": ...}`,
     báo lỗi rõ ràng kèm trích đoạn nếu JSON thực sự hỏng.
     """
     text = (raw_text or "").strip()
     if not text:
         raise PipelineParseError(step, f"Bước {step} trả về nội dung rỗng thay vì JSON.")
 
-    try:
-        parsed = json.loads(text)
+    def _coerce(parsed: Any) -> Optional[dict[str, Any]]:
         if isinstance(parsed, dict):
             return parsed
+        if isinstance(parsed, list) and parsed and all(isinstance(x, dict) for x in parsed):
+            return {"slides": parsed}
+        return None
+
+    try:
+        coerced = _coerce(json.loads(text))
+        if coerced is not None:
+            return coerced
     except json.JSONDecodeError:
         pass
 
@@ -104,9 +118,9 @@ def extract_json_object(raw_text: str, step: str = "designer") -> dict[str, Any]
     for block in fence_matches:
         candidate = block.strip()
         try:
-            parsed = json.loads(candidate)
-            if isinstance(parsed, dict):
-                return parsed
+            coerced = _coerce(json.loads(candidate))
+            if coerced is not None:
+                return coerced
         except json.JSONDecodeError:
             continue
 
@@ -115,15 +129,15 @@ def extract_json_object(raw_text: str, step: str = "designer") -> dict[str, Any]
     if first_brace != -1 and last_brace > first_brace:
         candidate = text[first_brace : last_brace + 1]
         try:
-            parsed = json.loads(candidate)
-            if isinstance(parsed, dict):
-                return parsed
+            coerced = _coerce(json.loads(candidate))
+            if coerced is not None:
+                return coerced
         except json.JSONDecodeError:
             cleaned = re.sub(r",\s*([}\]])", r"\1", candidate)
             try:
-                parsed = json.loads(cleaned)
-                if isinstance(parsed, dict):
-                    return parsed
+                coerced = _coerce(json.loads(cleaned))
+                if coerced is not None:
+                    return coerced
             except json.JSONDecodeError as exc:
                 raise PipelineParseError(
                     step,
@@ -131,11 +145,77 @@ def extract_json_object(raw_text: str, step: str = "designer") -> dict[str, Any]
                     raw_snippet=candidate,
                 ) from exc
 
+    first_bracket = text.find("[")
+    last_bracket = text.rfind("]")
+    if first_bracket != -1 and last_bracket > first_bracket:
+        candidate_arr = text[first_bracket : last_bracket + 1]
+        try:
+            coerced = _coerce(json.loads(candidate_arr))
+            if coerced is not None:
+                return coerced
+        except json.JSONDecodeError:
+            pass
+
     raise PipelineParseError(
         step,
         f"Không tìm thấy đối tượng JSON hợp lệ trong phản hồi của bước {step}.",
         raw_snippet=text,
     )
+
+
+def _unwrap_slide_plan_dict(parsed: dict[str, Any]) -> dict[str, Any]:
+    """
+    Bóc lớp vỏ thường gặp từ LLM (vd `{"slide_plan": {"slides": [...]}}`, `{"deck": {...}}`, `{"pages": [...]}`)
+    để không bao giờ làm rớt danh sách slide hợp lệ.
+    """
+    if not isinstance(parsed, dict):
+        return {}
+    if isinstance(parsed.get("slides"), list) and len(parsed["slides"]) > 0:
+        return parsed
+    for alt_key in ("pages", "items", "cards", "slide_list"):
+        val = parsed.get(alt_key)
+        if isinstance(val, list) and val and any(isinstance(x, dict) for x in val):
+            out = dict(parsed)
+            out["slides"] = val
+            return out
+    for wrap_key in ("slide_plan", "revised_slide_plan", "deck", "presentation", "report", "data", "result"):
+        nested = parsed.get(wrap_key)
+        if isinstance(nested, dict):
+            unwrapped = _unwrap_slide_plan_dict(nested)
+            if isinstance(unwrapped.get("slides"), list) and len(unwrapped["slides"]) > 0:
+                merged = dict(unwrapped)
+                for meta_k in ("title", "subtitle", "theme"):
+                    if not merged.get(meta_k) and parsed.get(meta_k):
+                        merged[meta_k] = parsed[meta_k]
+                return merged
+    return parsed
+
+
+def _summarize_slide_for_live_log(slide: dict[str, Any], idx: int, total: int) -> str:
+    """Tạo tóm tắt ngắn gọn nội dung riêng của từng slide cho Live View & Nhật ký AI."""
+    layout = str(slide.get("layout") or "agenda").upper()
+    title = str(slide.get("title") or f"Slide {idx + 1}").strip()
+    detail = str(slide.get("conclusion") or "").strip()
+    if not detail:
+        kpis = slide.get("kpis") or []
+        if kpis and isinstance(kpis[0], dict):
+            detail = ", ".join(
+                f"{k.get('label', 'KPI')}: {k.get('value', '')}{k.get('unit', '')}"
+                for k in kpis[:2]
+                if isinstance(k, dict)
+            )
+    if not detail:
+        bullets = slide.get("bullets") or []
+        if bullets:
+            detail = str(bullets[0]).strip()
+    if not detail and isinstance(slide.get("chart"), dict):
+        detail = str(slide["chart"].get("title") or "Biểu đồ số liệu")
+    if not detail and isinstance(slide.get("table"), dict):
+        detail = f"Bảng {len(slide['table'].get('rows') or [])} dòng"
+    if not detail and (slide.get("steps") or []):
+        detail = f"{len(slide['steps'])} bước quy trình"
+    snippet = f" — {detail[:90]}" if detail else ""
+    return f"Slide {idx + 1}/{total} [{layout}] {title[:64]}{snippet}"
 
 
 def _normalize_rag(val: Any) -> str:
@@ -200,14 +280,16 @@ def normalize_slide(slide: dict[str, Any], index: int = 0) -> dict[str, Any]:
     for i_st, st in enumerate(slide.get("steps") or [], start=1):
         if not isinstance(st, dict):
             continue
-        steps_norm.append(
-            {
-                "step": str(st.get("step") or f"0{i_st}").strip(),
-                "title": str(st.get("title") or f"Bước {i_st}").strip(),
-                "detail": str(st.get("detail") or "").strip(),
-                "rag": _normalize_rag(st.get("rag")),
-            }
-        )
+        st_entry: dict[str, str] = {
+            "step": str(st.get("step") or f"0{i_st}").strip(),
+            "title": str(st.get("title") or f"Bước {i_st}").strip(),
+            "detail": str(st.get("detail") or "").strip(),
+            "rag": _normalize_rag(st.get("rag")),
+        }
+        for extra_k in ("input", "output", "duration", "owner"):
+            if st.get(extra_k):
+                st_entry[extra_k] = str(st[extra_k]).strip()
+        steps_norm.append(st_entry)
 
     milestones_norm: list[dict[str, str]] = []
     for i_ms, ms in enumerate(slide.get("milestones") or [], start=1):
@@ -373,6 +455,158 @@ def normalize_slide(slide: dict[str, Any], index: int = 0) -> dict[str, Any]:
         result["images_count"] = int(slide.get("images_count") or 0)
     if isinstance(slide.get("boxes"), list):
         result["boxes"] = copy.deepcopy(slide["boxes"])
+
+    # Trường dữ liệu cho các archetype kỹ thuật mở rộng (giữ nguyên cấu trúc gọn sạch)
+    if isinstance(slide.get("spec_meta"), dict):
+        result["spec_meta"] = {str(k): str(v).strip() for k, v in slide["spec_meta"].items() if v is not None}
+    if isinstance(slide.get("spec_groups"), list):
+        sg_norm: list[dict[str, Any]] = []
+        for sg in slide["spec_groups"][:3]:
+            if not isinstance(sg, dict):
+                continue
+            items_norm = []
+            for it in (sg.get("items") or [])[:8]:
+                if not isinstance(it, dict):
+                    continue
+                items_norm.append(
+                    {
+                        "name": str(it.get("name") or "").strip(),
+                        "value": str(it.get("value") if it.get("value") is not None else "—").strip(),
+                        "unit": str(it.get("unit") or "").strip(),
+                        "note": str(it.get("note") or it.get("limit") or "").strip(),
+                    }
+                )
+            if items_norm:
+                sg_norm.append({"group": str(sg.get("group") or "Thông số").strip(), "items": items_norm})
+        if sg_norm:
+            result["spec_groups"] = sg_norm
+    if isinstance(slide.get("diagram"), dict):
+        raw_d = slide["diagram"]
+        nodes_norm = []
+        for n_idx, nd in enumerate((raw_d.get("nodes") or [])[:8]):
+            if not isinstance(nd, dict):
+                continue
+            nodes_norm.append(
+                {
+                    "id": str(nd.get("id") or f"N{n_idx + 1}").strip(),
+                    "code": str(nd.get("code") or f"BLK-{n_idx + 1:02d}").strip(),
+                    "label": str(nd.get("label") or f"Khối {n_idx + 1}").strip(),
+                    "sub": str(nd.get("sub") or "").strip(),
+                    "group": str(nd.get("group") or "process").strip().lower(),
+                    "rag": _normalize_rag(nd.get("rag", "green")),
+                    "row": int(nd.get("row", n_idx // 3)),
+                    "col": int(nd.get("col", n_idx % 3)),
+                }
+            )
+        edges_norm = []
+        for ed in (raw_d.get("edges") or [])[:12]:
+            if not isinstance(ed, dict):
+                continue
+            if ed.get("from") and ed.get("to"):
+                edges_norm.append(
+                    {
+                        "from": str(ed["from"]).strip(),
+                        "to": str(ed["to"]).strip(),
+                        "label": str(ed.get("label") or "").strip(),
+                        "signal": str(ed.get("signal") or "signal").strip().lower(),
+                    }
+                )
+        if nodes_norm:
+            result["diagram"] = {
+                "title": str(raw_d.get("title") or "").strip(),
+                "nodes": nodes_norm,
+                "edges": edges_norm,
+            }
+    if isinstance(slide.get("measurements"), list):
+        meas_norm = []
+        for ms in slide["measurements"][:8]:
+            if not isinstance(ms, dict):
+                continue
+            meas_norm.append(
+                {
+                    "name": str(ms.get("name") or "").strip(),
+                    "value": _normalize_float(ms.get("value")),
+                    "unit": str(ms.get("unit") or "").strip(),
+                    "nominal": _normalize_float(ms.get("nominal")) if ms.get("nominal") is not None else None,
+                    "lsl": _normalize_float(ms.get("lsl")) if ms.get("lsl") is not None else 0.0,
+                    "usl": _normalize_float(ms.get("usl")) if ms.get("usl") is not None else 100.0,
+                    "status": str(ms.get("status") or "ĐẠT").strip().upper(),
+                    "rag": _normalize_rag(ms.get("rag", "green")),
+                    "note": str(ms.get("note") or "").strip(),
+                }
+            )
+        if meas_norm:
+            result["measurements"] = meas_norm
+    if isinstance(slide.get("tolerances"), list):
+        tol_norm = []
+        for tl in slide["tolerances"][:10]:
+            if not isinstance(tl, dict):
+                continue
+            tol_norm.append(
+                {
+                    "code": str(tl.get("code") or "").strip(),
+                    "feature": str(tl.get("feature") or "").strip(),
+                    "nominal": str(tl.get("nominal") if tl.get("nominal") is not None else "").strip(),
+                    "lsl": str(tl.get("lsl") if tl.get("lsl") is not None else "").strip(),
+                    "usl": str(tl.get("usl") if tl.get("usl") is not None else "").strip(),
+                    "actual": str(tl.get("actual") if tl.get("actual") is not None else "").strip(),
+                    "deviation": str(tl.get("deviation") if tl.get("deviation") is not None else "").strip(),
+                    "unit": str(tl.get("unit") or "").strip(),
+                    "status": str(tl.get("status") or "ĐẠT").strip().upper(),
+                    "rag": _normalize_rag(tl.get("rag", "green")),
+                }
+            )
+        if tol_norm:
+            result["tolerances"] = tol_norm
+    if isinstance(slide.get("callouts"), list):
+        co_norm = []
+        for idx_c, co in enumerate(slide["callouts"][:8], start=1):
+            if not isinstance(co, dict):
+                continue
+            co_norm.append(
+                {
+                    "num": int(co.get("num", idx_c)),
+                    "x": max(8.0, min(92.0, _normalize_float(co.get("x", 20 + idx_c * 15)))),
+                    "y": max(12.0, min(88.0, _normalize_float(co.get("y", 30 + (idx_c % 2) * 30)))),
+                    "part": str(co.get("part") or f"Cụm {idx_c}").strip(),
+                    "spec": str(co.get("spec") or "").strip(),
+                    "status": str(co.get("status") or "ĐẠT").strip().upper(),
+                    "rag": _normalize_rag(co.get("rag", "green")),
+                }
+            )
+        if co_norm:
+            result["callouts"] = co_norm
+    if isinstance(slide.get("fmea_items"), list):
+        fmea_norm = []
+        for idx_f, fm in enumerate(slide["fmea_items"][:8], start=1):
+            if not isinstance(fm, dict):
+                continue
+            fmea_norm.append(
+                {
+                    "id": str(fm.get("id") or f"FM-{idx_f:02d}").strip(),
+                    "failure": str(fm.get("failure") or "").strip(),
+                    "cause": str(fm.get("cause") or "").strip(),
+                    "severity": str(fm.get("severity") or "").strip(),
+                    "rag": _normalize_rag(fm.get("rag", "amber")),
+                    "mitigation": str(fm.get("mitigation") or "").strip(),
+                    "owner": str(fm.get("owner") or "").strip(),
+                }
+            )
+        if fmea_norm:
+            result["fmea_items"] = fmea_norm
+    if isinstance(slide.get("tech_verdict"), dict):
+        tv = slide["tech_verdict"]
+        result["tech_verdict"] = {
+            "status": str(tv.get("status") or "ĐẠT CHUẨN").strip().upper(),
+            "rag": _normalize_rag(tv.get("rag", "green")),
+            "score_label": str(tv.get("score_label") or "").strip(),
+            "summary": str(tv.get("summary") or "").strip(),
+            "signoff": str(tv.get("signoff") or "").strip(),
+        }
+    if isinstance(slide.get("recommendations"), list):
+        result["recommendations"] = [str(x).strip() for x in slide["recommendations"] if str(x).strip()][:5]
+    if isinstance(slide.get("limitations"), list):
+        result["limitations"] = [str(x).strip() for x in slide["limitations"] if str(x).strip()][:5]
     return result
 
 
@@ -957,7 +1191,7 @@ async def run_pipeline(
     model: str,
     cheap_model: str = "",
     temperature: float = 0.25,
-    max_tokens: int = 8192,
+    max_tokens: int = 16384,
     mode: str = "create_from_text",
     optimization_mode: str = "balanced",
     creativity_level: str = "balanced",
@@ -989,6 +1223,8 @@ async def run_pipeline(
     cache_dir: Optional[Path] = None,
     skills_dir: Optional[Path] = None,
     user_skills_dir: Optional[Path] = None,
+    skill_assignments: Optional[dict[str, str]] = None,
+    slide_progress_delay: float = 0.0,
     cancel_event: Optional[Any] = None,
     emit_cb: Optional[EventCallback] = None,
 ) -> dict[str, Any]:
@@ -1243,23 +1479,53 @@ async def run_pipeline(
                     )
                     continue
 
-        skill = get_skill_for_step(step, skills_dir=skills_dir, user_skills_dir=user_skills_dir, mode=mode)
+        if step != "designer" and is_step_skill_disabled(
+            step, skills_dir=skills_dir, user_skills_dir=user_skills_dir, skill_assignments=skill_assignments
+        ):
+            skip_entry = {"step": step, "label": STEP_LABELS.get(step, step), "status": "skipped",
+                          "message": f"Bỏ qua {STEP_LABELS.get(step, step)} — kỹ năng đang tắt.", "timestamp": _utc_now_iso()}
+            step_logs.append(skip_entry)
+            await _emit(emit_cb, "step_skipped", skip_entry)
+            await _emit(emit_cb, "log", {"step": step, "message": skip_entry["message"]})
+            continue
+        skill = get_skill_for_step(
+            step,
+            skills_dir=skills_dir,
+            user_skills_dir=user_skills_dir,
+            mode=mode,
+            skill_assignments=skill_assignments,
+        )
+        skill_display = get_skill_display_label(skill.id)
         step_label = STEP_LABELS.get(step, step)
+        step_phase = "building" if step in ("designer", "qa") else "analysis"
 
         await _emit(
             emit_cb,
             "step_started",
             {
                 "step": step,
+                "phase": step_phase,
                 "label": step_label,
                 "skill": skill.filename,
+                "skill_id": skill.id,
+                "skill_name": skill_display,
                 "timestamp": _utc_now_iso(),
             },
         )
         await _emit(
             emit_cb,
             "log",
-            {"step": step, "message": f"Bắt đầu {step_label} (skill: {skill.filename})"},
+            {"step": step, "message": f"Bắt đầu {step_label} · Kỹ năng: {skill_display} ({skill.filename})"},
+        )
+        log_ai_event(
+            feature=feature_key,
+            step=step,
+            model=model,
+            status="running",
+            summary=f"Bắt đầu {step_label} · Kỹ năng: {skill_display} ({skill.filename})",
+            api_key=client.api_key,
+            proxy_url=client.proxy_url,
+            extra_headers=client.extra_headers,
         )
 
         target_slides_n = len(selected_indices) if is_edit_mode else int(slide_count or 8)
@@ -1326,10 +1592,17 @@ async def run_pipeline(
                 if outputs.get("writer")
                 else f"=== DÀN Ý ===\n{outputs.get('planner', '')}\n\n=== NGUỒN DỮ LIỆU ===\n{source_block}"
             )
+            skill_routing_note = build_slide_type_skill_guidance(
+                skill_assignments,
+                skills_dir=skills_dir,
+                user_skills_dir=user_skills_dir,
+            )
             user_prompt = (
                 f"{mode_header}\n"
+                f"{skill_routing_note}\n\n"
                 f"{draft_source}\n\n"
-                f"Hãy xuất DUY NHẤT một JSON gọn hợp lệ đúng schema Slide Plan với `theme: \"{resolved_theme['id']}\"`."
+                f"Hãy xuất DUY NHẤT một JSON gọn hợp lệ đúng schema Slide Plan gồm mảng `slides` (không được rỗng, "
+                f"mỗi slide có tiêu đề & nội dung riêng biệt không trùng lặp) với `theme: \"{resolved_theme['id']}\"`."
                 f"{edit_json_note}"
             )
             response_format = {"type": "json_object"}
@@ -1374,21 +1647,43 @@ async def run_pipeline(
             retry_notes.append(str(info.get("message") or ""))
 
         try:
-            res = await client.chat_completion(
-                messages=[
-                    {"role": "system", "content": skill.content},
-                    {"role": "user", "content": user_prompt},
-                ],
-                model=step_model,
-                temperature=step_temp,
-                max_tokens=step_max_tokens,
-                response_format=response_format,
-                stream=use_streaming,
-                on_retry=_on_step_retry,
-                cancel_event=cancel_event,
-                log_feature=feature_key,
-                log_step=step,
-            )
+            if step == "writer" and target_slides_n > 4:
+                # Chống 504: chia writer thành nhóm 3 slide/lượt, checkpoint từng nhóm
+                from app.ai_client import ChatResult as _CR
+                _parts, _usage, _lat, _retries = [], {}, 0, 0
+                _groups = [(i + 1, min(i + 3, target_slides_n)) for i in range(0, target_slides_n, 3)]
+                for _gi, (_a, _b) in enumerate(_groups):
+                    _check_cancel(cancel_event)
+                    await _emit(emit_cb, "log", {"step": step, "message": f"Writer nhóm {_gi+1}/{len(_groups)}: slide {_a}–{_b} (chia nhỏ chống 504)."})
+                    _gres = await client.chat_completion(
+                        messages=[{"role": "system", "content": skill.content},
+                                  {"role": "user", "content": user_prompt + f"\n\nCHỈ soạn slide {_a} đến {_b} trong tổng {target_slides_n} slide. Không soạn slide ngoài phạm vi này."}],
+                        model=step_model, temperature=step_temp,
+                        max_tokens=max(4096, step_max_tokens // len(_groups)),
+                        response_format=response_format, stream=True,
+                        on_retry=_on_step_retry, cancel_event=cancel_event,
+                        log_feature=feature_key, log_step=step)
+                    _parts.append(_gres.content); _lat += _gres.latency_ms; _retries += _gres.retry_count
+                    for _k, _v in (_gres.usage or {}).items():
+                        if isinstance(_v, (int, float)): _usage[_k] = _usage.get(_k, 0) + _v
+                    await _emit(emit_cb, "log", {"step": step, "message": f"Writer xong nhóm {_gi+1}/{len(_groups)} (slide {_a}–{_b}) — đã giữ checkpoint."})
+                res = _CR(content="\n\n".join(_parts), model=step_model, usage=_usage, latency_ms=_lat, retry_count=_retries, used_streaming=True)
+            else:
+                res = await client.chat_completion(
+                    messages=[
+                        {"role": "system", "content": skill.content},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    model=step_model,
+                    temperature=step_temp,
+                    max_tokens=step_max_tokens,
+                    response_format=response_format,
+                    stream=use_streaming,
+                    on_retry=_on_step_retry,
+                    cancel_event=cancel_event,
+                    log_feature=feature_key,
+                    log_step=step,
+                )
         except AIClientError as err:
             log_ai_event(
                 feature=feature_key,
@@ -1428,7 +1723,7 @@ async def run_pipeline(
             finish_reason=res.finish_reason,
             attempt=res.retry_count + 1,
             summary=(
-                f"Hoàn tất {step}"
+                f"Hoàn tất {step} · Kỹ năng: {skill_display}"
                 + (f" (sau {res.retry_count} lần thử lại)" if res.retry_count > 0 else "")
                 + f" — {len(res.content):,} ký tự."
             ),
@@ -1502,7 +1797,7 @@ async def run_pipeline(
                 }
 
         elif step == "designer":
-            parsed_plan = extract_json_object(res.content, step="designer")
+            parsed_plan = _unwrap_slide_plan_dict(extract_json_object(res.content, step="designer"))
             before_plan = copy.deepcopy(slide_plan)
             normalized = normalize_slide_plan(
                 parsed_plan,
@@ -1521,6 +1816,13 @@ async def run_pipeline(
                 )
                 if not norm_locks.get("lock_colors"):
                     normalized["theme"] = resolved_theme
+
+            if not (normalized.get("slides") or []):
+                raise PipelineParseError(
+                    "designer",
+                    "Bước Designer trả về 0 slide hợp lệ (mảng `slides` rỗng hoặc thiếu). Không thể hoàn tất báo cáo khi chưa có slide.",
+                    raw_snippet=res.content[:500],
+                )
 
             if "qa" not in requested_steps:
                 code_qc_report = run_code_qc(
@@ -1626,20 +1928,49 @@ async def run_pipeline(
                 outputs["qa"] = qa_report
                 await _emit(emit_cb, "log", {"step": "code_qc", "message": code_qc_report["summary"]})
 
+            total_built = len(normalized.get("slides") or [])
             for idx, s in enumerate(normalized.get("slides") or []):
                 _check_cancel(cancel_event)
+                slide_sk = resolve_skills_for_slide(
+                    str(s.get("layout") or "agenda"),
+                    skill_assignments=skill_assignments,
+                    skills_dir=skills_dir,
+                    user_skills_dir=user_skills_dir,
+                )
+                slide_summary = _summarize_slide_for_live_log(s, idx, total_built)
                 await _emit(
                     emit_cb,
                     "slide_progress",
                     {
                         "step": "designer",
                         "slide_index": idx,
-                        "total_slides": len(normalized["slides"]),
+                        "total_slides": total_built,
                         "slide": s,
                         "edited": bool(s.get("edited", True)),
+                        "skill_id": slide_sk["content_skill_id"],
+                        "skill_label": slide_sk["display_label"],
+                        "summary": slide_summary,
                     },
                 )
-                await asyncio.sleep(0)
+                await _emit(
+                    emit_cb,
+                    "log",
+                    {
+                        "step": "designer",
+                        "message": f"[LIVE] {slide_summary} · Kỹ năng: {slide_sk['display_label']}",
+                    },
+                )
+                log_ai_event(
+                    feature=feature_key,
+                    step=f"slide_{idx + 1}/{total_built}",
+                    model=res.model,
+                    status="ok",
+                    summary=f"{slide_summary} · Kỹ năng: {slide_sk['display_label']}",
+                    api_key=client.api_key,
+                    proxy_url=client.proxy_url,
+                    extra_headers=client.extra_headers,
+                )
+                await asyncio.sleep(max(0.0, float(slide_progress_delay or 0.0)))
 
             diff_items = compute_plan_diff(before_plan, normalized)
             slide_plan = normalized
@@ -1695,20 +2026,40 @@ async def run_pipeline(
                     if not norm_locks.get("lock_colors"):
                         norm_revised["theme"] = resolved_theme
 
+                total_qa = len(norm_revised.get("slides") or [])
                 for idx, s in enumerate(norm_revised.get("slides") or []):
                     _check_cancel(cancel_event)
+                    slide_sk = resolve_skills_for_slide(
+                        str(s.get("layout") or "agenda"),
+                        skill_assignments=skill_assignments,
+                        skills_dir=skills_dir,
+                        user_skills_dir=user_skills_dir,
+                    )
+                    qa_skill_lbl = f"{skill_display} · {slide_sk['content_skill_label']}"
+                    slide_summary = _summarize_slide_for_live_log(s, idx, total_qa)
                     await _emit(
                         emit_cb,
                         "slide_progress",
                         {
                             "step": "qa",
                             "slide_index": idx,
-                            "total_slides": len(norm_revised["slides"]),
+                            "total_slides": total_qa,
                             "slide": s,
                             "edited": bool(s.get("edited", True)),
+                            "skill_id": skill.id,
+                            "skill_label": qa_skill_lbl,
+                            "summary": slide_summary,
                         },
                     )
-                    await asyncio.sleep(0)
+                    await _emit(
+                        emit_cb,
+                        "log",
+                        {
+                            "step": "qa",
+                            "message": f"[QA] {slide_summary} · Kỹ năng: {qa_skill_lbl}",
+                        },
+                    )
+                    await asyncio.sleep(max(0.0, float(slide_progress_delay or 0.0)))
 
                 slide_plan = norm_revised
                 outputs["slide_plan"] = norm_revised
@@ -1754,6 +2105,14 @@ async def run_pipeline(
                 },
             )
 
+    final_slides = (slide_plan.get("slides") or []) if isinstance(slide_plan, dict) else []
+    if not final_slides:
+        raise PipelineParseError(
+            "pipeline",
+            "Pipeline kết thúc nhưng bộ slide rỗng (0 slide). Không thể báo hoàn tất khi chưa có slide hiển thị.",
+            raw_snippet="",
+        )
+
     final_diff = compute_plan_diff(before_initial_plan, slide_plan) if is_edit_mode else []
     return {
         "ok": True,
@@ -1763,6 +2122,7 @@ async def run_pipeline(
         "creativity_level": crea["id"],
         "user_prompt": combined_user_prompt,
         "token_strategy": token_strategy,
+        "skill_assignments": dict(skill_assignments or {}),
         "selected_slide_indices": selected_indices,
         "chunking": chunk_report.to_dict(include_chunks=False),
         "chunk_cache_hits": chunk_cache_hits,

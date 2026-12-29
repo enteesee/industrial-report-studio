@@ -167,13 +167,50 @@
       "title": "Quy trình phản ứng sự cố Andon 4 bước rút MTTR xuống dưới 32 phút",
       "conclusion": "Phân tuyến rõ SLA từng bước và đặt tủ phụ tùng nhanh giúp giảm 16 phút chờ vật tư ca đêm.",
       "steps": [
-        {"step": "01", "title": "Cảnh báo Andon (<2p)", "detail": "PLC đẩy mã lỗi + chụp thông số rung/nhiệt về màn hình tổ bảo trì.", "rag": "green"},
-        {"step": "02", "title": "Khoanh vùng (<8p)", "detail": "Kiểm tra áp suất dầu, cảm biến phôi & cách ly lô nghi ngờ tại chuyền.", "rag": "amber"},
-        {"step": "03", "title": "Thay cụm nhanh (<15p)", "detail": "Lấy cảm biến/van dự phòng từ tủ nhanh tại xưởng, giảm 18p chờ kho.", "rag": "amber"},
-        {"step": "04", "title": "Xác nhận QA (<7p)", "detail": "Đo kiểm 5 sản phẩm đầu đạt chuẩn Cpk trước khi mở lại tốc độ 100%.", "rag": "green"}
+        {
+          "step": "01",
+          "title": "Cảnh báo Andon (<2p)",
+          "detail": "PLC đẩy mã lỗi + chụp thông số rung/nhiệt về màn hình tổ bảo trì.",
+          "input": "Tín hiệu lỗi PLC",
+          "output": "Ticket Andon + log rung",
+          "duration": "< 2 phút",
+          "owner": "SCADA / Vận hành",
+          "rag": "green"
+        },
+        {
+          "step": "02",
+          "title": "Khoanh vùng (<8p)",
+          "detail": "Kiểm tra áp suất dầu, cảm biến phôi & cách ly lô nghi ngờ tại chuyền.",
+          "input": "Ticket Andon",
+          "output": "Biên bản khoanh vùng",
+          "duration": "< 8 phút",
+          "owner": "Tổ Bảo trì & Trưởng ca",
+          "rag": "amber"
+        },
+        {
+          "step": "03",
+          "title": "Thay cụm nhanh (<15p)",
+          "detail": "Lấy cảm biến/van dự phòng từ tủ nhanh tại xưởng, giảm 18p chờ kho.",
+          "input": "Cụm dự phòng tủ nhanh",
+          "output": "Cụm lắp mới & test khô",
+          "duration": "< 15 phút",
+          "owner": "Kỹ thuật Bảo trì",
+          "rag": "amber"
+        },
+        {
+          "step": "04",
+          "title": "Xác nhận QA (<7p)",
+          "detail": "Đo kiểm 5 sản phẩm đầu đạt chuẩn Cpk trước khi mở lại tốc độ 100%.",
+          "input": "5 mẫu chạy thử",
+          "output": "Lệnh mở chuyền 100%",
+          "duration": "< 7 phút",
+          "owner": "QA Chuyền",
+          "rag": "green"
+        }
       ],
       "bullets": [
-        "Mục tiêu SLA: Tổng thời gian khôi phục MTTR ≤ 32 phút (giảm 33% so với mức 48 phút hiện tại)."
+        "Mục tiêu SLA: Tổng thời gian khôi phục MTTR ≤ 32 phút (giảm 33% so với mức 48 phút hiện tại).",
+        "Kiểm soát chuyển ca: Tủ phụ tùng nhanh tại xưởng duy trì tồn kho tối thiểu 2 bộ cảm biến IP67 & 1 cụm van tỷ lệ."
       ],
       "notes": "Kiểm định layout quy trình 4 bước ngang có SLA định lượng và thanh tóm tắt mục tiêu.",
       "source": "[Nguồn: sop_andon_v2.md · Ban Vận hành · DỮ LIỆU MẪU]"

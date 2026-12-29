@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -30,9 +31,12 @@ from app.ai_log import (
 from app.config import (
     API_PROVIDER_PRESETS,
     DEFAULT_CONTEXT_WINDOW,
+    DEFAULT_MAX_TOKENS,
     DEFAULT_MODEL,
     DEFAULT_REASONING_EFFORT,
+    DEFAULT_TOTAL_BUDGET_TOKENS,
     MAX_CONTEXT_WINDOW,
+    MAX_OUTPUT_TOKENS,
     MIN_CONTEXT_WINDOW,
     PRIVACY_NOTICE,
     SUGGESTED_MODELS,
@@ -99,11 +103,13 @@ from app.settings import (
     save_preset,
 )
 from app.skills_loader import (
+    DEFAULT_SKILL_ASSIGNMENTS,
     delete_skill,
     duplicate_skill,
     export_skill_markdown,
     get_skill_by_id,
     import_skill_files,
+    list_skill_slots_with_selection,
     list_skills_metadata,
     save_skill_edit,
     set_skill_enabled,
@@ -244,16 +250,25 @@ UI_PALETTES: dict[str, dict[str, str]] = {
 }
 
 
-def _url_to_local_path(raw: str) -> str:
-    txt = (raw or "").strip()
+def _url_to_local_path(raw: Any) -> str:
+    """Qt6 FileDialog trả QUrl: dùng QUrl.toLocalFile() (đúng Windows/UNC/%20/tiếng Việt/#)."""
+    if raw is None:
+        return ""
+    if isinstance(raw, QUrl):
+        local = raw.toLocalFile()
+        return local or normalize_local_path(raw.toString())
+    txt = str(raw).strip()
     if not txt:
         return ""
-    norm = normalize_local_path(txt)
-    if norm:
-        return norm
-    if txt.startswith("file://"):
-        return QUrl(txt).toLocalFile()
-    return txt
+    # Phòng trường hợp QUrl bị stringify thành repr: PySide6.QtCore.QUrl('file:///C:/...')
+    m = re.search(r"QUrl\(['\"](file:[^'\"]+)['\"]\)", txt)
+    if m:
+        txt = m.group(1)
+    if txt.lower().startswith("file:"):
+        local = QUrl(txt).toLocalFile()
+        if local:
+            return local
+    return normalize_local_path(txt) or txt
 
 
 MODE_SPECS: dict[str, dict[str, Any]] = {
@@ -349,7 +364,10 @@ class StudioBridge(QObject):
         if self._config.model and self._config.model not in self._available_models:
             self._available_models.insert(0, self._config.model)
 
-        self._budget_cfg = BudgetConfig.from_dict(self._config.budget)
+        raw_budget = dict(self._config.budget or {})
+        if "max_output_tokens" not in raw_budget:
+            raw_budget["max_output_tokens"] = self._config.max_tokens
+        self._budget_cfg = BudgetConfig.from_dict(raw_budget)
         self._mock_transport: Optional[httpx.AsyncBaseTransport] = None
 
         # Trạng thái worker
@@ -380,8 +398,16 @@ class StudioBridge(QObject):
 
         # Live view & Diff Accept/Reject state
         self._is_running: bool = False
+        self._is_stopping: bool = False
+        self._is_chat_stopping: bool = False
         self._current_step: str = ""
         self._current_processing_slide: int = -1
+        self._live_stage_state: str = "idle"  # idle | analysis | building | stopping | stopped | done | error
+        self._live_step_label: str = ""
+        self._live_slide_summary: str = ""
+        self._live_active_skill: str = ""
+        self._pre_run_slide_plan: Optional[dict[str, Any]] = None
+        self._slide_progress_delay: float = 0.02
         self._live_logs: list[dict[str, str]] = []
         self._live_diff: list[dict[str, Any]] = []
         self._pending_before_plan: Optional[dict[str, Any]] = None
@@ -466,7 +492,7 @@ class StudioBridge(QObject):
             name="Báo cáo Sản xuất — Khung mẫu",
             mode="create_from_text",
             template_id="production",
-            theme=default_settings.get("theme_id", "executive-light"),
+            theme=default_settings.get("theme_id", "editorial-executive"),
             slide_plan=demo,
             report_meta={
                 "title": "Báo cáo Hiệu suất Vận hành Xưởng A",
@@ -792,8 +818,23 @@ class StudioBridge(QObject):
 
     @Property("QVariantList", notify=skillsChanged)
     def skillsList(self) -> list[dict[str, Any]]:
-        """Progressive disclosure: chỉ nạp metadata skill (name + description + estimated_tokens)."""
+        """Progressive disclosure: chỉ nạp metadata skill (name + description + token)."""
         return list_skills_metadata()
+
+    @Property("QVariantList", notify=skillsChanged)
+    def skillSlots(self) -> list[dict[str, Any]]:
+        """5 khe chọn kỹ năng gọn theo loại slide / chức năng trong UI."""
+        return list_skill_slots_with_selection(self._config.skill_assignments)
+
+    @Property("QVariantMap", notify=skillsChanged)
+    def skillAssignments(self) -> dict[str, str]:
+        merged = dict(DEFAULT_SKILL_ASSIGNMENTS)
+        merged.update(self._config.skill_assignments or {})
+        return merged
+
+    @Property(int, notify=skillsChanged)
+    def enabledSkillsCount(self) -> int:
+        return sum(1 for sk in list_skills_metadata() if sk.get("enabled", True))
 
     @Property("QVariantList", notify=promptPresetsChanged)
     def promptPresetsList(self) -> list[dict[str, Any]]:
@@ -919,6 +960,10 @@ class StudioBridge(QObject):
     def isRunning(self) -> bool:
         return self._is_running
 
+    @Property(bool, notify=runStateChanged)
+    def isStopping(self) -> bool:
+        return self._is_stopping
+
     @Property(str, notify=runStateChanged)
     def currentStep(self) -> str:
         return self._current_step
@@ -926,6 +971,22 @@ class StudioBridge(QObject):
     @Property(int, notify=runStateChanged)
     def currentProcessingSlide(self) -> int:
         return self._current_processing_slide
+
+    @Property(str, notify=runStateChanged)
+    def liveStageState(self) -> str:
+        return self._live_stage_state
+
+    @Property(str, notify=runStateChanged)
+    def liveStepLabel(self) -> str:
+        return self._live_step_label
+
+    @Property(str, notify=runStateChanged)
+    def liveSlideSummary(self) -> str:
+        return self._live_slide_summary
+
+    @Property(str, notify=runStateChanged)
+    def liveActiveSkill(self) -> str:
+        return self._live_active_skill
 
     @Property("QVariantList", notify=liveDataChanged)
     def liveLogs(self) -> list[dict[str, str]]:
@@ -1041,6 +1102,10 @@ class StudioBridge(QObject):
     @Property(bool, notify=chatChanged)
     def isChatStreaming(self) -> bool:
         return self._is_chat_streaming
+
+    @Property(bool, notify=chatChanged)
+    def isChatStopping(self) -> bool:
+        return self._is_chat_stopping
 
     @Property(str, notify=configChanged)
     def chatEndpointSummary(self) -> str:
@@ -1282,6 +1347,9 @@ class StudioBridge(QObject):
 
         self._last_api_error = {}
         self._last_api_diagnostic = ""
+        if raw.get("max_tokens") is not None:
+            self._budget_cfg.max_output_tokens = self._config.max_tokens
+            self.budgetChanged.emit()
         if self._config.model and self._config.model not in self._available_models:
             self._available_models.insert(0, self._config.model)
         self.configChanged.emit()
@@ -1397,12 +1465,22 @@ class StudioBridge(QObject):
     def saveBudgetConfig(self, budget_json: str) -> None:
         try:
             raw = json.loads(budget_json)
-            self._budget_cfg = BudgetConfig.from_dict(raw)
-            self._config = save_config(budget=self._budget_cfg.to_dict())
+            merged = self._budget_cfg.to_dict()
+            if isinstance(raw, dict):
+                merged.update(raw)
+            self._budget_cfg = BudgetConfig.from_dict(merged)
+            self._config = save_config(
+                max_tokens=self._budget_cfg.max_output_tokens,
+                budget=self._budget_cfg.to_dict(),
+            )
             self.budgetChanged.emit()
             self.configChanged.emit()
             self._recompute_token_estimate()
-            self._set_status("Đã cập nhật trần ngân sách token & đơn giá.")
+            self._set_status(
+                f"Đã lưu cấu hình Token (Đầu ra/lượt: {self._budget_cfg.max_output_tokens:,} · "
+                f"Ngân sách tổng: {self._budget_cfg.total_budget_tokens:,})."
+            )
+            self.toastEmitted.emit("ok", "Đã lưu giới hạn Token & Ngân sách tổng.")
         except Exception as exc:
             self.toastEmitted.emit("error", f"Lỗi lưu ngân sách: {exc}")
 
@@ -1626,7 +1704,7 @@ class StudioBridge(QObject):
             name=clean,
             mode=self.reportMode,
             template_id=self.templateId,
-            theme=default_settings.get("theme_id", "executive-light"),
+            theme=default_settings.get("theme_id", "editorial-executive"),
             slide_plan=demo,
             report_settings=default_settings,
             optimization_mode=self.optimizationMode,
@@ -1729,6 +1807,23 @@ class StudioBridge(QObject):
             self.configChanged.emit()
             self._set_status(f"Mức sáng tạo: {CREATIVITY_LEVELS[level]['label']}.")
 
+    @Property(int, notify=configChanged)
+    def promptHeight(self) -> int:
+        return int(getattr(self._config, "prompt_height", 42) or 42)
+
+    @Slot(int)
+    def setPromptHeight(self, height: int) -> None:
+        h = max(38, min(240, int(height)))
+        if h != self.promptHeight:
+            self._config = save_config(prompt_height=h)
+            self.configChanged.emit()
+
+    @Slot(str)
+    def copyTextToClipboard(self, text: str) -> None:
+        clipboard = QGuiApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(str(text or ""))
+
     @Slot(str)
     def setUserPrompt(self, prompt_text: str) -> None:
         meta = dict(self._project.get("report_meta") or {})
@@ -1743,6 +1838,8 @@ class StudioBridge(QObject):
     @Slot(str)
     def runWithPrompt(self, prompt_text: str) -> None:
         """Chạy tính năng hiện tại với prompt tự do (SPEC 19: trống = chạy mặc định không hỏi lại)."""
+        if self._is_running or self._is_stopping:
+            return
         self.setUserPrompt(prompt_text)
         if self.reportMode == "translate_pptx":
             self.startTranslation()
@@ -2182,10 +2279,63 @@ class StudioBridge(QObject):
             ]
         elif layout == "process":
             new_slide["steps"] = [
-                {"step": "01", "title": "Tiếp nhận", "detail": "Kiểm tra thông số đầu vào", "rag": "green"},
-                {"step": "02", "title": "Xử lý", "detail": "Hiệu chuẩn thiết bị", "rag": "amber"},
-                {"step": "03", "title": "Nghiệm thu", "detail": "Đo kiểm đạt chuẩn", "rag": "green"},
+                {"step": "01", "title": "Tiếp nhận", "detail": "Kiểm tra thông số đầu vào", "input": "Yêu cầu / Tín hiệu", "output": "Phiếu kiểm tra", "duration": "5 phút", "owner": "Vận hành", "rag": "green"},
+                {"step": "02", "title": "Xử lý", "detail": "Hiệu chuẩn thiết bị", "input": "Phiếu kiểm tra", "output": "Thông số hiệu chuẩn", "duration": "15 phút", "owner": "Bảo trì", "rag": "amber"},
+                {"step": "03", "title": "Nghiệm thu", "detail": "Đo kiểm đạt chuẩn", "input": "Mẫu đo thử", "output": "Biên bản QA", "duration": "10 phút", "owner": "QA", "rag": "green"},
             ]
+        elif layout == "spec-sheet":
+            new_slide["spec_meta"] = {"model": "HP-250T-CNC", "standard": "ISO 16092-3", "power": "37 kW · 380V"}
+            new_slide["spec_groups"] = [
+                {
+                    "group": "Cơ khí & Lực ép",
+                    "items": [
+                        {"name": "Lực ép danh định", "value": "2,500", "unit": "kN", "note": "±1.5%"},
+                        {"name": "Hành trình trượt", "value": "600", "unit": "mm", "note": "Thước quang 5µm"},
+                    ],
+                },
+                {
+                    "group": "Thủy lực & Điều khiển",
+                    "items": [
+                        {"name": "Áp suất làm việc", "value": "250", "unit": "bar", "note": "Max 280 bar"},
+                        {"name": "Bộ điều khiển PLC", "value": "S7-1515F", "unit": "", "note": "Chu kỳ PID 2ms"},
+                    ],
+                },
+            ]
+        elif layout == "system-diagram":
+            new_slide["diagram"] = {
+                "title": "Sơ đồ khối điều khiển vòng kín",
+                "nodes": [
+                    {"id": "N1", "code": "PUMP-01", "label": "Trạm bơm", "sub": "250 bar · 37 kW", "group": "power", "rag": "green", "row": 0, "col": 0},
+                    {"id": "N2", "code": "VALVE-02", "label": "Van tỷ lệ", "sub": "4–20 mA", "group": "actuator", "rag": "amber", "row": 0, "col": 1},
+                    {"id": "N3", "code": "CYL-03", "label": "Xi-lanh 250T", "sub": "Hành trình 600mm", "group": "actuator", "rag": "green", "row": 0, "col": 2},
+                ],
+                "edges": [
+                    {"from": "N1", "to": "N2", "label": "250 bar", "signal": "hydraulic"},
+                    {"from": "N2", "to": "N3", "label": "Q(t)", "signal": "hydraulic"},
+                ],
+            }
+        elif layout == "measurement":
+            new_slide["measurements"] = [
+                {"name": "Áp suất giữ tải", "value": 248.5, "unit": "bar", "nominal": 250.0, "lsl": 245.0, "usl": 255.0, "status": "ĐẠT", "rag": "green", "note": "Giữ 300s"},
+                {"name": "Độ rung bơm chính", "value": 3.4, "unit": "mm/s", "nominal": 2.0, "lsl": 0.0, "usl": 3.5, "status": "CẢNH BÁO", "rag": "amber", "note": "ISO 10816-3"},
+            ]
+        elif layout == "tolerance-table":
+            new_slide["tolerances"] = [
+                {"code": "D1", "feature": "Độ song song bàn ép", "nominal": "0.000", "lsl": "0.000", "usl": "0.040", "actual": "0.032", "deviation": "+0.032", "unit": "mm/m", "status": "ĐẠT", "rag": "green"},
+            ]
+        elif layout == "fmea":
+            new_slide["fmea_items"] = [
+                {"id": "FM-01", "failure": "Tụt áp giữ tải", "cause": "Mòn phớt xi-lanh", "severity": "Cao (RPN 160)", "rag": "red", "mitigation": "Thay phớt Viton & test 260 bar", "owner": "Bảo trì"},
+            ]
+        elif layout == "tech-conclusion":
+            new_slide["tech_verdict"] = {
+                "status": "ĐẠT CÓ ĐIỀU KIỆN",
+                "rag": "amber",
+                "score_label": "11/12 hạng mục đạt",
+                "summary": "Thiết bị đạt yêu cầu nghiệm thu cơ bản sau khi căn chỉnh dung sai bàn ép.",
+            }
+            new_slide["recommendations"] = ["Căn chỉnh song song bàn ép về ≤0.040 mm/m trước khi chạy 100% tải."]
+            new_slide["limitations"] = ["Giới hạn tải tối đa 2,500 kN; nhiệt độ dầu vận hành ≤58°C."]
         elif layout == "timeline":
             new_slide["milestones"] = [
                 {"date": "Tuần 1", "title": "Khảo sát", "detail": "Chốt phạm vi kỹ thuật", "rag": "green"},
@@ -2444,7 +2594,7 @@ class StudioBridge(QObject):
 
     @Slot()
     def startTranslation(self) -> None:
-        if self._is_running:
+        if self._is_running or self._is_stopping:
             return
         validation = self.validateCurrentMode()
         if not validation.get("valid"):
@@ -2466,9 +2616,15 @@ class StudioBridge(QObject):
         merged_g.update(self._project.get("glossary") or {})
         merged_dnt = list(dict.fromkeys(list(app_dnt) + list(self._project.get("do_not_translate") or [])))
 
+        self._pre_run_slide_plan = copy.deepcopy(self._project.get("slide_plan"))
         self._is_running = True
+        self._is_stopping = False
         self._current_step = "translate"
-        self._set_active_ai("Dịch", f"Đang dịch {src_pptx.get('filename', 'deck.pptx')} → {str(meta.get('translate_target_lang') or 'en').upper()}")
+        self._live_stage_state = "building"
+        self._live_step_label = f"Đang dịch {src_pptx.get('filename', 'deck.pptx')} → {str(meta.get('translate_target_lang') or 'en').upper()}"
+        self._live_slide_summary = self._live_step_label
+        self._live_active_skill = "Dịch PPTX"
+        self._set_active_ai("Dịch", self._live_step_label)
         self._live_logs = [{"step": "translate", "message": f"Bắt đầu dịch PPTX: {src_pptx.get('filename', 'deck.pptx')}"}]
         self.runStateChanged.emit()
         self.liveDataChanged.emit()
@@ -2497,7 +2653,11 @@ class StudioBridge(QObject):
 
     def _on_translate_ok(self, res: dict[str, Any]) -> None:
         self._is_running = False
+        self._is_stopping = False
         self._current_step = "done"
+        self._live_stage_state = "done"
+        self._live_step_label = "Dịch hoàn tất"
+        self._live_slide_summary = ""
         self._clear_active_ai_if_idle()
         self._last_translation_result = res
         self._pending_before_plan = copy.deepcopy(res.get("before_plan"))
@@ -2827,7 +2987,7 @@ class StudioBridge(QObject):
         if delete_custom_theme(theme_id):
             cur_id = str((self._project.get("theme") or {}).get("id") or "")
             if cur_id == theme_id:
-                self.selectTheme("executive-light")
+                self.selectTheme("editorial-executive")
             ex_theme = self._extracted_style_result.get("theme")
             if isinstance(ex_theme, dict) and ex_theme.get("id") == theme_id:
                 self._extracted_style_result = {}
@@ -2915,6 +3075,30 @@ class StudioBridge(QObject):
     def toggleSkillEnabled(self, skill_id: str, enabled: bool) -> None:
         set_skill_enabled(skill_id, enabled)
         self.skillsChanged.emit()
+
+    @Slot(str, str)
+    def setSkillAssignment(self, slot_key: str, skill_id: str) -> None:
+        """Chọn kỹ năng theo loại slide / chức năng và lưu bền vững vào config.json."""
+        key = str(slot_key or "").strip().lower()
+        sid = str(skill_id or "").strip()
+        if key not in DEFAULT_SKILL_ASSIGNMENTS or not sid:
+            return
+        updated = dict(DEFAULT_SKILL_ASSIGNMENTS)
+        updated.update(self._config.skill_assignments or {})
+        updated[key] = sid
+        self._config = save_config(skill_assignments=updated)
+        self.skillsChanged.emit()
+        self.configChanged.emit()
+        self._set_status(f"Đã gán kỹ năng '{sid}' cho nhóm '{key}'.")
+
+    @Slot()
+    def resetSkillAssignments(self) -> None:
+        """Khôi phục ánh xạ 5 kỹ năng mặc định theo từng bước/loại slide."""
+        self._config = save_config(skill_assignments=dict(DEFAULT_SKILL_ASSIGNMENTS))
+        self.skillsChanged.emit()
+        self.configChanged.emit()
+        self._set_status("Đã khôi phục 5 kỹ năng mặc định.")
+        self.toastEmitted.emit("info", "Đã đặt lại 5 kỹ năng mặc định.")
 
     @Slot(str, int)
     def updateSkillPriority(self, skill_id: str, priority: int) -> None:
@@ -3010,7 +3194,7 @@ class StudioBridge(QObject):
 
     @Slot(bool, bool)
     def startPipeline(self, stop_after_outline: bool = False, allow_over_budget: bool = False) -> None:
-        if self._is_running:
+        if self._is_running or self._is_stopping:
             return
         validation = self.validateCurrentMode()
         if not validation.get("valid"):
@@ -3033,7 +3217,7 @@ class StudioBridge(QObject):
 
     @Slot(str)
     def approveOutlineAndContinue(self, edited_outline: str) -> None:
-        if self._is_running:
+        if self._is_running or self._is_stopping:
             return
         self._outline_draft = edited_outline
         self._awaiting_outline_approval = False
@@ -3056,17 +3240,23 @@ class StudioBridge(QObject):
         bcfg = copy.deepcopy(self._budget_cfg)
         bcfg.allow_over_budget = bool(allow_over_budget or self._budget_cfg.allow_over_budget)
 
+        self._pre_run_slide_plan = copy.deepcopy(self._project.get("slide_plan"))
         self._is_running = True
+        self._is_stopping = False
         self._current_step = "starting"
         self._current_processing_slide = -1
-        self._set_active_ai(feature_label_for(self.reportMode), "Khởi tạo & chuẩn bị ngữ cảnh nguồn")
+        self._live_stage_state = "analysis"
+        self._live_step_label = "Phân tích yêu cầu & chuẩn bị ngữ cảnh"
+        self._live_slide_summary = ""
+        self._live_active_skill = ""
+        self._set_active_ai(feature_label_for(self.reportMode), self._live_step_label)
         if not approved_outline:
             self._live_logs = []
             self._live_diff = []
         self._awaiting_outline_approval = False
         self.runStateChanged.emit()
         self.liveDataChanged.emit()
-        self._set_status("Đang chạy pipeline AI trên worker thread...")
+        self._set_status("Đang phân tích yêu cầu…")
 
         params = {
             "client": self._build_ai_client(),
@@ -3102,6 +3292,8 @@ class StudioBridge(QObject):
             "approved_outline": approved_outline,
             "prior_outputs": copy.deepcopy(self._pending_outline_outputs) if approved_outline else None,
             "budget_config": bcfg,
+            "skill_assignments": dict(self._config.skill_assignments or {}),
+            "slide_progress_delay": self._slide_progress_delay,
             "use_cache": True,
         }
 
@@ -3121,6 +3313,8 @@ class StudioBridge(QObject):
 
     @Slot()
     def stopPipeline(self) -> None:
+        if self._is_stopping:
+            return
         stopped_any = False
         if self._pipeline_worker and self._pipeline_worker.isRunning():
             self._pipeline_worker.request_stop()
@@ -3128,8 +3322,13 @@ class StudioBridge(QObject):
         if self._translate_worker and self._translate_worker.isRunning():
             self._translate_worker.request_stop()
             stopped_any = True
-        if stopped_any:
-            self._set_status("Đang gửi lệnh dừng tác vụ AI...")
+        if stopped_any or self._is_running:
+            self._is_stopping = True
+            self._live_stage_state = "stopping"
+            self._live_step_label = "Đang dừng…"
+            self._active_ai_step = "Đang dừng…"
+            self.runStateChanged.emit()
+            self._set_status("Đang dừng…")
 
     def _on_worker_log(self, step: str, message: str) -> None:
         self._live_logs.append({"step": step, "message": message})
@@ -3137,35 +3336,104 @@ class StudioBridge(QObject):
             self._live_logs = self._live_logs[-250:]
         self.liveDataChanged.emit()
 
-    def _on_worker_step_started(self, step: str, label: str) -> None:
+    def _on_worker_step_started(self, step: str, payload_or_label: str) -> None:
+        if self._is_stopping:
+            return
+        label = payload_or_label
+        skill_name = ""
+        phase = "building" if step in ("designer", "qa") else "analysis"
+        try:
+            parsed = json.loads(payload_or_label)
+            if isinstance(parsed, dict):
+                label = str(parsed.get("label") or step)
+                skill_name = str(parsed.get("skill_name") or parsed.get("skill") or "")
+                phase = str(parsed.get("phase") or phase)
+        except (ValueError, TypeError):
+            pass
+
         self._current_step = step
-        self._set_active_ai(feature_label_for(self.reportMode), label or step)
+        self._live_stage_state = phase
+        self._live_step_label = label or step
+        self._live_active_skill = skill_name
+        if phase == "analysis":
+            self._current_processing_slide = -1
+            self._live_slide_summary = ""
+        step_banner = f"{self._live_step_label}" + (f" · {skill_name}" if skill_name else "")
+        self._set_active_ai(feature_label_for(self.reportMode), step_banner)
         self.runStateChanged.emit()
-        self._set_status(label)
+        self._set_status(step_banner)
 
     def _on_worker_step_completed(self, step: str, payload_json: str) -> None:
+        if self._is_stopping:
+            return
         data = json.loads(payload_json)
-        if data.get("slide_plan"):
+        sp = data.get("slide_plan")
+        if isinstance(sp, dict) and isinstance(sp.get("slides"), list) and len(sp["slides"]) > 0:
             self._push_undo()
-            self._project["slide_plan"] = data["slide_plan"]
+            self._project["slide_plan"] = sp
+            self._selected_slide_index = min(
+                max(0, self._selected_slide_index), len(sp["slides"]) - 1
+            )
             self.slidesChanged.emit()
             self.selectedSlideChanged.emit()
 
-    def _on_worker_slide_progress(self, slide_index: int, _total: int, slide_json: str) -> None:
+    def _on_worker_slide_progress(self, slide_index: int, total: int, payload_json: str) -> None:
+        if self._is_stopping:
+            return
+        self._live_stage_state = "building"
         self._current_processing_slide = slide_index
-        self.runStateChanged.emit()
         try:
-            slide_obj = json.loads(slide_json)
+            raw = json.loads(payload_json)
+            if isinstance(raw, dict) and isinstance(raw.get("slide"), dict):
+                slide_obj = raw["slide"]
+                step_name = str(raw.get("step") or "designer")
+                skill_label = str(raw.get("skill_label") or self._live_active_skill)
+                summary = str(raw.get("summary") or "")
+            else:
+                slide_obj = raw if isinstance(raw, dict) else {}
+                step_name = "designer"
+                skill_label = self._live_active_skill
+                summary = ""
+
             plan = self._project.get("slide_plan")
-            if isinstance(plan, dict) and isinstance(plan.get("slides"), list):
+            if not isinstance(plan, dict):
+                plan = {
+                    "title": self._project.get("name", "Báo cáo"),
+                    "subtitle": "",
+                    "theme": self.activeSlideTheme,
+                    "slides": [],
+                }
+                self._project["slide_plan"] = plan
+
+            # Khi dựng mới bộ slide (Tạo từ mô tả / Tạo từ file), làm sạch danh sách demo cũ ngay từ Slide 1
+            is_create = self.reportMode in ("create_from_text", "create_from_files")
+            if is_create and step_name == "designer" and slide_index == 0:
+                plan["slides"] = [slide_obj]
+            else:
+                if not isinstance(plan.get("slides"), list):
+                    plan["slides"] = []
                 while len(plan["slides"]) <= slide_index:
                     plan["slides"].append({})
                 plan["slides"][slide_index] = slide_obj
-                self.slidesChanged.emit()
-                if slide_index == self._selected_slide_index:
-                    self.selectedSlideChanged.emit()
+
+            tot_eff = max(total, len(plan["slides"]))
+            title_txt = str(slide_obj.get("title") or f"Slide {slide_index + 1}")
+            layout_tag = str(slide_obj.get("layout") or "agenda").upper()
+            verb = "Kiểm định" if step_name == "qa" else "Đang dựng"
+            self._live_step_label = f"{verb} Slide {slide_index + 1}/{tot_eff} · {layout_tag}"
+            self._live_slide_summary = summary or f"Slide {slide_index + 1}/{tot_eff} [{layout_tag}] {title_txt}"
+            self._live_active_skill = skill_label
+            self._set_active_ai(
+                feature_label_for(self.reportMode),
+                f"{self._live_slide_summary}" + (f" · {skill_label}" if skill_label else ""),
+            )
+            # Live View tự bám theo slide đang dựng/chỉnh sửa theo thời gian thực
+            self._selected_slide_index = slide_index
+            self.slidesChanged.emit()
+            self.selectedSlideChanged.emit()
+            self.runStateChanged.emit()
         except Exception:
-            pass
+            self.runStateChanged.emit()
 
     def _on_worker_diff(self, diff_json: str) -> None:
         try:
@@ -3189,7 +3457,7 @@ class StudioBridge(QObject):
     def _on_worker_finished(self, result_json: str) -> None:
         result = json.loads(result_json)
         self._is_running = False
-        self._current_step = "done"
+        self._is_stopping = False
         self._current_processing_slide = -1
         self._clear_active_ai_if_idle()
 
@@ -3205,6 +3473,9 @@ class StudioBridge(QObject):
             self._project["last_usage"] = self._live_usage
 
         if result.get("awaiting_outline_approval"):
+            self._current_step = "outline_ready"
+            self._live_stage_state = "idle"
+            self._live_step_label = "Chờ duyệt dàn ý"
             self._pending_outline_outputs = result.get("outputs") or {}
             self._outline_draft = result.get("outline") or ""
             self._awaiting_outline_approval = True
@@ -3214,32 +3485,65 @@ class StudioBridge(QObject):
             self.toastEmitted.emit("info", "Dàn ý đã sẵn sàng để duyệt trước khi viết chi tiết.")
             return
 
-        if result.get("slide_plan"):
-            self._pending_before_plan = copy.deepcopy(result.get("before_plan") or self._project.get("slide_plan"))
-            self._pending_proposed_plan = copy.deepcopy(result["slide_plan"])
-            self._diff_decisions = {}
-            self._push_undo()
-            self._project["slide_plan"] = result["slide_plan"]
+        plan = result.get("slide_plan")
+        slides = (plan.get("slides") or []) if isinstance(plan, dict) else []
+        if not isinstance(plan, dict) or len(slides) == 0:
+            # TUYỆT ĐỐI KHÔNG báo hoàn tất khi chưa có slide (0 slide = lỗi rõ ràng)
+            self._current_step = "error"
+            self._live_stage_state = "error"
+            self._live_step_label = "Lỗi: Không tạo được slide nào (0 slide)"
+            self._live_slide_summary = ""
+            if self._pre_run_slide_plan and not (self._project.get("slide_plan") or {}).get("slides"):
+                self._project["slide_plan"] = copy.deepcopy(self._pre_run_slide_plan)
+            err_msg = "Lỗi: AI không tạo được slide nào (0 slide). Không thể báo hoàn tất — hãy kiểm tra cấu hình token đầu ra hoặc thử lại."
+            self._live_logs.append({"step": "error", "message": err_msg})
+            self.runStateChanged.emit()
+            self.slidesChanged.emit()
+            self.selectedSlideChanged.emit()
+            self.liveDataChanged.emit()
+            self._set_status(err_msg)
+            self.toastEmitted.emit("error", err_msg)
+            return
+
+        self._current_step = "done"
+        self._live_stage_state = "done"
+        self._live_step_label = f"Hoàn tất · {len(slides)} slide"
+        self._live_slide_summary = ""
+        self._pending_before_plan = copy.deepcopy(result.get("before_plan") or self._pre_run_slide_plan or self._project.get("slide_plan"))
+        self._pending_proposed_plan = copy.deepcopy(plan)
+        self._diff_decisions = {}
+        self._push_undo()
+        self._project["slide_plan"] = plan
+        # Khi tạo mới xong, hiển thị ngay Slide 1 trên sân khấu live view + filmstrip đủ toàn bộ slide
+        if self.reportMode in ("create_from_text", "create_from_files"):
+            self._selected_slide_index = 0
+        else:
             self._selected_slide_index = min(
-                self._selected_slide_index, max(0, len(result["slide_plan"].get("slides") or []) - 1)
+                max(0, self._selected_slide_index), max(0, len(slides) - 1)
             )
         if result.get("qa"):
             self._qa_report = result["qa"]
             self._project["last_qa"] = self._qa_report
 
+        self._pre_run_slide_plan = None
         self._autosave()
         self.runStateChanged.emit()
+        self.currentProjectChanged.emit()
         self.slidesChanged.emit()
         self.selectedSlideChanged.emit()
         self.liveDataChanged.emit()
         tot = int(self._live_usage.get("total_tokens") or 0)
-        self._set_status(f"Hoàn tất pipeline — tổng {tot:,} token ({self._live_usage.get('usage_label', '')}).")
-        self.toastEmitted.emit("ok", f"Hoàn tất tạo/cập nhật báo cáo ({tot:,} token).")
+        done_msg = f"Hoàn tất — đã tạo {len(slides)} slide (tổng {tot:,} token)."
+        self._set_status(done_msg)
+        self.toastEmitted.emit("ok", done_msg)
 
     def _on_worker_budget_exceeded(self, err_json: str) -> None:
         err = json.loads(err_json)
         self._is_running = False
+        self._is_stopping = False
         self._current_step = "budget_stopped"
+        self._live_stage_state = "error"
+        self._live_step_label = "Vượt ngân sách token"
         self._current_processing_slide = -1
         self._clear_active_ai_if_idle()
         self.runStateChanged.emit()
@@ -3252,8 +3556,16 @@ class StudioBridge(QObject):
     def _on_worker_failed(self, err_json: str) -> None:
         err = json.loads(err_json)
         self._is_running = False
+        self._is_stopping = False
         self._current_step = "error"
+        self._live_stage_state = "error"
+        self._live_step_label = "Lỗi xử lý AI"
+        self._live_slide_summary = ""
         self._current_processing_slide = -1
+        if self._pre_run_slide_plan and not (self._project.get("slide_plan") or {}).get("slides"):
+            self._project["slide_plan"] = copy.deepcopy(self._pre_run_slide_plan)
+            self.slidesChanged.emit()
+            self.selectedSlideChanged.emit()
         self._clear_active_ai_if_idle()
         self.runStateChanged.emit()
         msg = f"{err.get('message', 'Lỗi pipeline')} {err.get('hint', '')}".strip()
@@ -3264,14 +3576,22 @@ class StudioBridge(QObject):
 
     def _on_worker_cancelled(self, message: str) -> None:
         self._is_running = False
+        self._is_stopping = False
         self._current_step = "cancelled"
+        self._live_stage_state = "stopped"
+        self._live_step_label = "Đã dừng"
+        self._live_slide_summary = ""
         self._current_processing_slide = -1
+        if self._pre_run_slide_plan and not (self._project.get("slide_plan") or {}).get("slides"):
+            self._project["slide_plan"] = copy.deepcopy(self._pre_run_slide_plan)
+            self.slidesChanged.emit()
+            self.selectedSlideChanged.emit()
         self._clear_active_ai_if_idle()
         self.runStateChanged.emit()
-        self._live_logs.append({"step": "cancel", "message": message})
+        self._live_logs.append({"step": "cancel", "message": "Đã dừng"})
         self.liveDataChanged.emit()
-        self._set_status(message)
-        self.toastEmitted.emit("info", message)
+        self._set_status("Đã dừng")
+        self.toastEmitted.emit("info", "Đã dừng")
 
     # ---------------------- SLOTS: EXPORT ----------------------
 
@@ -3462,7 +3782,7 @@ class StudioBridge(QObject):
     def sendChatMessage(self, text: str) -> None:
         """Gửi câu hỏi trong mục Chat AI (test API streaming qua đúng Base URL/model/key đã cấu hình)."""
         prompt = (text or "").strip()
-        if not prompt or self._is_chat_streaming:
+        if not prompt or self._is_chat_streaming or self._is_chat_stopping:
             return
 
         now_disp = datetime.now().astimezone().strftime("%H:%M:%S")
@@ -3525,6 +3845,7 @@ class StudioBridge(QObject):
         self._chat_messages.append(user_msg)
         self._chat_messages.append(assistant_msg)
         self._is_chat_streaming = True
+        self._is_chat_stopping = False
         self._set_active_ai("Chat", f"Đang nhận phản hồi streaming ({self._config.model})")
         self.chatChanged.emit()
 
@@ -3554,9 +3875,15 @@ class StudioBridge(QObject):
 
     @Slot()
     def stopChat(self) -> None:
+        if self._is_chat_stopping:
+            return
         if self._chat_worker and self._chat_worker.isRunning():
+            self._is_chat_stopping = True
+            self._active_ai_step = "Đang dừng…"
+            self.chatChanged.emit()
+            self.runStateChanged.emit()
+            self._set_status("Đang dừng…")
             self._chat_worker.request_stop()
-            self._set_status("Đang dừng phản hồi Chat AI...")
 
     @Slot()
     def clearChatHistory(self) -> None:
@@ -3620,6 +3947,7 @@ class StudioBridge(QObject):
     def _on_chat_ok(self, res_json: str) -> None:
         data = json.loads(res_json)
         self._is_chat_streaming = False
+        self._is_chat_stopping = False
         self._clear_active_ai_if_idle()
         usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
         if self._chat_messages:
@@ -3645,6 +3973,7 @@ class StudioBridge(QObject):
     def _on_chat_failed(self, err_json: str) -> None:
         err = json.loads(err_json)
         self._is_chat_streaming = False
+        self._is_chat_stopping = False
         self._clear_active_ai_if_idle()
 
         def _scrub(s: str) -> str:
@@ -3673,16 +4002,17 @@ class StudioBridge(QObject):
 
     def _on_chat_cancelled(self, message: str) -> None:
         self._is_chat_streaming = False
+        self._is_chat_stopping = False
         self._clear_active_ai_if_idle()
         if self._chat_messages:
             last = dict(self._chat_messages[-1])
             last["is_streaming"] = False
             last["is_reasoning"] = False
             if not str(last.get("content") or "").strip():
-                last["content"] = "(Đã dừng phản hồi theo yêu cầu người dùng)"
+                last["content"] = "(Đã dừng)"
             self._chat_messages[-1] = last
         self.chatChanged.emit()
-        self._set_status(message)
+        self._set_status("Đã dừng")
 
     # ---------------------- HELPERS ----------------------
 
