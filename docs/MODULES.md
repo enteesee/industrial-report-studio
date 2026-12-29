@@ -44,4 +44,8 @@ không biết tên model hay nội dung skill cụ thể.
   (license công ty >3 người + Node/Chromium).
 - `app/industrial_tools.py`: game huấn luyện HTML offline, sàng lọc lỗi bằng
   ảnh local (thống kê lưới, khoanh vùng nghi ngờ), trạng thái dashboard.
-- `skills/06-video-3d-dashboard-game.md`: skill định hướng Qwen cho cả bộ.
+- Phong cách video: `STYLES` 12 mã trong `video_studio.py` (bảng màu + họa tiết
+  nền + kiểu chữ + bo thẻ + nhịp chuyển động), Qwen chọn `"style"` trong JSON
+  storyboard, offline `detect_style()` theo từ khóa prompt.
+- `skills/06-video-3d-dashboard-game.md`: skill định hướng Qwen cho cả bộ,
+  gồm catalog + cây chọn phong cách (mục 2b).

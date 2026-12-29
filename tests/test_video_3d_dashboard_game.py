@@ -9,9 +9,9 @@ from app.industrial_tools import (
     normalize_quiz, parse_quiz_text,
 )
 from app.video_studio import (
-    build_video_messages, fallback_storyboard, normalize_storyboard,
-    parse_storyboard_text, reference_text_from_references, render_frame,
-    render_gif, render_poster,
+    STYLES, build_video_messages, detect_style, fallback_storyboard,
+    normalize_storyboard, normalize_style, parse_storyboard_text,
+    reference_text_from_references, render_frame, render_gif, render_poster,
 )
 
 
@@ -128,3 +128,31 @@ def test_unet_scene_normalize_fallback_and_frames():
     for t in (6.0, 12.0, 18.0, 25.0):
         assert render_frame(fb, t, (640, 360)).size == (640, 360)
     assert "unet" in build_video_messages("U-Net")[0]["content"]
+
+
+def test_video_styles_catalog_qwen_chooses_app_renders():
+    assert len(STYLES) >= 12
+    # Qwen chọn mã/alias, mã lạ về mặc định, theme cũ vẫn tương thích
+    assert normalize_style("neon") == "neon-lab"
+    assert normalize_style("phong cách lạ") == "engineering-dark"
+    board = normalize_storyboard({"style": "terminal-code", "scenes": [
+        {"kind": "title", "headline": "H"}]})
+    assert board["style"] == "terminal-code" and board["theme"] == "dark"
+    assert normalize_storyboard({"theme": "blueprint", "scenes": [
+        {"kind": "title", "headline": "H"}]})["style"] == "blueprint"
+    # prompt dạy Qwen chọn style, vẫn gọn token
+    msgs = build_video_messages("demo AI", "[Nguồn: a] x")
+    assert "neon-lab" in msgs[0]["content"] and '"style"' in msgs[0]["content"]
+    assert len(msgs[0]["content"]) < 2600
+    # offline tự chọn theo từ khóa
+    assert detect_style("video an toàn dây chuyền") == "industrial-amber"
+    assert fallback_storyboard("kiến trúc U-Net encode decode")["style"] == "blueprint"
+    # mỗi phong cách render khác nhau thật (không chỉ đổi tên), vẫn tất định
+    frames = {}
+    for name in STYLES:
+        b = normalize_storyboard({"style": name, "scenes": [
+            {"kind": "bullets", "headline": "Kiểm tra lỗi bề mặt",
+             "bullets": ["Camera quét", "PASS/FAIL"], "duration": 5}]})
+        frames[name] = render_frame(b, 2.0, (640, 360)).tobytes()
+        assert frames[name] == render_frame(b, 2.0, (640, 360)).tobytes()
+    assert len(set(frames.values())) == len(STYLES)

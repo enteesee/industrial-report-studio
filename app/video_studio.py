@@ -42,6 +42,96 @@ THEMES: dict[str, dict[str, tuple[int, int, int]]] = {
                   "muted": (150, 190, 230), "accent": (125, 211, 252), "accent2": (253, 224, 71),
                   "warn": (252, 165, 165), "grid": (24, 76, 138)},
 }
+# Phong cách thiết kế video: Qwen chỉ chọn 1 mã, app render toàn bộ.
+# Mỗi phong cách khác nhau thật: bảng màu + họa tiết nền + kiểu chữ + bo thẻ
+# + thanh nhấn + nhịp chuyển động, không chỉ đổi màu.
+# pattern: grid|dots|lines|diagonal|gradient|none ; motion: calm|snappy|pulse
+STYLES: dict[str, dict[str, Any]] = {
+    "engineering-dark": {"palette": THEMES["dark"], "pattern": "grid", "radius": 0.02,
+                         "head_scale": 1.0, "mono_head": False, "bar": 0.055, "motion": "calm",
+                         "desc": "kỹ thuật tối, lưới ô — mặc định báo cáo AI Vision/code"},
+    "light-editorial": {"palette": THEMES["light"], "pattern": "lines", "radius": 0.012,
+                        "head_scale": 1.05, "mono_head": False, "bar": 0.04, "motion": "calm",
+                        "desc": "sáng biên tập, dòng kẻ mảnh — báo cáo gửi khách, in ấn"},
+    "blueprint": {"palette": THEMES["blueprint"], "pattern": "grid", "radius": 0.006,
+                  "head_scale": 0.95, "mono_head": True, "bar": 0.07, "motion": "calm",
+                  "desc": "bản vẽ kỹ thuật xanh — kiến trúc, sơ đồ, đo kiểm"},
+    "neon-lab": {"palette": {"bg": (13, 8, 32), "panel": (28, 16, 58), "ink": (240, 236, 255),
+                             "muted": (168, 156, 214), "accent": (34, 211, 238),
+                             "accent2": (232, 121, 249), "warn": (251, 113, 133), "grid": (44, 28, 84)},
+                 "pattern": "dots", "radius": 0.03, "head_scale": 1.05, "mono_head": False,
+                 "bar": 0.06, "motion": "pulse", "desc": "phòng lab neon tím/cyan — AI, demo công nghệ"},
+    "industrial-amber": {"palette": {"bg": (24, 22, 20), "panel": (42, 38, 34), "ink": (250, 244, 230),
+                                     "muted": (190, 178, 158), "accent": (245, 158, 11),
+                                     "accent2": (251, 191, 36), "warn": (239, 68, 68), "grid": (58, 52, 46)},
+                         "pattern": "diagonal", "radius": 0.008, "head_scale": 1.0, "mono_head": False,
+                         "bar": 0.09, "motion": "snappy", "desc": "công nghiệp than/hổ phách, sọc chéo — dây chuyền, an toàn"},
+    "paper-report": {"palette": {"bg": (250, 246, 236), "panel": (255, 253, 247), "ink": (38, 34, 28),
+                                 "muted": (122, 112, 96), "accent": (180, 83, 9),
+                                 "accent2": (21, 101, 92), "warn": (185, 28, 28), "grid": (232, 222, 200)},
+                     "pattern": "lines", "radius": 0.004, "head_scale": 0.95, "mono_head": False,
+                     "bar": 0.03, "motion": "calm", "desc": "giấy báo cáo kem — tài liệu, SOP, đào tạo"},
+    "minimal-swiss": {"palette": {"bg": (252, 252, 252), "panel": (244, 244, 245), "ink": (12, 12, 14),
+                                  "muted": (110, 110, 118), "accent": (220, 38, 38),
+                                  "accent2": (12, 12, 14), "warn": (220, 38, 38), "grid": (228, 228, 231)},
+                      "pattern": "none", "radius": 0.0, "head_scale": 1.18, "mono_head": False,
+                      "bar": 0.11, "motion": "snappy", "desc": "Thụy Sĩ tối giản trắng/đỏ, chữ lớn — thuyết trình lãnh đạo"},
+    "glass-gradient": {"palette": {"bg": (16, 24, 64), "panel": (34, 48, 104), "ink": (238, 244, 255),
+                                   "muted": (164, 186, 232), "accent": (56, 189, 248),
+                                   "accent2": (167, 139, 250), "warn": (251, 113, 133), "grid": (40, 58, 120)},
+                       "pattern": "gradient", "radius": 0.035, "head_scale": 1.05, "mono_head": False,
+                       "bar": 0.05, "motion": "pulse", "desc": "kính mờ chuyển sắc xanh — giới thiệu sản phẩm, bìa"},
+    "terminal-code": {"palette": {"bg": (6, 12, 8), "panel": (12, 26, 16), "ink": (190, 242, 200),
+                                  "muted": (110, 170, 125), "accent": (74, 222, 128),
+                                  "accent2": (163, 230, 53), "warn": (248, 113, 113), "grid": (18, 40, 24)},
+                      "pattern": "lines", "radius": 0.006, "head_scale": 0.92, "mono_head": True,
+                      "bar": 0.045, "motion": "snappy", "desc": "terminal đen/xanh, chữ mono — code, log, hệ thống"},
+    "pastel-soft": {"palette": {"bg": (253, 244, 248), "panel": (255, 255, 255), "ink": (64, 44, 72),
+                                "muted": (150, 128, 160), "accent": (219, 39, 119),
+                                "accent2": (124, 58, 237), "warn": (220, 38, 38), "grid": (246, 224, 238)},
+                    "pattern": "dots", "radius": 0.045, "head_scale": 1.0, "mono_head": False,
+                    "bar": 0.05, "motion": "calm", "desc": "pastel mềm bo tròn — đào tạo, nội bộ thân thiện"},
+    "corporate-navy": {"palette": {"bg": (8, 28, 56), "panel": (16, 44, 80), "ink": (240, 246, 255),
+                                   "muted": (156, 182, 216), "accent": (250, 204, 21),
+                                   "accent2": (56, 189, 248), "warn": (248, 113, 113), "grid": (24, 58, 100)},
+                       "pattern": "diagonal", "radius": 0.014, "head_scale": 1.02, "mono_head": False,
+                       "bar": 0.065, "motion": "calm", "desc": "doanh nghiệp navy/vàng — báo cáo điều hành, chào dự án"},
+    "alert-ops": {"palette": {"bg": (28, 10, 12), "panel": (52, 18, 22), "ink": (255, 240, 240),
+                              "muted": (216, 160, 160), "accent": (248, 113, 113),
+                              "accent2": (251, 191, 36), "warn": (239, 68, 68), "grid": (74, 26, 32)},
+                  "pattern": "diagonal", "radius": 0.01, "head_scale": 1.08, "mono_head": True,
+                  "bar": 0.1, "motion": "pulse", "desc": "cảnh báo vận hành đỏ — sự cố, an toàn, dừng máy"},
+}
+STYLE_ALIASES = {
+    "dark": "engineering-dark", "engineering": "engineering-dark", "ky-thuat": "engineering-dark",
+    "light": "light-editorial", "editorial": "light-editorial", "sang": "light-editorial",
+    "neon": "neon-lab", "lab": "neon-lab", "ai": "neon-lab",
+    "amber": "industrial-amber", "industrial": "industrial-amber", "cong-nghiep": "industrial-amber",
+    "paper": "paper-report", "giay": "paper-report",
+    "swiss": "minimal-swiss", "minimal": "minimal-swiss", "toi-gian": "minimal-swiss",
+    "glass": "glass-gradient", "gradient": "glass-gradient",
+    "terminal": "terminal-code", "code": "terminal-code",
+    "pastel": "pastel-soft", "soft": "pastel-soft",
+    "corporate": "corporate-navy", "navy": "corporate-navy", "doanh-nghiep": "corporate-navy",
+    "alert": "alert-ops", "ops": "alert-ops", "canh-bao": "alert-ops",
+    "ban-ve": "blueprint",
+}
+DEFAULT_STYLE = "engineering-dark"
+
+
+def normalize_style(value: Any) -> str:
+    """Mã phong cách hợp lệ từ JSON model (chịu lỗi/alias tiếng Việt không dấu)."""
+    key = _clip(value, 32).lower().replace("_", "-").replace(" ", "-")
+    if key in STYLES:
+        return key
+    return STYLE_ALIASES.get(key, DEFAULT_STYLE)
+
+
+def style_catalog_text() -> str:
+    """Danh mục phong cách gọn cho prompt/skill — Qwen chọn 1 mã theo đối tượng."""
+    return "; ".join(f"{name}={cfg['desc']}" for name, cfg in STYLES.items())
+
+
 DEFAULT_DURATION = 30.0
 _ASSETS = Path(__file__).resolve().parent / "ui" / "assets" / "fonts"
 
@@ -152,9 +242,12 @@ def normalize_storyboard(raw: Any, duration: float = DEFAULT_DURATION) -> dict[s
         s["duration"] = round(s["duration"] * target / total, 3)
     scenes[-1]["duration"] = round(target - sum(s["duration"] for s in scenes[:-1]), 3)
     theme = _clip(raw.get("theme"), 20).lower()
+    style = normalize_style(raw.get("style") or raw.get("phong_cach") or theme)
     return {
         "title": _clip(raw.get("title"), 70) or scenes[0]["headline"],
+        # theme giữ tương thích ngược; style là phong cách thiết kế thật
         "theme": theme if theme in THEMES else "dark",
+        "style": style,
         "duration": target,
         "scenes": scenes,
     }
@@ -218,7 +311,12 @@ def build_video_messages(prompt: str, reference_text: str = "",
         f"{duration:.0f} giây.\n"
         + ("CHỈ dùng số liệu có trong tham chiếu; thiếu số thì bỏ, cấm bịa.\n" if grounded
            else "Không có tham chiếu: số ước tính phải ghi [GIẢ ĐỊNH] trong sub.\n")
-        + 'Schema: {"title":"...","theme":"dark|light|blueprint","scenes":[{"kind":"title",'
+        + "Chọn đúng 1 style (app render toàn bộ, cấm tự chế màu): "
+          + "|".join(STYLES) + ". User nêu phong cách thì theo user; không nêu: "
+          "kỹ thuật/code=engineering-dark hoặc terminal-code, gửi khách=light-editorial, "
+          "kiến trúc/sơ đồ=blueprint, demo AI=neon-lab, dây chuyền/an toàn=industrial-amber, "
+          "lãnh đạo=minimal-swiss hoặc corporate-navy, sự cố=alert-ops.\n"
+        + 'Schema: {"title":"...","style":"engineering-dark","scenes":[{"kind":"title",'
           '"headline":"...","sub":"...","duration":4},{"kind":"sim3d","template":"camera",'
           '"headline":"...","params":{"speed":1,"items":6,"defect_every":4,"label":"AI Vision"},'
           '"duration":6},{"kind":"kpi","headline":"...","metrics":[{"label":"...","value":"98.5",'
@@ -231,11 +329,34 @@ def build_video_messages(prompt: str, reference_text: str = "",
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
+def detect_style(prompt: str) -> str:
+    """Chọn phong cách offline theo từ khóa prompt (0 token, tất định)."""
+    low = str(prompt or "").lower()
+    rules = [
+        (("neon", "phong cách lab", "demo ai"), "neon-lab"),
+        (("bản vẽ", "blueprint", "sơ đồ kỹ thuật"), "blueprint"),
+        (("terminal", "dòng lệnh", "log hệ thống"), "terminal-code"),
+        (("tối giản", "swiss", "minimal"), "minimal-swiss"),
+        (("pastel", "mềm mại", "thân thiện"), "pastel-soft"),
+        (("giấy", "paper", "sop", "hướng dẫn thao tác"), "paper-report"),
+        (("sự cố", "cảnh báo", "dừng máy", "tai nạn"), "alert-ops"),
+        (("an toàn", "dây chuyền", "nhà máy", "công nghiệp"), "industrial-amber"),
+        (("lãnh đạo", "điều hành", "doanh nghiệp", "chào dự án"), "corporate-navy"),
+        (("giới thiệu sản phẩm", "ra mắt", "glass", "kính mờ"), "glass-gradient"),
+        (("gửi khách", "báo cáo sáng", "phong cách sáng", "editorial"), "light-editorial"),
+    ]
+    for keys, style in rules:
+        if any(k in low for k in keys):
+            return style
+    return DEFAULT_STYLE
+
+
 def fallback_storyboard(prompt: str, reference_text: str = "",
                         duration: float = DEFAULT_DURATION) -> dict[str, Any]:
     """Storyboard offline tất định khi chưa có API — vẫn ra video xem được, 0 token."""
     text = _clip(prompt, 400) or "Giới thiệu kỹ thuật"
     low0 = text.lower()
+    style = detect_style(text)
     if any(k in low0 for k in ("u-net", "unet", "phân đoạn", "segmentation")):
         scenes_u: list[dict[str, Any]] = [
             {"kind": "title", "headline": "U-Net: từ ảnh vào đến mặt nạ lỗi",
@@ -252,7 +373,7 @@ def fallback_storyboard(prompt: str, reference_text: str = "",
              "sub": "Đó là lý do U-Net mạnh ở phân đoạn ảnh công nghiệp", "duration": 3},
         ]
         return normalize_storyboard(
-            {"title": "Kiến trúc U-Net", "theme": "dark", "scenes": scenes_u}, duration)
+            {"title": "Kiến trúc U-Net", "style": style if style != DEFAULT_STYLE else "blueprint", "scenes": scenes_u}, duration)
     sentences = [s.strip() for s in re.split(r"[.!?\n]+", text) if len(s.strip()) > 8]
     title = (sentences[0] if sentences else text)[:70]
     points = sentences[1:5] or ["Vấn đề cần giải quyết", "Giải pháp đề xuất",
@@ -271,7 +392,7 @@ def fallback_storyboard(prompt: str, reference_text: str = "",
          "sub": "[GIẢ ĐỊNH] Cần số liệu thật để chốt phương án." if not reference_text else "Bám dữ kiện tham chiếu đã nạp.",
          "duration": 5},
     ]
-    return normalize_storyboard({"title": title, "theme": "dark", "scenes": scenes}, duration)
+    return normalize_storyboard({"title": title, "style": style, "scenes": scenes}, duration)
 
 
 async def generate_storyboard(client: Any, model: str, prompt: str,
@@ -650,15 +771,33 @@ def _draw_unet(img: Image.Image, scene: dict[str, Any], local: float, pal: dict[
 
 def render_frame(board: dict[str, Any], t: float, size: tuple[int, int] = (1280, 720)) -> Image.Image:
     """Khung hình tại thời gian t — tất định, không đồng hồ/ngẫu nhiên."""
-    pal = THEMES.get(board.get("theme", "dark"), THEMES["dark"])
+    style = STYLES.get(normalize_style(board.get("style") or board.get("theme")), STYLES[DEFAULT_STYLE])
+    pal = style["palette"]
     w, h = size
     img = Image.new("RGB", (w, h), pal["bg"])
     draw = ImageDraw.Draw(img, "RGBA")
+    pattern = style["pattern"]
     step = max(24, w // 32)
-    for gx in range(0, w, step):
-        draw.line([(gx, 0), (gx, h)], fill=(*pal["grid"], 90), width=1)
-    for gy in range(0, h, step):
-        draw.line([(0, gy), (w, gy)], fill=(*pal["grid"], 90), width=1)
+    if pattern == "gradient":
+        for gy in range(0, h, 4):
+            f = gy / max(1, h)
+            col = tuple(int(pal["bg"][i] * (1 - f) + pal["panel"][i] * f) for i in range(3))
+            draw.rectangle([0, gy, w, gy + 4], fill=col)
+    elif pattern == "grid":
+        for gx in range(0, w, step):
+            draw.line([(gx, 0), (gx, h)], fill=(*pal["grid"], 90), width=1)
+        for gy in range(0, h, step):
+            draw.line([(0, gy), (w, gy)], fill=(*pal["grid"], 90), width=1)
+    elif pattern == "dots":
+        for gx in range(step // 2, w, step):
+            for gy in range(step // 2, h, step):
+                draw.ellipse([gx - 2, gy - 2, gx + 2, gy + 2], fill=(*pal["grid"], 160))
+    elif pattern == "lines":
+        for gy in range(step, h, step):
+            draw.line([(0, gy), (w, gy)], fill=(*pal["grid"], 110), width=1)
+    elif pattern == "diagonal":
+        for gx in range(-h, w, step * 2):
+            draw.line([(gx, h), (gx + h, 0)], fill=(*pal["grid"], 70), width=2)
     scenes = board["scenes"]
     starts, acc = [], 0.0
     for sc in scenes:
@@ -667,18 +806,19 @@ def render_frame(board: dict[str, Any], t: float, size: tuple[int, int] = (1280,
     idx = max(i for i, st in enumerate(starts) if t >= st - 1e-9)
     scene, local = scenes[idx], t - starts[idx]
     p = local / max(0.1, scene["duration"])
-    enter = _ease(local / 0.55)
+    enter = _ease(local / (0.35 if style["motion"] == "snappy" else 0.55))
     margin = int(w * 0.07)
     # vệt accent chạy nền
     for i in range(3):
-        cx = ((t * 40 + i * w / 3) % (w + 300)) - 150
+        speed_bg = 90 if style["motion"] == "pulse" else 40
+        cx = ((t * speed_bg + i * w / 3) % (w + 300)) - 150
         draw.ellipse([cx, -120, cx + 260, 140], fill=(*pal["accent"], 16))
     kind = scene["kind"]
-    head_font = _font(int(h * (0.085 if kind in ("title", "conclusion") else 0.062)), bold=True)
+    head_font = _font(int(h * (0.085 if kind in ("title", "conclusion") else 0.062) * style["head_scale"]), bold=True, mono=style["mono_head"])
     sub_font = _font(int(h * 0.034))
     body_font = _font(int(h * 0.04))
     hy = int(h * (0.34 if kind in ("title", "conclusion") else 0.1)) + int((1 - enter) * 26)
-    draw.rectangle([margin, hy - int(h * 0.02), margin + int(w * 0.055 * enter), hy - int(h * 0.008)],
+    draw.rectangle([margin, hy - int(h * 0.02), margin + int(w * style["bar"] * enter), hy - int(h * 0.008)],
                    fill=pal["accent"])
     lines = _wrap(draw, scene["headline"], head_font, w - 2 * margin)[:2]
     for i, line in enumerate(lines):
@@ -695,7 +835,7 @@ def render_frame(board: dict[str, Any], t: float, size: tuple[int, int] = (1280,
                 continue
             y = content_y + i * int(h * 0.115)
             draw.rounded_rectangle([margin + int((1 - e) * 40), y, w - margin, y + int(h * 0.095)],
-                                   radius=int(h * 0.02), fill=(*pal["panel"], int(235 * e)))
+                                   radius=int(h * style["radius"]), fill=(*pal["panel"], int(235 * e)))
             draw.ellipse([margin + int(w * 0.02), y + int(h * 0.032),
                           margin + int(w * 0.02) + int(h * 0.032), y + int(h * 0.064)], fill=pal["accent"])
             draw.text((margin + int(w * 0.055), y + int(h * 0.026)), bullet, font=body_font, fill=pal["ink"])
@@ -706,7 +846,7 @@ def render_frame(board: dict[str, Any], t: float, size: tuple[int, int] = (1280,
             e = _ease((local - 0.3 - i * 0.5) / 1.1)
             x = margin + i * (cw + int(w * 0.03))
             y = content_y + int((1 - e) * 30)
-            draw.rounded_rectangle([x, y, x + cw, y + int(h * 0.34)], radius=int(h * 0.025),
+            draw.rounded_rectangle([x, y, x + cw, y + int(h * 0.34)], radius=int(h * style["radius"]),
                                    fill=(*pal["panel"], 240), outline=(*pal["accent"], int(200 * e)), width=2)
             raw = _num(m["value"], float("nan"))
             shown = f"{raw * e:.1f}".rstrip("0").rstrip(".") if raw == raw else m["value"]
@@ -759,7 +899,7 @@ def render_frame(board: dict[str, Any], t: float, size: tuple[int, int] = (1280,
             e = _ease((local - 0.3 - i * 0.4) / 0.6)
             pw = (w - 2 * margin - int(w * 0.03)) // 2
             x = margin + i * (pw + int(w * 0.03)) + int((1 - e) * (60 if i == 0 else -60) * -1)
-            draw.rounded_rectangle([x, content_y, x + pw, int(h * 0.84)], radius=int(h * 0.025),
+            draw.rounded_rectangle([x, content_y, x + pw, int(h * 0.84)], radius=int(h * style["radius"]),
                                    fill=(*pal["panel"], 240),
                                    outline=(*pal["accent"], 220) if i == 1 else (*pal["grid"], 255), width=2)
             draw.text((x + int(w * 0.025), content_y + int(h * 0.03)), side["title"],
@@ -773,7 +913,7 @@ def render_frame(board: dict[str, Any], t: float, size: tuple[int, int] = (1280,
         for i, m in enumerate(metrics):
             x = margin + i * (cw + int(w * 0.02))
             draw.rounded_rectangle([x, content_y, x + cw, content_y + int(h * 0.3)],
-                                   radius=int(h * 0.02), fill=(*pal["panel"], 240))
+                                   radius=int(h * style["radius"]), fill=(*pal["panel"], 240))
             raw = _num(m["value"], float("nan"))
             live = raw * (1 + 0.02 * math.sin(local * 2 + i * 1.7)) if raw == raw else 0
             shown = f"{live:.1f}".rstrip("0").rstrip(".") if raw == raw else m["value"]
@@ -795,7 +935,7 @@ def render_frame(board: dict[str, Any], t: float, size: tuple[int, int] = (1280,
         ay = content_y + int(h * 0.36)
         warn = bool(scene.get("alert"))
         draw.rounded_rectangle([margin, ay, w - margin, ay + int(h * 0.11)],
-                               radius=int(h * 0.02),
+                               radius=int(h * style["radius"]),
                                fill=(*(pal["warn"] if warn else pal["accent"]), 36),
                                outline=pal["warn"] if warn else pal["accent"], width=2)
         draw.text((margin + int(w * 0.025), ay + int(h * 0.032)), alert,

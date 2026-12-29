@@ -76,6 +76,13 @@ Kèm theo trong cùng chế độ: **Game huấn luyện** xuất HTML offline t
 (AI sinh câu hỏi JSON hoặc bộ câu dự phòng) và **Kiểm tra lỗi bằng ảnh** sàng lọc
 local khoanh vùng nghi ngờ + ảnh chú thích (không thay thế phán quyết chất lượng,
 cần người xác nhận). Skill định hướng: `skills/06-video-3d-dashboard-game.md`.
+**12 phong cách thiết kế video** (Qwen chọn 1 mã theo đối tượng/chủ đề, app render
+toàn bộ màu/nền/chữ/thẻ/chuyển động): engineering-dark, light-editorial, blueprint,
+neon-lab, industrial-amber, paper-report, minimal-swiss, glass-gradient,
+terminal-code, pastel-soft, corporate-navy, alert-ops. Nêu phong cách trong prompt
+(vd "phong cách blueprint") là app theo; offline tự chọn theo từ khóa.
+
+![12 phong cách thiết kế video](docs/images/video-styles-contact.png)
 
 ![Cảnh mô phỏng 3D camera AI Vision](docs/images/video-3d-camera-mau.png)
 

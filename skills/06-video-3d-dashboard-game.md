@@ -9,7 +9,7 @@ priority: 60
 metadata:
   author: industrial-report-studio
   role: video-storyboard
-  version: "2026.5"
+  version: "2026.6"
 ---
 
 # Skill 06 — Video kỹ thuật 3D / Dashboard / Game / Kiểm tra ảnh (Qwen ít token)
@@ -21,7 +21,7 @@ Giữ lõi nghề: kịch bản trước, một ý lõi, hiện dần, số đ�
 
 ## 0. Luật cứng
 1. Chỉ trả MỘT JSON theo schema được cấp. Cấm markdown, tọa độ, màu, font, code, SVG.
-2. Model không vẽ. Chỉ chọn `kind`/`template` trong enum đóng và điền slot ngắn;
+2. Model không vẽ. Chỉ chọn `kind`/`template`/`style` trong enum đóng và điền slot ngắn;
    app render chuyển động tất định theo thời gian (hàm thuần của t, không đồng hồ thật).
 3. Có tham chiếu: chỉ dùng số trong tham chiếu, cấm bịa. Không tham chiếu:
    số ước tính ghi `[GIẢ ĐỊNH]`. Thiếu số thì bỏ cảnh số, không chế.
@@ -41,6 +41,24 @@ kpi ≤3 số; chart ≤6 cột, đúng 1 cột nổi bật, nhãn trực tiếp
 Một cảnh một ý. Thứ tự hiện dần theo thứ bậc: tiêu đề → vật chứng → nhãn;
 sơ đồ: nút → cạnh → nhãn; số: đếm tăng ease-out rồi giữ 0,5s, một số một lúc.
 Màu là ngữ nghĩa cố định (accent = chính/đạt, đỏ = lỗi), không cầu vồng.
+
+## 2b. Phong cách thiết kế (style) — chọn đúng 1 mã
+App render toàn bộ màu/nền/chữ/thẻ/chuyển động theo mã; cấm tự chế màu/font.
+Một video một phong cách, không trộn. User nêu phong cách thì theo user.
+Catalog: `engineering-dark` kỹ thuật tối lưới ô (mặc định AI Vision/code) |
+`light-editorial` sáng biên tập (gửi khách/in) | `blueprint` bản vẽ xanh
+(kiến trúc/sơ đồ/đo kiểm) | `neon-lab` neon tím/cyan (demo AI/công nghệ) |
+`industrial-amber` than/hổ phách sọc chéo (dây chuyền/an toàn) |
+`paper-report` giấy kem (SOP/tài liệu/đào tạo) | `minimal-swiss` trắng/đỏ
+chữ lớn (lãnh đạo) | `glass-gradient` kính mờ chuyển sắc (giới thiệu sản phẩm) |
+`terminal-code` đen/xanh mono (code/log/hệ thống) | `pastel-soft` pastel bo
+tròn (đào tạo thân thiện) | `corporate-navy` navy/vàng (điều hành/chào dự án) |
+`alert-ops` đỏ cảnh báo (sự cố/dừng máy).
+Cây chọn khi user không nêu: đối tượng khách/lãnh đạo → light-editorial,
+minimal-swiss hoặc corporate-navy; chủ đề sơ đồ/kiến trúc → blueprint;
+code/log → terminal-code; dây chuyền/an toàn → industrial-amber, sự cố →
+alert-ops; demo AI → neon-lab; còn lại engineering-dark. Trả `"style":"<mã>"`
+ở cấp storyboard, không đặt style từng cảnh.
 
 ## 3. Mô phỏng 3D (sim3d) — chọn mẫu + tham số
 `template`: `conveyor` dây chuyền | `camera` camera AI Vision quét PASS/FAIL |
@@ -77,4 +95,4 @@ không khẳng định đạt/không đạt chất lượng chỉ từ thống k
 
 ## 7. Tự kiểm trước khi trả (im lặng)
 Đủ cung 5 đoạn? Cảnh đầu hook? Tổng duration ≈30? Mọi số có nguồn/[GIẢ ĐỊNH]?
-kind/template đúng enum? Chữ trong ngân sách? JSON parse được, không ký tự thừa?
+kind/template/style đúng enum, một phong cách duy nhất? Chữ trong ngân sách? JSON parse được, không ký tự thừa?
