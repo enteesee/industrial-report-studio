@@ -177,3 +177,4 @@ Mỗi slide trong dàn ý phải chọn đúng archetype và cam kết đạt **
 
 - Patch: chỉ sửa slide đích bằng patch ops, ngoài phạm vi bất biến; thiếu dữ liệu để `null` + `assumption_tag`; validate bằng code, sửa slide fail tối đa 1–2 vòng.
 - Đồ họa: chỉ định `layout:"graphic"` + `kind` ngay trong dàn ý; deck kỹ thuật có bìa + ít nhất một sơ đồ/quy trình/mặt cắt; hiệu ứng theo mạch kể, tiết chế.
+- BRIEF TỐI CAO: prompt người dùng thắng mẫu/mặc định/mạch chung; trích chủ đề/đối tượng/số slide/phong cách/điểm nhấn/cấm kỵ thành checklist, cuối deck đối chiếu từng yêu cầu, thiếu là sửa.

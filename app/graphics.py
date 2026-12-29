@@ -1698,7 +1698,7 @@ def compile_scene(slide: dict[str, Any], theme: dict[str, Any], *, number: int =
         # xấu (<70) thì dựng lại bằng mẫu khóa sẵn, giữ nội dung model quyết.
         prims = beautify_primitives(prims)
         aesthetic = score_scene_aesthetics(prims, theme)
-        if aesthetic["score"] < 70:
+        if aesthetic["score"] < 75:
             rebuilt = _rebuild_freeform_deterministic(slide, theme, prims)
             new_score = score_scene_aesthetics(rebuilt, theme)
             if new_score["score"] > aesthetic["score"]:
@@ -1772,6 +1772,8 @@ def compile_scene(slide: dict[str, Any], theme: dict[str, Any], *, number: int =
                                   "delay_ms": order * animation["stagger_ms"],
                                   "duration_ms": animation["duration_ms"]}
                 order += 1
+    if not aesthetic:
+        aesthetic = score_scene_aesthetics(prims, theme)
     scene = {
         "schema": "irs.scene.v2", "kind": kind, "layout": layout,
         "canvas": {"w": canvas_w, "h": canvas_h},
@@ -1998,7 +2000,7 @@ def render_scene_pptx(slide: Any, scene: dict[str, Any], slide_w_in: float, slid
                             for run in para.runs:
                                 run.font.name = p.get("font") or DEFAULT_FONT
                                 run.font.size = Pt(float(p.get("font_size") or 13)); run.font.bold = ci == 0
-                                run.font.color.rgb = _rgb(p.get("text_color") or "#111111")
+                                run.font.color.rgb = _rgb("#7F1D1D" if ri in highlight else (p.get("text_color") or "#111111"))
                 shape = gf
         elif ptype == "icon":
             scale = min(p["w"], p["h"]) / 24.0
@@ -2299,7 +2301,7 @@ def render_scene_png_bytes(scene: dict[str, Any], width: int = 1600) -> bytes:
                                     fill=_rgba(fillc or "#FFFFFF"), outline=_rgba(p.get("border_color") or "#CCCCCC"), width=1)
                         val = row[ci] if ci < len(row) else ""
                         d.text((X(p["x"] + ci * cw + 12), X(p["y"] + (ri + 1) * rh + rh / 2) - 11 * scale), val,
-                               font=fcb if ci == 0 else fc, fill=_rgba(p.get("text_color") or "#111111"))
+                               font=fcb if ci == 0 else fc, fill=_rgba("#7F1D1D" if ri in highlight else (p.get("text_color") or "#111111")))
         elif t == "icon":
             sc = min(p["w"], p["h"]) / 24.0
             ox = p["x"] + (p["w"] - 24 * sc) / 2; oy = p["y"] + (p["h"] - 24 * sc) / 2

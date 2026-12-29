@@ -150,3 +150,4 @@ Trước khi vẽ: cái gì chảy = `flow`; vùng theo giai đoạn 1-3 khối;
 | Ngoại lệ/thử lại/dự phòng? | `error_flow` | `steps/edges` try→catch→retry/backoff→fallback→log |
 Luật: tên khối = tên hàm/lớp/bảng thật trong code, không bịa; decision phải đủ hai nhánh có nhãn; vòng lặp có điều kiện dừng; sequence return nét đứt, async ghi rõ; ERD ghi PK/FK + cardinality; state ghi sự kiện kích hoạt, không chỉ mũi tên trống. TỐT: `validate() hợp lệ? —Sai→ trả 422`. XẤU: hộp "Xử lý" nối hộp "Kết thúc" không điều kiện.
 - Tự kiểm sơ đồ code: đúng kind, đủ nhánh/điều kiện dừng, tên thật, nhãn không đè, live view khớp PPTX.
+- Nhịp: ≤2 slide liên tiếp cùng layout; một điểm nhấn; hình giải thích kết luận.

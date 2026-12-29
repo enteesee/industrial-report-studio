@@ -170,3 +170,4 @@ Trả về **DUY NHẤT một đối tượng JSON hợp lệ**:
 - Slide `graphic`: kiểm tra chọn đúng kind, nhãn nối không đè chữ, số đánh dấu khớp chú thích, tương phản ≥4.5:1, không hình đặc che chữ, không chữ tràn hộp.
 - Hiệu ứng: transition/entrance phải tiết chế (fade/push/wipe/morph; fade/fly_in/wipe/zoom), stagger ≤150ms; hiệu ứng lòe loẹt là lỗi medium.
 - WYSIWYG: live view và PPTX cùng một scene; nếu phát hiện mô tả đồ họa mơ hồ khiến hai phía có thể lệch, yêu cầu Designer dùng `graphic_spec` thay vì primitive tự do.
+- Đối chiếu brief từng yêu cầu (số slide, bắt buộc, cấm kỵ), chữ mẫu, trùng tiêu đề/kết luận, lặp khuôn layout; deck chán/lặp khuôn là fail dù đúng schema.

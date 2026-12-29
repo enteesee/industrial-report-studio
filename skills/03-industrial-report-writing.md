@@ -159,3 +159,4 @@ Mỗi thẻ chân trời phải trả lời rõ **Làm gì + Ai chủ trì + K�
 - [ ] Độ dài mỗi bullet ≤ 120 ký tự, không có đoạn văn dài quá 3 dòng.
 - [ ] Speaker notes dài 2–3 câu (≤ 260 ký tự), dự phòng ít nhất 1 câu hỏi phản biện của Ban Giám đốc.
 - [ ] Bảo toàn nguyên văn mọi nhãn `DỮ LIỆU MẪU`, `[ASSUMPTION]` và thuật ngữ kỹ thuật chuẩn.
+- Mỗi slide một câu hỏi riêng → kết luận riêng có danh từ/số cụ thể → bằng chứng → hệ quả; cấm chữ mẫu chung chung không gắn dữ kiện; không ép một mạch cho mọi báo cáo.

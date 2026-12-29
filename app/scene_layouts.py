@@ -60,6 +60,21 @@ def _base(slide, theme, kicker):
 def _agenda(slide, theme):
     prims = _base(slide, theme, "Mục lục / Chuyển phần")
     items = [str(i) for i in (slide.get("bullets") or [])][:5]
+    if str(slide.get("variant") or "") in ("alt", "editorial", "rows", "statement", "asymmetric_60_40") and items:
+        # Editorial: số lớn bên trái, hàng chữ có đường kẻ — không lưới thẻ đều.
+        prims.append(_p("rect", X, TOP, 10, BOT - TOP, fill="$accent"))
+        row = (BOT - TOP) / len(items)
+        for i, item in enumerate(items):
+            y = TOP + i * row
+            _txt(prims, X + 44, y + 6, 150, row - 12, f"{i+1:02d}", 44, bold=True,
+                 color="$accent", valign="middle")
+            _txt(prims, X + 224, y + 6, W - 260, row - 12, item, 21, bold=True,
+                 color="$text", line_spacing=1.2, valign="middle")
+            if i < len(items) - 1:
+                prims.append(_p("line", X + 44, y + row, W - 44, 1.5,
+                                points=[[X + 44, y + row], [X + W, y + row]],
+                                line="$border", line_width=1.2))
+        return prims
     if not items:
         items = ["Tổng quan", "Phân tích", "Giải pháp", "Quyết định"]
     n = len(items)
@@ -100,12 +115,13 @@ def _kpi(slide, theme):
         if k.get("target"):
             _txt(prims, x + 26, TOP + 250, cw - 52, 40, str(k["target"]), 13.5, color="$muted")
         spark = [float(v) for v in (k.get("sparkline") or []) if isinstance(v, (int, float))]
-        if len(spark) >= 2:
+        if len(spark) >= 2 and not k.get("reason"):
             lo, hi = min(spark), max(spark)
             bw = (cw - 52) / len(spark)
+            spark_base = TOP + ch - 112
             for j, v in enumerate(spark):
-                bh = 24 + 58 * ((v - lo) / (hi - lo) if hi > lo else 0.5)
-                prims.append(_p("rect", x + 26 + j * bw + 3, TOP + 372 - bh, bw - 6, bh,
+                bh = 18 + 44 * ((v - lo) / (hi - lo) if hi > lo else 0.5)
+                prims.append(_p("rect", x + 26 + j * bw + 3, spark_base - bh, bw - 6, bh,
                                 fill=palette[i % len(palette)], alpha=0.35 + 0.65 * (j + 1) / len(spark)))
         prog = k.get("progress")
         if isinstance(prog, (int, float)):
@@ -182,12 +198,13 @@ def _table(slide, theme):
 
 def _two_col(slide, theme, kicker="Phân tích hai cột"):
     prims = _base(slide, theme, kicker)
-    cw = (W - 28) / 2
+    widths = [W * 0.58 - 14, W * 0.42 - 14] if str(slide.get("variant") or "") in ("alt", "editorial", "rows", "statement", "asymmetric_60_40") else [(W - 28) / 2] * 2
+    xs = [X, X + widths[0] + 28]
     for i, (title, items) in enumerate([
         (slide.get("left_title") or "Cột trái", slide.get("left_bullets") or []),
         (slide.get("right_title") or "Cột phải", slide.get("right_bullets") or []),
     ]):
-        x = X + i * (cw + 28)
+        x, cw = xs[i], widths[i]
         _card(prims, x, TOP, cw, BOT - TOP)
         prims.append(_p("rect", x, TOP, cw, 12, fill="$accent" if i == 0 else "$accent2"))
         _txt(prims, x + 30, TOP + 34, cw - 60, 76, str(title), 20, bold=True, color="$text", line_spacing=1.15)
@@ -272,6 +289,22 @@ def _image_caption(slide, theme):
 def _conclusion(slide, theme, kicker="Kết luận & quyết định"):
     prims = _base(slide, theme, kicker)
     items = [str(i) for i in (slide.get("bullets") or slide.get("recommendations") or [])][:5]
+    if str(slide.get("variant") or "") in ("alt", "editorial", "rows", "statement", "asymmetric_60_40") and items:
+        prims.append(_p("rect", X, TOP, 560, BOT - TOP, fill="$accent"))
+        _txt(prims, X + 40, TOP + 44, 480, 60, "QUYẾT ĐỊNH", 15, bold=True, color="#FFFFFF")
+        _txt(prims, X + 40, TOP + 116, 480, BOT - TOP - 170,
+             str(slide.get("conclusion") or items[0]), 30, bold=True,
+             color="#FFFFFF", line_spacing=1.18)
+        bx = X + 604
+        row = (BOT - TOP) / max(1, len(items))
+        for i, item in enumerate(items):
+            y = TOP + i * row
+            prims.append(_p("ellipse", bx, y + 10, 52, 52, fill="$accent"))
+            _txt(prims, bx, y + 20, 52, 34, str(i + 1), 20, bold=True,
+                 color="#FFFFFF", align="center", valign="middle")
+            _txt(prims, bx + 76, y + 4, W - 604 - 76, row - 10, item, 17,
+                 bold=True, color="$text", line_spacing=1.22, valign="middle")
+        return prims
     if not items:
         items = [str(slide.get("conclusion") or "")]
     n = len(items)
@@ -291,8 +324,17 @@ def _conclusion(slide, theme, kicker="Kết luận & quyết định"):
 
 def _appendix(slide, theme):
     prims = _base(slide, theme, "Phụ lục & tham chiếu")
+    items = [str(i) for i in (slide.get("bullets") or []) if str(i).strip()][:8]
+    if str(slide.get("variant") or "") in ("alt", "editorial", "rows", "statement", "asymmetric_60_40") and len(items) > 3:
+        half = (len(items) + 1) // 2
+        for c, part in enumerate((items[:half], items[half:])):
+            x = X + c * ((W - 28) / 2 + 28)
+            _card(prims, x, TOP, (W - 28) / 2, BOT - TOP)
+            _bullets(prims, part, x + 32, TOP + 34, (W - 28) / 2 - 64,
+                     BOT - TOP - 68, 16, max_items=4)
+        return prims
     _card(prims, X, TOP, W, BOT - TOP)
-    _bullets(prims, slide.get("bullets"), X + 36, TOP + 34, W - 72, BOT - TOP - 68, 16.5, max_items=8)
+    _bullets(prims, items, X + 36, TOP + 34, W - 72, BOT - TOP - 68, 16.5, max_items=8)
     return prims
 
 

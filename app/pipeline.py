@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 
+from app.brief import brief_block, extract_brief, repair_deck_brief, verify_deck_brief
 from app.ai_client import AIClientError, OpenAICompatibleClient, _is_transient_ai_error
 from app.ai_log import log_ai_event, normalize_feature_key
 from app.cache import compute_sha256_text, get_cached_analysis, set_cached_analysis
@@ -1368,6 +1369,11 @@ async def run_pipeline(
         crea = resolve_creativity_level(directives["creativity"])
     if prompt_target_total and not is_edit_mode:
         slide_count = int(prompt_target_total)
+    brief = extract_brief(
+        effective_edit_instr or combined_user_prompt, title=title,
+        objective=objective, audience=audience, tone=tone,
+        slide_count=(prompt_target_total or (None if is_edit_mode else slide_count)))
+    brief_text = brief_block(brief)
 
     raw_refs = list(references or [])
     if is_edit_mode and len(selected_indices) == 1:
@@ -1448,7 +1454,7 @@ async def run_pipeline(
     )
 
     if is_edit_mode and existing_slide_plan is not None:
-        mode_header = _build_minimal_edit_context(
+        mode_header = (brief_text + "\n\n" if brief_text else "") + _build_minimal_edit_context(
             existing_slide_plan=existing_slide_plan,
             selected_indices=selected_indices,
             edit_instructions=effective_edit_instr,
@@ -1488,7 +1494,8 @@ async def run_pipeline(
             else ""
         )
         mode_header = (
-            f"=== {mode_label} (Tối ưu: {opt_mode} | Sáng tạo: {crea['label']}) ===\n"
+            (brief_text + "\n\n" if brief_text else "")
+            + f"=== {mode_label} (Tối ưu: {opt_mode} | Sáng tạo: {crea['label']}) ===\n"
             f"Loại mẫu: {tpl['name']} ({tpl['id']})\n"
             f"Hướng dẫn mẫu: {tpl['prompt_guidance']}\n"
             f"KPI gợi ý: {', '.join(tpl['suggested_kpis'])}\n"
@@ -1641,7 +1648,8 @@ async def run_pipeline(
             user_prompt = (
                 f"{mode_header}\n"
                 f"=== KHO TÀI LIỆU THAM CHIẾU (TRÍCH DẪN [Nguồn: tên]) ===\n{source_block}\n\n"
-                "Hãy lập dàn ý & đặc tả cấu trúc từng slide ngắn gọn. Mỗi slide ghi rõ layout phù hợp và nguồn `[Nguồn: tên]`."
+                "Hãy lập dàn ý theo đúng BRIEF TỐI CAO. Mỗi slide ghi: câu hỏi riêng, kết luận dự kiến, "
+                "bằng chứng, hình chính, layout (nhịp đa dạng, không lặp một khuôn), nguồn `[Nguồn: tên]`."
             )
             response_format = None
         elif step == "analyst":
@@ -1658,8 +1666,10 @@ async def run_pipeline(
                 f"{mode_header}\n"
                 f"=== DÀN Ý TỪ PLANNER ===\n{outputs.get('planner', '')}\n\n"
                 f"=== PHÂN TÍCH TỪ ANALYST ===\n{outputs.get('analyst', '')}\n\n"
-                "Hãy soạn thảo chi tiết nội dung từng slide theo mạch Tổng quan → Số liệu → Nguyên nhân → Rủi ro → Hành động (Owner/Deadline), "
-                "kèm speaker notes ngắn và trích dẫn `[Nguồn: tên]`."
+                "Hãy soạn nội dung từng slide theo đúng BRIEF TỐI CAO và dàn ý — không ép mạch chung. "
+                "Mỗi slide ghi rõ: câu hỏi riêng | kết luận riêng (danh từ/số cụ thể từ dữ kiện) | bằng chứng | "
+                "hình chính giải thích kết luận | hệ quả/quyết định. Cấm chữ mẫu chung chung không gắn dữ kiện. "
+                "Kèm speaker notes ngắn và trích dẫn `[Nguồn: tên]`."
             )
             response_format = None
         elif step == "designer":
@@ -1697,6 +1707,9 @@ async def run_pipeline(
                 "bạn chỉ quyết nội dung, dạng sơ đồ, khối, nhãn và luồng; app lo toàn bộ hình học đẹp tất định "
                 "(căn lưới, phân cấp, chống chồng/tràn, chấm thẩm mỹ, tự dựng lại khi xấu). "
                 "Mỗi slide graphic kèm `animation:{enabled:true,transition:fade|push|wipe|morph,entrance:fade|fly_in|wipe|zoom,stagger_ms:80,duration_ms:450}` tiết chế. "
+                "NHỊP THIẾT KẾ: không quá 2 slide liên tiếp cùng layout; xen bìa/mục lục/chuyển phần/nội dung dày/kết luận; "
+                "mỗi slide một điểm nhấn thị giác, hình chính phải giải thích đúng kết luận của slide đó, "
+                "tiêu đề là kết luận có danh từ/số cụ thể, không tiêu đề chung chung. "
                 f"Hãy xuất DUY NHẤT một JSON gọn hợp lệ đúng schema Slide Plan gồm mảng `slides` (không được rỗng, "
                 f"mỗi slide có tiêu đề & nội dung riêng biệt không trùng lặp) với `theme: \"{resolved_theme['id']}\"`."
                 f"{edit_json_note}"
@@ -2229,6 +2242,21 @@ async def run_pipeline(
                 },
             )
 
+    if isinstance(slide_plan, dict) and slide_plan.get("slides"):
+        repair_actions = repair_deck_brief(slide_plan, brief)
+        brief_check = verify_deck_brief(slide_plan, brief)
+        brief_check["repair_actions"] = repair_actions
+        if isinstance(qa_report, dict):
+            qa_report["brief_check"] = brief_check
+        else:
+            qa_report = {"engine": "brief_check", "brief_check": brief_check,
+                         "passed": brief_check["passed"], "score": brief_check["score"],
+                         "summary": "Đối chiếu brief: " + ("đạt" if brief_check["passed"]
+                                     else "; ".join(brief_check["missing"][:4])),
+                         "issues": [], "checklist": brief_check["checks"]}
+        await _emit(emit_cb, "log", {"step": "brief_check",
+                    "message": f"Đối chiếu brief {brief_check['score']}/100"
+                               + ("" if brief_check["passed"] else " — thiếu: " + "; ".join(brief_check["missing"][:4]))})
     final_slides = (slide_plan.get("slides") or []) if isinstance(slide_plan, dict) else []
     if not final_slides:
         raise PipelineParseError(
