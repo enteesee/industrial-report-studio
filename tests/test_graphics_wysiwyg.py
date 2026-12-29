@@ -104,3 +104,42 @@ def test_all_generators_compile():
         scene = compile_scene({"layout": "graphic", "title": "Mẫu", "conclusion": "Kết luận",
                                "graphic_spec": {"kind": kind}}, theme)
         assert scene and scene["primitives"], kind
+
+
+def test_multidomain_architecture_kinds_compile_qc():
+    from app.graphics import GRAPHIC_KINDS
+    theme = resolve_theme("technical-blueprint")
+    for kind in GRAPHIC_KINDS:
+        scene = compile_scene({"layout": "graphic", "title": "Mẫu", "conclusion": "Kết luận",
+                               "graphic_spec": {"kind": kind}}, theme)
+        assert scene and scene["qc"]["passed"], (kind, scene["qc"])
+
+
+def test_multidomain_deck_wysiwyg_export():
+    from app.graphics import sample_multidomain_deck
+    deck = sample_multidomain_deck()
+    theme = resolve_theme(deck["theme"])
+    scenes = [compile_scene(s, theme, number=i + 1, total=3)
+              for i, s in enumerate(deck["slides"])]
+    assert [s["kind"] for s in scenes] == [
+        "ai_architecture", "optical_system", "software_architecture"]
+    assert all(s["qc"]["passed"] for s in scenes)
+    prs = Presentation(io.BytesIO(export_pptx_bytes(deck)))
+    assert len(prs.slides) == 3
+    for slide, scene in zip(prs.slides, scenes):
+        texts = [p for p in scene["primitives"] if p.get("text")]
+        boxes = [sh for sh in slide.shapes if sh.has_text_frame and sh.text_frame.text.strip()]
+        assert len(boxes) >= len(texts) - 2
+
+
+def test_architecture_custom_domain_composable():
+    """Lĩnh vực lạ: tự đặt vùng/khối/luồng bằng bộ dùng chung, không cần mẫu cứng."""
+    theme = resolve_theme("swiss-industrial")
+    scene = compile_scene({"layout": "graphic", "title": "Hệ xử lý nước", "conclusion": "Tuần hoàn",
+        "graphic_spec": {"kind": "architecture_diagram",
+            "layers": [{"id": "in", "label": "Đầu vào"}, {"id": "treat", "label": "Xử lý"}],
+            "nodes": [
+                {"id": "TANK", "layer": "in", "code": "TK", "label": "Bể chứa", "icon": "drop"},
+                {"id": "PUMP", "layer": "treat", "code": "P1", "label": "Bơm lọc", "icon": "motor"}],
+            "edges": [{"from": "TANK", "to": "PUMP", "label": "nước thô", "flow": "material"}]}}, theme)
+    assert scene["qc"]["passed"], scene["qc"]

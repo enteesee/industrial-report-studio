@@ -10,7 +10,10 @@ Live view QML, renderer PNG kiểm chứng và renderer PPTX native đều đọ
 AI (Designer) có 2 cách ra đồ họa:
 1. `graphic_spec`: {kind, ...dữ liệu} — generator tất định dựng scene đẹp
    (cover_art / system_diagram / process_flow / donut_infographic /
-   bar_infographic / cross_section / timeline_graphic).
+   bar_infographic / cross_section / timeline_graphic / kiến trúc đa lĩnh vực:
+   ai_architecture / optical_system / software_architecture /
+   electrical_control / mechanical_system / production_line / org_chart /
+   data_flow / architecture_diagram).
 2. `graphics`: danh sách primitive tự do AI tự vẽ (schema validate chặt).
 
 Font: chỉ dùng font đóng gói trong app (Be Vietnam Pro / Inter /
@@ -46,7 +49,36 @@ PRIMITIVE_TYPES = (
 GRAPHIC_KINDS = (
     "cover_art", "system_diagram", "process_flow", "donut_infographic",
     "bar_infographic", "cross_section", "timeline_graphic",
+    # Sơ đồ kiến trúc đa lĩnh vực: khối/biểu tượng/đường nối dùng chung,
+    # AI ghép theo lĩnh vực thay vì khóa cứng một mẫu.
+    "architecture_diagram", "ai_architecture", "optical_system",
+    "software_architecture", "electrical_control", "mechanical_system",
+    "production_line", "org_chart", "data_flow",
 )
+
+# Lĩnh vực -> (kicker mặc định, hướng xếp vùng)
+ARCHITECTURE_DOMAINS = {
+    "architecture_diagram": ("Sơ đồ kiến trúc", "columns"),
+    "ai_architecture": ("Kiến trúc AI", "columns"),
+    "software_architecture": ("Kiến trúc phần mềm", "columns"),
+    "electrical_control": ("Điện & điều khiển", "columns"),
+    "mechanical_system": ("Hệ cơ khí", "columns"),
+    "production_line": ("Dây chuyền sản xuất", "columns"),
+    "org_chart": ("Sơ đồ tổ chức", "rows"),
+    "data_flow": ("Luồng dữ liệu", "columns"),
+}
+
+# Kiểu luồng -> (màu, nét, nhãn chú giải). Một bộ dùng chung mọi lĩnh vực:
+# dữ liệu/tín hiệu/ánh sáng/điện/vật liệu/phản hồi nhìn là phân biệt được.
+FLOW_STYLES = {
+    "data": ("$accent", "solid", "Dữ liệu"),
+    "signal": ("$accent2", "dash", "Tín hiệu"),
+    "light": ("#D97706", "solid", "Ánh sáng"),
+    "power": ("#B91C1C", "solid", "Điện / công suất"),
+    "material": ("#2E6B4E", "solid", "Vật liệu"),
+    "feedback": ("$muted", "dash", "Phản hồi"),
+    "control": ("$accent2", "solid", "Điều khiển"),
+}
 
 # Biểu tượng vector nét đơn sắc, viewBox 0..24, mỗi icon là list polyline.
 ICON_PATHS: dict[str, list[list[tuple[float, float]]]] = {
@@ -66,6 +98,30 @@ ICON_PATHS: dict[str, list[list[tuple[float, float]]]] = {
     "press": [[(5, 3), (19, 3), (19, 7), (5, 7), (5, 3)], [(12, 7), (12, 13)], [(7, 13), (17, 13), (17, 16), (7, 16), (7, 13)], [(4, 20), (20, 20)]],
     "drop": [[(12, 3), (18, 12), (16, 18), (12, 20), (8, 18), (6, 12), (12, 3)]],
     "clock": [[(12, 4), (12, 12), (17, 15)]],
+    "brain": [[(8, 5), (5, 8), (5, 13), (8, 16), (8, 20), (12, 20), (12, 4), (8, 5)], [(16, 5), (19, 8), (19, 13), (16, 16), (16, 20), (12, 20)], [(8, 10), (11, 10)], [(13, 14), (16, 14)]],
+    "cpu": [[(7, 7), (17, 7), (17, 17), (7, 17), (7, 7)], [(10, 10), (14, 10), (14, 14), (10, 14), (10, 10)], [(9, 4), (9, 7)], [(15, 4), (15, 7)], [(9, 17), (9, 20)], [(15, 17), (15, 20)], [(4, 9), (7, 9)], [(4, 15), (7, 15)], [(17, 9), (20, 9)], [(17, 15), (20, 15)]],
+    "database": [[(5, 5), (19, 5), (19, 19), (5, 19), (5, 5)], [(5, 5), (8, 3), (16, 3), (19, 5)], [(5, 12), (19, 12)]],
+    "cloud": [[(7, 19), (17, 19), (20, 15), (18, 11), (14, 11), (12, 7), (8, 8), (6, 12), (4, 15), (7, 19)]],
+    "user": [[(12, 5), (15, 8), (12, 11), (9, 8), (12, 5)], [(5, 20), (7, 15), (17, 15), (19, 20)]],
+    "api": [[(8, 6), (4, 12), (8, 18)], [(16, 6), (20, 12), (16, 18)], [(13, 5), (11, 19)]],
+    "queue": [[(4, 6), (10, 6), (10, 12), (4, 12), (4, 6)], [(11, 6), (17, 6), (17, 12), (11, 12), (11, 6)], [(7, 15), (20, 15)], [(16, 11), (20, 15), (16, 19)]],
+    "server": [[(5, 4), (19, 4), (19, 10), (5, 10), (5, 4)], [(5, 14), (19, 14), (19, 20), (5, 20), (5, 14)], [(8, 7), (9, 7)], [(8, 17), (9, 17)]],
+    "network": [[(12, 5), (12, 10)], [(6, 19), (6, 14), (18, 14), (18, 19)], [(12, 10), (12, 14)], [(9, 3), (15, 3), (15, 7), (9, 7), (9, 3)]],
+    "code": [[(8, 7), (4, 12), (8, 17)], [(16, 7), (20, 12), (16, 17)]],
+    "lens": [[(12, 3), (16, 8), (16, 16), (12, 21), (8, 16), (8, 8), (12, 3)], [(12, 6), (12, 18)]],
+    "mirror": [[(6, 20), (18, 4)], [(9, 20), (13, 15)], [(14, 20), (18, 15)], [(4, 12), (10, 12)], [(14, 8), (20, 4)]],
+    "light": [[(12, 3), (12, 7)], [(5, 6), (8, 9)], [(19, 6), (16, 9)], [(9, 21), (15, 21)], [(10, 17), (14, 17)], [(8, 13), (10, 17), (14, 17), (16, 13), (14, 9), (10, 9), (8, 13)]],
+    "camera": [[(4, 8), (20, 8), (20, 19), (4, 19), (4, 8)], [(9, 8), (11, 5), (15, 5), (17, 8)], [(12, 11), (15, 14), (12, 17), (9, 14), (12, 11)]],
+    "eye": [[(3, 12), (8, 6), (16, 6), (21, 12), (16, 18), (8, 18), (3, 12)], [(12, 9), (15, 12), (12, 15), (9, 12), (12, 9)]],
+    "switch": [[(5, 18), (15, 7)], [(5, 21), (5, 18)], [(15, 4), (18, 7), (15, 10), (12, 7), (15, 4)], [(19, 18), (19, 21)]],
+    "plc": [[(4, 5), (20, 5), (20, 19), (4, 19), (4, 5)], [(7, 9), (10, 9)], [(13, 9), (16, 9)], [(7, 14), (17, 14)]],
+    "box": [[(4, 8), (12, 4), (20, 8), (20, 17), (12, 21), (4, 17), (4, 8)], [(4, 8), (12, 12), (20, 8)], [(12, 12), (12, 21)]],
+    "doc": [[(7, 3), (15, 3), (19, 7), (19, 21), (7, 21), (7, 3)], [(15, 3), (15, 7), (19, 7)], [(10, 12), (16, 12)], [(10, 16), (16, 16)]],
+    "search": [[(10, 4), (16, 10), (10, 16), (4, 10), (10, 4)], [(15, 15), (20, 20)]],
+    "chat": [[(4, 5), (20, 5), (20, 16), (12, 16), (7, 20), (7, 16), (4, 16), (4, 5)]],
+    "conveyor": [[(3, 16), (21, 16)], [(6, 13), (8, 16), (6, 19), (4, 16), (6, 13)], [(12, 13), (14, 16), (12, 19), (10, 16), (12, 13)], [(18, 13), (20, 16), (18, 19), (16, 16), (18, 13)], [(7, 10), (11, 10), (11, 13), (7, 13), (7, 10)]],
+    "robot": [[(7, 9), (17, 9), (17, 17), (7, 17), (7, 9)], [(12, 9), (12, 5)], [(9, 13), (10, 13)], [(14, 13), (15, 13)], [(9, 20), (15, 20)]],
+    "people": [[(8, 5), (11, 8), (8, 11), (5, 8), (8, 5)], [(16, 5), (19, 8), (16, 11), (13, 8), (16, 5)], [(3, 20), (5, 15), (11, 15), (13, 20)], [(13, 20), (15, 15), (19, 15), (21, 20)]],
 }
 
 _HEX_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
@@ -305,7 +361,7 @@ def qc_scene(scene: dict[str, Any], *, autofix: bool = True) -> dict[str, Any]:
         # Tương phản với nền/hình nằm dưới chữ.
         under = bg
         for q in prims:
-            if q["z"] < p["z"] and q.get("fill") and q["type"] not in ("text", "icon"):
+            if q["z"] < p["z"] and q.get("fill") and q["alpha"] > 0.5 and q["type"] not in ("text", "icon"):
                 cx, cy = p["x"] + p["w"] / 2, p["y"] + p["h"] / 2
                 if q["x"] <= cx <= q["x"] + q["w"] and q["y"] <= cy <= q["y"] + q["h"]:
                     under = q["fill"]
@@ -589,10 +645,402 @@ def _gen_timeline(slide: dict, theme: dict, spec: dict) -> list[dict]:
     return prims
 
 
+# ------------------------------------------------- Sơ đồ kiến trúc đa lĩnh vực
+# Một bộ khối/biểu tượng/đường nối dùng chung: AI chỉ khai báo vùng (layer),
+# khối (node) và luồng (edge + flow), generator xếp chỗ + vẽ. Đổi lĩnh vực
+# (AI, hệ quang, phần mềm, điện, cơ khí, sản xuất, tổ chức) không đổi bộ máy.
+_DOMAIN_PRESETS: dict[str, dict[str, Any]] = {
+    "ai_architecture": {
+        "layers": [{"id": "data", "label": "Dữ liệu"}, {"id": "train", "label": "Huấn luyện"},
+                   {"id": "serve", "label": "Suy luận"}, {"id": "app", "label": "Ứng dụng"}],
+        "nodes": [
+            {"id": "SRC", "layer": "data", "code": "DATA", "label": "Nguồn dữ liệu", "sub": "Tài liệu · log · cảm biến", "icon": "database"},
+            {"id": "ETL", "layer": "data", "code": "ETL", "label": "Làm sạch & gắn nhãn", "sub": "Chuẩn hóa · kiểm chất lượng", "icon": "gear"},
+            {"id": "TRAIN", "layer": "train", "code": "TRAIN", "label": "Huấn luyện mô hình", "sub": "GPU · tinh chỉnh", "icon": "cpu"},
+            {"id": "EVAL", "layer": "train", "code": "EVAL", "label": "Đánh giá", "sub": "Bộ kiểm tra độc lập", "icon": "check"},
+            {"id": "MODEL", "layer": "serve", "code": "MODEL", "label": "Mô hình suy luận", "sub": "API · độ trễ thấp", "icon": "brain"},
+            {"id": "RAG", "layer": "serve", "code": "RAG", "label": "Truy xuất tri thức", "sub": "Vector DB · trích dẫn", "icon": "search"},
+            {"id": "AGENT", "layer": "app", "code": "AGENT", "label": "Agent điều phối", "sub": "Lập kế hoạch · gọi công cụ", "icon": "robot"},
+            {"id": "UI", "layer": "app", "code": "UI", "label": "Người dùng", "sub": "Hỏi đáp · báo cáo", "icon": "user"}],
+        "edges": [
+            {"from": "SRC", "to": "ETL", "label": "thô", "flow": "data"},
+            {"from": "ETL", "to": "TRAIN", "label": "tập huấn luyện", "flow": "data"},
+            {"from": "TRAIN", "to": "EVAL", "label": "checkpoint", "flow": "data"},
+            {"from": "EVAL", "to": "MODEL", "label": "đạt chuẩn", "flow": "data"},
+            {"from": "RAG", "to": "MODEL", "label": "ngữ cảnh", "flow": "data"},
+            {"from": "MODEL", "to": "AGENT", "label": "kết quả", "flow": "data"},
+            {"from": "AGENT", "to": "UI", "label": "trả lời", "flow": "data"},
+            {"from": "UI", "to": "AGENT", "label": "yêu cầu", "flow": "feedback"}]},
+    "software_architecture": {
+        "layers": [{"id": "client", "label": "Client"}, {"id": "api", "label": "API / Dịch vụ"},
+                   {"id": "data", "label": "Dữ liệu"}],
+        "nodes": [
+            {"id": "WEB", "layer": "client", "code": "WEB", "label": "Web / Mobile", "sub": "Giao diện người dùng", "icon": "user"},
+            {"id": "GW", "layer": "api", "code": "GW", "label": "API Gateway", "sub": "Xác thực · giới hạn tần suất", "icon": "api"},
+            {"id": "SVC", "layer": "api", "code": "SVC", "label": "Dịch vụ nghiệp vụ", "sub": "Logic · quy tắc", "icon": "server"},
+            {"id": "QUEUE", "layer": "api", "code": "MQ", "label": "Hàng đợi", "sub": "Việc nền · sự kiện", "icon": "queue"},
+            {"id": "DB", "layer": "data", "code": "DB", "label": "Cơ sở dữ liệu", "sub": "Giao dịch · sao lưu", "icon": "database"},
+            {"id": "CACHE", "layer": "data", "code": "CACHE", "label": "Bộ nhớ đệm", "sub": "Đọc nhanh", "icon": "bolt"}],
+        "edges": [
+            {"from": "WEB", "to": "GW", "label": "HTTPS", "flow": "data"},
+            {"from": "GW", "to": "SVC", "label": "REST", "flow": "data"},
+            {"from": "SVC", "to": "DB", "label": "SQL", "flow": "data"},
+            {"from": "SVC", "to": "CACHE", "label": "đọc/ghi", "flow": "data"},
+            {"from": "SVC", "to": "QUEUE", "label": "sự kiện", "flow": "signal"}]},
+    "electrical_control": {
+        "layers": [{"id": "power", "label": "Nguồn & phân phối"}, {"id": "control", "label": "Điều khiển"},
+                   {"id": "load", "label": "Tải & phản hồi"}],
+        "nodes": [
+            {"id": "GRID", "layer": "power", "code": "SRC", "label": "Nguồn 3 pha", "sub": "380V · bảo vệ quá dòng", "icon": "bolt"},
+            {"id": "CB", "layer": "power", "code": "CB", "label": "Aptomat / MCCB", "sub": "Cắt sự cố", "icon": "switch"},
+            {"id": "PLC", "layer": "control", "code": "PLC", "label": "PLC điều khiển", "sub": "Logic liên động", "icon": "plc"},
+            {"id": "VFD", "layer": "control", "code": "VFD", "label": "Biến tần", "sub": "Điều tốc động cơ", "icon": "gauge"},
+            {"id": "MOTOR", "layer": "load", "code": "M", "label": "Động cơ", "sub": "Tải cơ khí", "icon": "motor"},
+            {"id": "SEN", "layer": "load", "code": "SEN", "label": "Cảm biến", "sub": "Dòng · nhiệt · vị trí", "icon": "sensor"}],
+        "edges": [
+            {"from": "GRID", "to": "CB", "label": "380V", "flow": "power"},
+            {"from": "CB", "to": "VFD", "label": "cấp nguồn", "flow": "power"},
+            {"from": "PLC", "to": "VFD", "label": "lệnh tốc độ", "flow": "control"},
+            {"from": "VFD", "to": "MOTOR", "label": "U/f", "flow": "power"},
+            {"from": "SEN", "to": "PLC", "label": "phản hồi", "flow": "feedback"}]},
+    "mechanical_system": {
+        "layers": [{"id": "drive", "label": "Truyền động"}, {"id": "work", "label": "Cụm công tác"},
+                   {"id": "support", "label": "Đỡ & bôi trơn"}],
+        "nodes": [
+            {"id": "MOTOR", "layer": "drive", "code": "M", "label": "Động cơ", "sub": "Công suất · tốc độ", "icon": "motor"},
+            {"id": "GEAR", "layer": "drive", "code": "GB", "label": "Hộp giảm tốc", "sub": "Tỉ số truyền", "icon": "gear"},
+            {"id": "SHAFT", "layer": "work", "code": "SH", "label": "Trục & khớp nối", "sub": "Mô-men xoắn", "icon": "wrench"},
+            {"id": "TOOL", "layer": "work", "code": "TOOL", "label": "Cụm công tác", "sub": "Tải làm việc", "icon": "factory"},
+            {"id": "BEARING", "layer": "support", "code": "BRG", "label": "Ổ đỡ", "sub": "Tải hướng kính", "icon": "gauge"},
+            {"id": "LUBE", "layer": "support", "code": "LUBE", "label": "Bôi trơn", "sub": "Dầu · lọc · làm mát", "icon": "drop"}],
+        "edges": [
+            {"from": "MOTOR", "to": "GEAR", "label": "mô-men", "flow": "material"},
+            {"from": "GEAR", "to": "SHAFT", "label": "tốc độ ra", "flow": "material"},
+            {"from": "SHAFT", "to": "TOOL", "label": "truyền lực", "flow": "material"},
+            {"from": "LUBE", "to": "BEARING", "label": "dầu", "flow": "material"}]},
+    "production_line": {
+        "layers": [{"id": "in", "label": "Đầu vào"}, {"id": "make", "label": "Gia công"},
+                   {"id": "qc", "label": "Kiểm tra & đóng gói"}],
+        "nodes": [
+            {"id": "RAW", "layer": "in", "code": "IN", "label": "Nguyên liệu", "sub": "Kiểm đầu vào", "icon": "box"},
+            {"id": "CUT", "layer": "make", "code": "ST1", "label": "Cắt / tạo hình", "sub": "Thông số máy", "icon": "factory"},
+            {"id": "ASM", "layer": "make", "code": "ST2", "label": "Lắp ráp", "sub": "Robot + thao tác", "icon": "robot"},
+            {"id": "QC", "layer": "qc", "code": "QC", "label": "Kiểm tra", "sub": "Đo · ngoại quan", "icon": "eye"},
+            {"id": "PACK", "layer": "qc", "code": "OUT", "label": "Đóng gói", "sub": "Truy xuất nguồn gốc", "icon": "conveyor"}],
+        "edges": [
+            {"from": "RAW", "to": "CUT", "label": "phôi", "flow": "material"},
+            {"from": "CUT", "to": "ASM", "label": "bán thành phẩm", "flow": "material"},
+            {"from": "ASM", "to": "QC", "label": "thành phẩm", "flow": "material"},
+            {"from": "QC", "to": "PACK", "label": "đạt", "flow": "material"},
+            {"from": "QC", "to": "ASM", "label": "làm lại", "flow": "feedback"}]},
+    "org_chart": {
+        "layers": [{"id": "top", "label": "Ban điều hành"}, {"id": "mid", "label": "Phòng ban"},
+                   {"id": "team", "label": "Tổ đội"}],
+        "nodes": [
+            {"id": "CEO", "layer": "top", "code": "GĐ", "label": "Giám đốc", "sub": "Chịu trách nhiệm chung", "icon": "user"},
+            {"id": "ENG", "layer": "mid", "code": "KT", "label": "Kỹ thuật", "sub": "Thiết kế · cải tiến", "icon": "gear"},
+            {"id": "PROD", "layer": "mid", "code": "SX", "label": "Sản xuất", "sub": "Kế hoạch · vận hành", "icon": "factory"},
+            {"id": "QA", "layer": "mid", "code": "QA", "label": "Chất lượng", "sub": "Kiểm tra · hệ thống", "icon": "shield"},
+            {"id": "TEAM1", "layer": "team", "code": "T1", "label": "Tổ máy", "sub": "Ca A/B/C", "icon": "people"},
+            {"id": "TEAM2", "layer": "team", "code": "T2", "label": "Tổ kiểm tra", "sub": "Đo kiểm cuối", "icon": "people"}],
+        "edges": [
+            {"from": "CEO", "to": "ENG", "label": "", "flow": "control"},
+            {"from": "CEO", "to": "PROD", "label": "", "flow": "control"},
+            {"from": "CEO", "to": "QA", "label": "", "flow": "control"},
+            {"from": "PROD", "to": "TEAM1", "label": "", "flow": "control"},
+            {"from": "QA", "to": "TEAM2", "label": "", "flow": "control"}]},
+    "data_flow": {
+        "layers": [{"id": "collect", "label": "Thu thập"}, {"id": "process", "label": "Xử lý"},
+                   {"id": "use", "label": "Khai thác"}],
+        "nodes": [
+            {"id": "SEN", "layer": "collect", "code": "SEN", "label": "Cảm biến / máy", "sub": "Tín hiệu thô", "icon": "sensor"},
+            {"id": "EDGE", "layer": "collect", "code": "EDGE", "label": "Cổng biên", "sub": "Lọc · đệm", "icon": "network"},
+            {"id": "PIPE", "layer": "process", "code": "PIPE", "label": "Đường ống dữ liệu", "sub": "Làm sạch · tổng hợp", "icon": "queue"},
+            {"id": "LAKE", "layer": "process", "code": "LAKE", "label": "Kho dữ liệu", "sub": "Lịch sử · truy vấn", "icon": "database"},
+            {"id": "DASH", "layer": "use", "code": "BI", "label": "Báo cáo / cảnh báo", "sub": "Bảng điều khiển", "icon": "chart"}],
+        "edges": [
+            {"from": "SEN", "to": "EDGE", "label": "tín hiệu", "flow": "signal"},
+            {"from": "EDGE", "to": "PIPE", "label": "bản ghi", "flow": "data"},
+            {"from": "PIPE", "to": "LAKE", "label": "bảng sạch", "flow": "data"},
+            {"from": "LAKE", "to": "DASH", "label": "chỉ số", "flow": "data"}]},
+}
+
+
+def _flow_style(flow: Any) -> tuple[str, str, str]:
+    return FLOW_STYLES.get(str(flow or "data").lower(), FLOW_STYLES["data"])
+
+
+def _edge_prims(prims: list, pos: dict, sizes: dict, edges: list, *, channel_y: float = 818.0) -> set:
+    """Vẽ đường nối trực giao dùng chung; trả tập kiểu luồng đã dùng (cho chú giải)."""
+    used: set = set()
+    label_boxes: list[tuple[float, float, float]] = []
+    for e in edges:
+        if not isinstance(e, dict):
+            continue
+        a, b = str(e.get("from")), str(e.get("to"))
+        if a not in pos or b not in pos or a == b:
+            continue
+        x1, y1 = pos[a]; x2, y2 = pos[b]
+        w1, h1 = sizes[a]; w2, h2 = sizes[b]
+        color, dash, _ = _flow_style(e.get("flow"))
+        used.add(str(e.get("flow") or "data").lower())
+        if abs(y2 - y1) < 12 and abs(x2 - x1) > (w1 + w2) / 2:
+            sx = x1 + (w1 / 2 if x2 > x1 else -w1 / 2)
+            ex = x2 - (w2 / 2 if x2 > x1 else -w2 / 2)
+            pts = [[sx, y1], [ex, y2]]
+        elif x2 < x1 - 40:
+            # Luồng ngược/phản hồi: đi vòng kênh dưới, không cắt qua khối.
+            pts = [[x1, y1 + h1 / 2], [x1, channel_y], [x2, channel_y], [x2, y2 + h2 / 2]]
+        elif abs(x2 - x1) < 12:
+            sy = y1 + (h1 / 2 if y2 > y1 else -h1 / 2)
+            ey = y2 - (h2 / 2 if y2 > y1 else -h2 / 2)
+            pts = [[x1, sy], [x2, ey]]
+        else:
+            sx = x1 + (w1 / 2 if x2 > x1 else -w1 / 2)
+            ex = x2 - (w2 / 2 if x2 > x1 else -w2 / 2)
+            mx = (sx + ex) / 2
+            pts = [[sx, y1], [mx, y1], [mx, y2], [ex, y2]]
+        prims.append(_p("connector", 0, 0, 0, 0, points=pts, line=color,
+                        line_width=3.0 if str(e.get("flow")).lower() == "light" else 2.5,
+                        dash=dash, arrow_end=True))
+        if e.get("label"):
+            label = str(e["label"])[:22]
+            # Nhãn đặt tại đoạn giữa dài nhất, có nền pill để không đè nét.
+            seg = max(range(len(pts) - 1),
+                      key=lambda i: abs(pts[i + 1][0] - pts[i][0]) + abs(pts[i + 1][1] - pts[i][1]))
+            mx = (pts[seg][0] + pts[seg + 1][0]) / 2
+            my = (pts[seg][1] + pts[seg + 1][1]) / 2
+            lw = min(190.0, 34 + len(label) * 7.2)
+            node_rects = [(pos[k][0] - sizes[k][0] / 2, pos[k][1] - sizes[k][1] / 2,
+                           sizes[k][0], sizes[k][1]) for k in pos]
+            for dx, dy in ((0, 0), (lw / 2 + 16, 0), (-lw / 2 - 16, 0), (0, -38), (0, 38),
+                           (lw / 2 + 16, -38), (-lw / 2 - 16, 38), (0, -76), (0, 76), (lw + 40, 0), (-lw - 40, 0)):
+                cx, cy = mx + dx, my + dy
+                if any(abs(cx - bx) < (lw + bw) / 2 and abs(cy - by) < 34
+                       for bx, by, bw in label_boxes):
+                    continue
+                if any(nx - 4 < cx < nx + nw + 4 and ny - 4 < cy < ny + nh + 4
+                       for nx, ny, nw, nh in node_rects):
+                    continue
+                mx, my = cx, cy
+                break
+            label_boxes.append((mx, my, lw))
+            prims.append(_p("round_rect", mx - lw / 2, my - 15, lw, 30, fill="$bg",
+                            line="$border", line_width=1.0, radius=15))
+            prims.append(_p("text", mx - lw / 2 + 4, my - 10, lw - 8, 22, text=label,
+                            font_size=11, bold=True, color="$muted", align="center"))
+    return used
+
+
+def _legend(prims: list, used: set) -> None:
+    flows = [f for f in FLOW_STYLES if f in used]
+    if len(flows) < 2:
+        return
+    widths = [52 + 14 + len(_flow_style(f)[2]) * 7.4 + 26 for f in flows[:5]]
+    x = 1528.0 - sum(widths)
+    for f, wdt in zip(flows[:5], widths):
+        color, dash, label = _flow_style(f)
+        prims.append(_p("line", x, 58, 44, 2, points=[[x, 58], [x + 44, 58]],
+                        line=color, line_width=2.6, dash=dash))
+        prims.append(_p("text", x + 52, 46, 150, 24, text=label, font_size=11.5, color="$muted"))
+        x += wdt
+
+
+def _node_card(prims: list, n: dict, x: float, y: float, w: float, h: float, color: str) -> None:
+    shape = str(n.get("shape") or "round_rect").lower()
+    if shape not in ("round_rect", "rect", "ellipse", "diamond", "hexagon"):
+        shape = "round_rect"
+    prims.append(_p(shape, x, y, w, h, fill="$surface", line="$border", line_width=1.4, radius=14))
+    prims.append(_p("rect", x, y + 10, 10, h - 20, fill=color))
+    prims.append(_p("ellipse", x + 24, y + 18, 54, 54, fill=color, alpha=0.16))
+    prims.append(_p("icon", x + 37, y + 31, 28, 28, name=str(n.get("icon") or "gear"),
+                    line=color, line_width=2.0))
+    prims.append(_p("text", x + 92, y + 14, w - 110, 26, text=str(n.get("code") or ""),
+                    font="JetBrains Mono", font_size=11.5, bold=True, color=color))
+    prims.append(_p("text", x + 92, y + 40, w - 110, max(30.0, h - 92), text=str(n.get("label") or ""),
+                    font_size=17, bold=True, color="$text", line_spacing=1.06))
+    if n.get("sub") and h >= 108:
+        prims.append(_p("text", x + 26, y + h - 44, w - 52, 36, text=str(n["sub"]),
+                        font_size=12.5, color="$muted"))
+
+
+def _gen_architecture(slide: dict, theme: dict, spec: dict, kind: str) -> list[dict]:
+    """Sơ đồ kiến trúc theo vùng/lớp — một bộ máy cho mọi lĩnh vực."""
+    preset = _DOMAIN_PRESETS.get(kind) or _DOMAIN_PRESETS["data_flow"]
+    kicker, default_orientation = ARCHITECTURE_DOMAINS.get(kind, ("Sơ đồ kiến trúc", "columns"))
+    prims: list[dict] = []
+    _header(prims, slide, theme, str(spec.get("kicker") or kicker))
+    layers = [l for l in (spec.get("layers") or preset.get("layers") or []) if isinstance(l, dict)][:5]
+    nodes = [n for n in (spec.get("nodes") or preset.get("nodes") or []) if isinstance(n, dict)][:12]
+    edges = spec.get("edges") or preset.get("edges") or []
+    if not nodes:
+        nodes = [{"id": f"N{i+1}", "label": f"Khối {i+1}", "icon": "gear"} for i in range(6)]
+    layer_ids = [str(l.get("id") or f"L{i}") for i, l in enumerate(layers)]
+    if not layer_ids:
+        layer_ids = ["main"]
+        layers = [{"id": "main", "label": ""}]
+    for n in nodes:
+        if str(n.get("layer") or "") not in layer_ids:
+            n = dict(n)
+    groups: dict[str, list[dict]] = {lid: [] for lid in layer_ids}
+    for i, n in enumerate(nodes):
+        lid = str(n.get("layer") or "")
+        if lid not in groups:
+            lid = layer_ids[min(len(layer_ids) - 1, i * len(layer_ids) // max(1, len(nodes)))]
+        groups[lid].append(n)
+    orientation = str(spec.get("orientation") or default_orientation).lower()
+    palette = theme.get("chart_palette") or ["#B5381A", "#1E4D5C", "#8A6216", "#2E6B4E"]
+    area_x, area_y, area_w, area_h = 72.0, 258.0, 1456.0, 528.0
+    pos: dict[str, tuple[float, float]] = {}
+    sizes: dict[str, tuple[float, float]] = {}
+    if orientation == "rows":
+        band_h = area_h / len(layer_ids)
+        for li, lid in enumerate(layer_ids):
+            y0 = area_y + li * band_h
+            color = palette[li % len(palette)]
+            prims.append(_p("round_rect", area_x, y0 + 4, area_w, band_h - 10, fill=color,
+                            alpha=0.07, line="$border", line_width=1.0, radius=16))
+            prims.append(_p("text", area_x + 20, y0 + 12, 320, 26,
+                            text=str(layers[li].get("label") or "").upper(),
+                            font_size=12, bold=True, color=color))
+            group = groups[lid]
+            if not group:
+                continue
+            box_w = min(380.0, (area_w - 60 - 36 * (len(group) - 1)) / len(group))
+            box_h = min(118.0, band_h - 58)
+            total_w = box_w * len(group) + 36 * (len(group) - 1)
+            x = area_x + (area_w - total_w) / 2
+            y = y0 + band_h - box_h - 16
+            for n in group:
+                _node_card(prims, n, x, y, box_w, box_h, color)
+                nid = str(n.get("id") or n.get("label"))
+                pos[nid] = (x + box_w / 2, y + box_h / 2); sizes[nid] = (box_w, box_h)
+                x += box_w + 36
+    else:
+        band_w = area_w / len(layer_ids)
+        for li, lid in enumerate(layer_ids):
+            x0 = area_x + li * band_w
+            color = palette[li % len(palette)]
+            prims.append(_p("round_rect", x0 + 5, area_y, band_w - 10, area_h, fill=color,
+                            alpha=0.07, line="$border", line_width=1.0, radius=16))
+            prims.append(_p("text", x0 + 18, area_y + 14, band_w - 36, 28,
+                            text=str(layers[li].get("label") or "").upper(),
+                            font_size=12.5, bold=True, color=color, align="center"))
+            group = groups[lid]
+            if not group:
+                continue
+            box_w = min(392.0, band_w - 44)
+            box_h = min(150.0, (area_h - 84 - 26 * (len(group) - 1)) / len(group))
+            total_h = box_h * len(group) + 26 * (len(group) - 1)
+            x = x0 + (band_w - box_w) / 2
+            y = area_y + 56 + max(0.0, (area_h - 72 - total_h) / 2)
+            for n in group:
+                _node_card(prims, n, x, y, box_w, box_h, color)
+                nid = str(n.get("id") or n.get("label"))
+                pos[nid] = (x + box_w / 2, y + box_h / 2); sizes[nid] = (box_w, box_h)
+                y += box_h + 26
+    used = _edge_prims(prims, pos, sizes, edges, channel_y=806.0)
+    _legend(prims, used)
+    return prims
+
+
+def _gen_optical(slide: dict, theme: dict, spec: dict) -> list[dict]:
+    """Bàn quang học: nguồn sáng -> thấu kính/gương/lọc -> cảm biến, vẽ đường tia thật."""
+    prims: list[dict] = []
+    _header(prims, slide, theme, str(spec.get("kicker") or "Kiến trúc hệ quang"))
+    comps = [c for c in (spec.get("components") or spec.get("nodes") or []) if isinstance(c, dict)][:7]
+    if not comps:
+        comps = [
+            {"id": "LED", "code": "SRC", "label": "Nguồn LED", "sub": "850 nm · 3 W", "icon": "light", "type": "source"},
+            {"id": "COL", "code": "L1", "label": "Thấu kính chuẩn trực", "sub": "f = 25 mm", "icon": "lens", "type": "lens"},
+            {"id": "MIR", "code": "M1", "label": "Gương gập 45°", "sub": "Phản xạ > 95%", "icon": "mirror", "type": "mirror"},
+            {"id": "OBJ", "code": "OBJ", "label": "Vật kính", "sub": "f = 50 mm · NA 0,25", "icon": "lens", "type": "lens"},
+            {"id": "FIL", "code": "F1", "label": "Kính lọc", "sub": "Bandpass 850±10 nm", "icon": "eye", "type": "filter"},
+            {"id": "CAM", "code": "CAM", "label": "Cảm biến ảnh", "sub": "CMOS 5 MP · GigE", "icon": "camera", "type": "sensor"}]
+    n = len(comps)
+    axis_y = 520.0
+    x_start, x_end = 210.0, 1390.0
+    xs = [x_start + i * (x_end - x_start) / max(1, n - 1) for i in range(n)]
+    palette = theme.get("chart_palette") or ["#B5381A", "#1E4D5C", "#8A6216", "#2E6B4E"]
+    # Bàn quang + trục quang.
+    prims.append(_p("round_rect", 110, 300, 1380, 430, fill="$surface", line="$border",
+                    line_width=1.2, radius=18))
+    for gx in range(12):
+        for gy in range(4):
+            prims.append(_p("ellipse", 170 + gx * 112, 350 + gy * 104, 8, 8,
+                            fill="$muted", alpha=0.28))
+    prims.append(_p("line", 140, axis_y, 1320, 2, points=[[140, axis_y], [1460, axis_y]],
+                    line="$muted", line_width=1.4, dash="dash"))
+    prims.append(_p("text", 1110, axis_y + 14, 160, 26, text="TRỤC QUANG", font_size=11,
+                    bold=True, color="$muted"))
+    # Chùm tia: biên trên/dưới hội tụ qua từng phần tử (mô hình tia biên đơn giản).
+    ray_color = FLOW_STYLES["light"][0]
+    spreads = [64, 44, 40, 30, 22, 16, 12][:n]
+    for sign in (-1, 1):
+        pts = [[xs[i], axis_y + sign * spreads[i]] for i in range(n)]
+        prims.append(_p("polyline", 0, 0, 0, 0, points=pts, line=ray_color,
+                        line_width=2.6, alpha=0.85))
+    prims.append(_p("connector", 0, 0, 0, 0, points=[[xs[0], axis_y], [xs[-1], axis_y]],
+                    line=ray_color, line_width=3.0, arrow_end=True))
+    for i, c in enumerate(comps):
+        cx = xs[i]
+        color = palette[i % len(palette)]
+        ctype = str(c.get("type") or "").lower()
+        if ctype == "lens":
+            prims.append(_p("ellipse", cx - 26, axis_y - 118, 52, 236, fill=color,
+                            alpha=0.20, line=color, line_width=2.4))
+            prims.append(_p("line", cx, axis_y - 132, 2, 264,
+                            points=[[cx, axis_y - 132], [cx, axis_y + 132]], line=color, line_width=1.6))
+        elif ctype == "mirror":
+            prims.append(_p("line", cx - 52, axis_y + 92, 104, 184,
+                            points=[[cx - 52, axis_y + 92], [cx + 52, axis_y - 92]],
+                            line=color, line_width=7))
+            for k in range(4):
+                prims.append(_p("line", cx - 40 + k * 26, axis_y + 92 - k * 46, 20, 20,
+                                points=[[cx - 40 + k * 26, axis_y + 92 - k * 46],
+                                        [cx - 58 + k * 26, axis_y + 112 - k * 46]],
+                                line=color, line_width=1.6))
+        elif ctype == "filter":
+            prims.append(_p("rect", cx - 12, axis_y - 104, 24, 208, fill=color,
+                            alpha=0.35, line=color, line_width=2.2))
+        elif ctype == "sensor":
+            prims.append(_p("round_rect", cx - 46, axis_y - 96, 92, 192, fill="$surface",
+                            line=color, line_width=2.4, radius=12))
+            prims.append(_p("rect", cx - 30, axis_y - 62, 60, 124, fill=color, alpha=0.30))
+        else:  # source / khối thường
+            prims.append(_p("round_rect", cx - 56, axis_y - 84, 112, 168, fill="$surface",
+                            line=color, line_width=2.4, radius=14))
+            prims.append(_p("icon", cx - 30, axis_y - 30, 60, 60,
+                            name=str(c.get("icon") or "light"), line=color, line_width=2.2))
+        # Chân đỡ + nhãn dưới bàn quang.
+        prims.append(_p("rect", cx - 7, axis_y + 118, 14, 74, fill="$muted"))
+        prims.append(_p("rect", cx - 44, axis_y + 192, 88, 12, fill="$muted"))
+        prims.append(_p("text", cx - 104, 742, 208, 26, text=str(c.get("code") or ""),
+                        font="JetBrains Mono", font_size=12, bold=True, color=color, align="center"))
+        prims.append(_p("text", cx - 104, 766, 208, 46, text=str(c.get("label") or ""),
+                        font_size=15.5, bold=True, color="$text", align="center", line_spacing=1.05))
+        if c.get("sub"):
+            prims.append(_p("text", cx - 104, 810, 208, 24, text=str(c["sub"]),
+                            font_size=11.5, color="$muted", align="center"))
+    # Khoảng cách giữa các phần tử (kích thước kỹ thuật).
+    for i in range(n - 1):
+        prims.append(_p("connector", 0, 0, 0, 0,
+                        points=[[xs[i], 332], [xs[i + 1], 332]], line="$muted",
+                        line_width=1.3, arrow_start=(i == 0), arrow_end=True))
+    if spec.get("distance_label"):
+        prims.append(_p("text", 650, 300, 300, 28, text=str(spec["distance_label"]),
+                        font="JetBrains Mono", font_size=12.5, bold=True, color="$muted", align="center"))
+    _legend(prims, {"light"})
+    return prims
+
+
 _GENERATORS = {
     "cover_art": _gen_cover, "system_diagram": _gen_system, "process_flow": _gen_process,
     "donut_infographic": _gen_donut, "bar_infographic": _gen_bars,
     "cross_section": _gen_cross_section, "timeline_graphic": _gen_timeline,
+    "optical_system": _gen_optical,
+    **{k: (lambda kind: lambda slide, theme, spec: _gen_architecture(slide, theme, spec, kind))(k)
+       for k in ARCHITECTURE_DOMAINS},
 }
 
 # Hiệu ứng tiết chế cho báo cáo kỹ thuật.
@@ -1009,6 +1457,31 @@ def render_scene_png_bytes(scene: dict[str, Any], width: int = 1600) -> bytes:
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     return buf.getvalue()
+
+
+
+def sample_multidomain_deck(theme_id: str = "technical-blueprint") -> dict[str, Any]:
+    """Deck mẫu 3 lĩnh vực: kiến trúc AI, hệ quang, phần mềm (dữ kiện mẫu)."""
+    anim = {"enabled": True, "transition": "fade", "entrance": "fade",
+            "stagger_ms": 70, "duration_ms": 450}
+    return {
+        "title": "Sơ đồ kiến trúc đa lĩnh vực", "subtitle": "Dữ kiện mẫu minh họa",
+        "theme": theme_id,
+        "slides": [
+            {"layout": "graphic", "title": "Kiến trúc AI kiểm tra ngoại quan",
+             "conclusion": "Dữ liệu ảnh đi qua huấn luyện, đánh giá độc lập rồi mới suy luận kèm truy xuất tri thức.",
+             "graphic_spec": {"kind": "ai_architecture"}, "animation": anim,
+             "source": "Nguồn: sơ đồ mẫu minh họa"},
+            {"layout": "graphic", "title": "Hệ quang kiểm tra bề mặt 850 nm",
+             "conclusion": "LED chuẩn trực, gương gập 45°, vật kính và kính lọc đưa ảnh về cảm biến CMOS.",
+             "graphic_spec": {"kind": "optical_system", "distance_label": "Khoảng cách phần tử theo bản vẽ"},
+             "animation": anim, "source": "Nguồn: sơ đồ mẫu minh họa"},
+            {"layout": "graphic", "title": "Kiến trúc phần mềm báo cáo",
+             "conclusion": "Client gọi qua API Gateway; dịch vụ nghiệp vụ tách hàng đợi việc nền và bộ nhớ đệm.",
+             "graphic_spec": {"kind": "software_architecture"}, "animation": anim,
+             "source": "Nguồn: sơ đồ mẫu minh họa"},
+        ],
+    }
 
 
 def sample_technical_deck(theme_id: str = "technical-blueprint") -> dict[str, Any]:
