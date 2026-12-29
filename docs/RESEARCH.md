@@ -264,3 +264,25 @@ chỉnh từ JSON stream Designer ngay khi đóng ngoặc, phát slide/khối đ
 filmstrip placeholder thêm dần; trước đây chỉ phát sau khi JSON xong toàn bộ.
 Deck mẫu trưởng thành 10 slide: `docs/images/template-first-deck-mau.png`;
 mốc stream chậm: `docs/images/live-stream-milestones.png`.
+
+---
+
+## Nâng cấp Kỹ thuật AI Vision / Code & Skill Qwen 3.8 Flash (29/12/2026 — Đợt 2)
+
+### Nguồn sàng lọc mới (đọc + kiểm chứng chéo)
+- **Hệ phong cách 4 lớp cho báo cáo AI Vision / kỹ thuật / code** (tổng hợp từ `research_notes/ai-vision-technical-slide-styles-20261229-1310/report.md` & `research_notes/ai-pptx-beautiful-workflow-20261229-1214/report.md`):
+  1. `CORE-LIGHT` (70%): nền sáng mực đậm, một accent ngữ nghĩa, Action Title + 1 exhibit chứng minh + annotation tại chỗ + footer nguồn/điều kiện đo.
+  2. `DARK-DEMO` (15%): nền tối navy/slate cho bìa, section divider, demo AI Vision, closing — không dùng cho bảng dày.
+  3. `BLUEPRINT-ANN` (10%): lưới CAD/dimension/callout chỉ dùng trong vùng sơ đồ hoặc theme Blueprint, **tuyệt đối không** phủ tràn lên slide Editorial/Swiss.
+  4. `OPS-DARK` (5%): monitoring/appendix.
+- **Chuẩn bài báo AI Vision (CVPR / NeurIPS) & Kỹ thuật (Tufte / Swiss / IBM Carbon / FT Visual Vocabulary)**:
+  - Kiến trúc mạng đi **trái → phải** kèm kích thước tensor (`1×3×640×640 FP16`), nhóm màu theo chức năng, lồng ghép tối đa 3 tầng AutoShape PowerPoint native (`container vùng ⊃ thẻ khối ⊃ biểu tượng ngữ nghĩa can/hexagon/cube/cloud/parallelogram/octagon`), đường nối trực giao trong hành lang trống không cắt chữ.
+  - Bảng Ablation dùng `✓`/`—`, cột `Δ`, tô nổi hàng đề xuất bằng sắc thái tích cực (`positive`) thay vì chỉ đỏ báo lỗi; bỏ kẻ dọc dày kiểu bảng tính thô.
+  - Biểu đồ áp nguyên tắc Tufte/FT: làm nổi bật đúng cột/series mục tiêu (`highlight_indices`) trên nền cột xám ngữ cảnh, nhãn trực tiếp, đường ngưỡng `target_value` khớp 1-1 giữa Live View và PPTX native (`c:manualLayout` trong OOXML).
+  - Ảnh kiểm tra AI Vision (`image-caption`): hỗ trợ ảnh thật hoặc khung trực quan hóa kiểm định có lớp bounding box native `TP` (xanh) / `FP` (đỏ) / `FN` (vàng nét đứt) + chip confidence + thông số camera/ánh sáng/FOV/ngưỡng.
+  - Slide mã nguồn (`code`): thanh số dòng, dải nhấn dòng trọng tâm (`highlight_lines`), đầu thẻ tên file + ngôn ngữ, giữ thụt lề chính xác.
+- **Khớp PowerPoint ↔ LibreOffice ↔ Live View (DrawingML Parity)**:
+  - Gỡ bóng mặc định Office 2007 trên mọi AutoShape/Connector (`a:effectRef idx="0"` + `<a:effectLst/>`), tắt `MSO_AUTO_SIZE` trên textbox, khóa padding ô bảng (`margin_left/right/top/bottom`), vẽ nét đứt đồng bộ cả Pillow PNG/QML/PPTX, chỉ xuất font Windows cơ bản (`Calibri/Segoe UI/Arial/Consolas/...`) không nhúng font, và dùng font fallback đủ bộ ký tự (`Inter`/`Liberation Sans` có đủ tiếng Việt + `✓✗Δ→↑↓▪`) cho đo chữ/live view Linux.
+- **Sách nấu ăn từng bước cho Qwen 3.8 Flash**:
+  - Viết lại toàn bộ 5 skill (`skills/01..05*.md`) theo cấu trúc trình biên dịch: Luật cấm → Quy trình đánh số từng bước → Cây quyết định layout/exhibit đa lĩnh vực (ưu tiên AI Vision / bài báo kỹ thuật / code ngang hàng công nghiệp, loại bỏ thiên lệch OEE/CNC-04) → Ngân sách ký tự cứng → Khung JSON mẫu chuẩn + cặp XẤU/TỐT → Cổng tự kiểm & bảng sửa triệu chứng→hành động.
+

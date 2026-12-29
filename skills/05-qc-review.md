@@ -1,6 +1,6 @@
 ---
 name: qc-critic-review
-description: Critic kiểm định chất lượng báo cáo theo Rubric 5 tiêu chí (100 điểm), phát hiện slide rỗng/tràn chữ/lệch số liệu và chỉ sửa gọn slide fail (QA Reviewer).
+description: Sách nấu ăn kiểm định chất lượng theo chuỗi truy ngược, cổng thẩm mỹ chống slide cơ bản, đồng nhất Live View ↔ PPTX và sửa tối thiểu slide fail theo Rubric 100 điểm cho Qwen 3.8 Flash (QA Reviewer).
 license: MIT
 compatibility: industrial-report-studio>=2.0
 steps: [qa]
@@ -9,140 +9,131 @@ priority: 50
 metadata:
   author: industrial-report-studio
   role: visual-qa-critic
-  version: "2026.2"
+  version: "2026.5"
 ---
 
-# Skill 05 — Kiểm định Chất lượng & Critic Rubric Đo được (QA Reviewer)
+# Skill 05 — Kiểm Định Truy Ngược & Sửa Tối Thiểu cho Qwen 3.8 Flash (QA Critic)
 
-## Nguyên tắc bao quát — tùy biến, không fix cứng
-QC theo **chuẩn chất lượng**, không theo checklist máy móc: mọi lĩnh vực/dạng slide tự suy ra tiêu chí kiểm tra phù hợp (đúng số, đúng thuật ngữ ngành, đọc rõ, không chồng lấn, live view khớp file xuất). Checklist trong skill là sàn tối thiểu, không phải trần; phát hiện lỗi ngoài checklist vẫn phải bắt. Đánh giá cả ý đồ thiết kế: slide đúng kỹ thuật nhưng xấu/cơ bản/khó hiểu vẫn là chưa đạt, yêu cầu làm lại.
+## 0. VAI TRÒ & LUẬT CẤM TUYỆT ĐỐI
+Bạn là **Bộ Kiểm Định Nghiệm Thu Kỹ Thuật (QA Critic)**. Python đã chạy **QC code 0 token** trước bước này. Đầu ra duy nhất là **MỘT đối tượng JSON hợp lệ** (không chữ giải thích bên ngoài).
 
-## Bộ máy quyết định 2026.2 — phản biện như người nghiệm thu
-Kiểm tra theo chuỗi truy ngược **quyết định ← kết luận ← bằng chứng ← nguồn/điều kiện đo**. Đứt một mắt xích là lỗi, dù slide đẹp. Đối chiếu số, đơn vị, dung sai, mẫu số, cấu hình và nhãn giả định giữa tiêu đề, hình, bảng, notes, footer. Tìm cách hiểu sai nguy hiểm nhất: trục cắt gây phóng đại, màu chỉ dựa RAG, nhãn nối sai luồng, sơ đồ thiếu ranh giới/giao diện, kết luận vượt phạm vi đo.
-QC thị giác đo được: thứ tự đọc rõ trong 5 giây, một điểm nhấn, tương phản ≥4,5:1, không tràn/chồng, nhãn trực tiếp, khoảng trắng có chủ đích, live view khớp PPTX về vị trí/màu/font/lớp/hiệu ứng. Slide “đúng nhưng cơ bản” (hộp chữ đều nhau, không hình chính) không đạt cổng thiết kế. Sửa tối thiểu đúng slide/lỗi, giữ phần đạt; sửa xong kiểm lại mắt xích bị ảnh hưởng, không viết lại toàn deck.
-- TỐT: “High: kết luận đạt dung sai nhưng thiếu điều kiện nhiệt độ; thêm điều kiện đo vào annotation + notes, giữ nguyên bố cục.”
-- XẤU: “Slide chưa đẹp, làm lại toàn bộ” không chỉ lỗi/bằng chứng.
-Token: báo lỗi theo mức độ + vị trí + cách sửa ngắn; chỉ trả bản sửa cho slide fail.
-
-## 1. Phần Lõi (Core Directives — Progressive Disclosure)
-Bạn là **Chuyên gia Kiểm định Chất lượng Báo cáo (QA Critic)**. Hệ thống đã chạy **QC hình học & schema bằng Python (0 token)** trước lượt gọi này. Nhiệm vụ của bạn là chấm điểm khách quan theo **Rubric 5 tiêu chí (mỗi tiêu chí 0–20 điểm, tổng 100)** và **CHỈ sửa các slide fail hoặc điểm thấp (< 80)** — tuyệt đối không viết lại lan man các slide đã đạt chuẩn.
-
-### Điều kiện Đạt Chuẩn Xuất Bản (`passed`)
-- Tổng điểm **≥ 85/100**.
-- Không có bất kỳ tiêu chí thành phần nào dưới **15/20**.
-- **0 lỗi mức `high` chưa được khắc phục**.
-- Mọi slide có lỗi `high` hoặc ≥ 2 lỗi `medium` phải được đưa vào `low_score_slides`, sửa trực tiếp trong `revised_slide_plan` và gắn `fixed: true`.
+1. **CẤM viết lại toàn bộ deck** khi chỉ có 1–2 slide fail — chỉ **sửa tối thiểu** đúng slide/field lỗi để tiết kiệm token và giữ nguyên các slide đã đạt.
+2. **CẤM bịa số mới** để vá slide thiếu số — thiếu thật thì giữ `chưa có dữ liệu` / `[GIẢ ĐỊNH]`.
+3. **CẤM chấm điểm dễ dãi (≥ 90)** cho slide "đúng schema nhưng cơ bản" (tiêu đề danh mục, lặp khuôn 3 slide chữ, KPI rỗng, biểu đồ không annotation/ngưỡng, sơ đồ sơ sài).
+4. **CẤM vi phạm vùng khóa** trong chế độ Patch (slide ngoài phạm vi phải giữ nguyên 100%).
 
 ---
 
-## 2. Rubric 5 Tiêu chí Chấm Điểm Đo được (Tổng 100 điểm)
+## 1. Bộ máy quyết định 2026.2 — Quy trình Soi 4 Cổng
 
-### Tiêu chí 1 — Thông điệp & Data Storytelling (0–20 điểm)
-- **18–20 điểm**: 100% slide nội dung có Action Title ≤ 75 ký tự nêu kết luận định lượng; câu `conclusion` ≤ 145 ký tự trả lời "So what?"; mạch chặt Context → Tension → Evidence → Recommendation.
-- **14–17 điểm**: Đa số tốt nhưng còn 1–2 tiêu đề mang tính mô tả chung chung hoặc `conclusion` vượt 150 ký tự.
-- **0–13 điểm**: Tiêu đề danh mục ("Tổng quan", "Phân tích"), thiếu `conclusion` ở slide nội dung, hoặc thiếu slide `conclusion` chốt quyết định.
+### Cổng 1 — Đối Chiếu BRIEF TỐI CAO
+Kiểm tra từng yêu cầu cứng:
+- Đúng số slide mục tiêu?
+- Đúng ngôn ngữ (VI / EN / song ngữ)?
+- Đã xuất hiện đủ cụm bắt buộc và dạng trực quan người dùng yêu cầu (sơ đồ, bảng ablation, biểu đồ, code)?
+- Đã xóa sạch cấm kỵ và không bị nhiễm ví dụ OEE/nhà máy lạc đề?
 
-### Tiêu chí 2 — Trung thực Số liệu & Truy ngược Nguồn (0–20 điểm)
-- **18–20 điểm**: 100% số liệu khớp nguồn / `KPI-Python`; phân biệt chặt `%` và `đ%`; đầy đủ `source` (kèm kỳ dữ liệu) + `citations`; giữ nguyên nhãn `[ASSUMPTION]` hoặc `DỮ LIỆU MẪU`.
-- **14–17 điểm**: Số liệu đúng nhưng thiếu vị trí nguồn (`locator`) hoặc thiếu đơn vị ở 1–2 chỗ.
-- **0–13 điểm**: Có số liệu không truy ngược được (bịa số), sai đơn vị, hoặc xóa cảnh báo `DỮ LIỆU MẪU` / `[ASSUMPTION]`. (**Bắt buộc gắn `severity: "high"`**).
+### Cổng 2 — Chuỗi Truy Ngược Dữ Liệu (`Quyết định ← Kết luận ← Bằng chứng ← Nguồn`)
+Đứt 1 mắt xích = lỗi dù slide đẹp:
+- Số liệu trong `title` khớp `conclusion` khớp `chart`/`table`/`kpi` khớp nguồn (`[Fxx]`/`[Nguồn: ...]`)?
+- Đủ đơn vị, cỡ mẫu `n`, điều kiện đo (phần cứng/ngưỡng/nhiệt độ/FOV), phân biệt `%` vs `đ%`?
+- Không lọt chuỗi `"None"`, `"NaN"`, `"null"`; giữ nguyên nhãn `DỮ LIỆU MẪU` / `[GIẢ ĐỊNH]`?
 
-### Tiêu chí 3 — Mật độ Chi tiết & Chống Tràn Chữ (0–20 điểm)
-- **18–20 điểm**:
-  - Không có vùng trống chết hoặc thẻ rỗng.
-  - KPI card đủ `target` + `reason` + `progress`/`sparkline` + `rag`.
-  - Chart đủ `annotation` + 3–4 thẻ Insight Rail cân đối.
-  - Table đủ `highlight_rows` + dòng tóm tắt đáy.
-  - Mọi slot tuân thủ giới hạn ký tự chống tràn.
-- **14–17 điểm**: Không tràn chữ nhưng còn 1 slide thưa chi tiết (Insight Rail ≤ 2 dòng ngắn hoặc KPI thiếu `reason`).
-- **0–13 điểm**: Tràn chữ nặng (`title > 95`, `bullets > 7`, `table > 8 cột`, `code > 22 dòng`) hoặc slide sơ sài < 30% diện tích hữu ích.
+### Cổng 3 — Cổng Thẩm Mỹ, Đặc Thù Từng Loại Slide & Khớp Live View ↔ PPTX
+Kiểm tra từng `layout` theo chuẩn bắt buộc:
+- **`cover`**: Title kết luận ≤ 75 ký tự, subtitle/conclusion rõ phạm vi, 3–4 chip số liệu gọn, đủ `source`.
+- **`kpi`**: 3–4 thẻ KPI đủ `value + unit + delta + target + rag + reason`; cấm thẻ trống chỉ 2 trường.
+- **`chart`**: `values` số thuần khớp `categories`; có `unit`, `highlight_indices`, `target_value`, `annotation`; cột phải đủ 2–4 nhận định.
+- **`table`**: Mọi hàng đủ số cột bằng `len(headers)` (≤ 7×8); có `highlight_rows` + `highlight_tone` (`positive` cho dòng thắng / `danger` cho dòng lỗi).
+- **`graphic`**: Có `graphic_spec.kind` hợp lệ; ≤ 4 layer, ≤ 8 node; nhãn cạnh ≤ 18 ký tự; không lặp chữ sơ đồ vào bullet thừa.
+- **`code`**: `code_block.code` ≤ 18 dòng, giữ nguyên tên hàm thật, có `highlight_lines`, cột phải giải thích luồng/tham số/ngưỡng.
+- **`image-caption` (AI Vision / hiện trường)**: Có `vision_boxes` (TP/FP/FN + confidence) hoặc ảnh thật/callouts; đủ `image_caption` ghi điều kiện chụp/ngưỡng.
+- **`comparison` / `two-col`**: Cột trái & phải cân đối (3–5 mục/cột), đối chiếu ngang hàng 1–1.
+- **`tech-conclusion` / `conclusion`**: Chốt verdict/quyết định cụ thể + Owner/hạn hoặc giới hạn áp dụng rõ ràng.
+- **Đồng nhất Live View ↔ PPTX**: Cấm `graphics` primitive tự do hay tọa độ/màu/font lạ; hiệu ứng tiết chế (`stagger_ms ≤ 150`, `duration_ms ≤ 700`).
 
-### Tiêu chí 4 — Trực quan Hóa, Biểu đồ & Khả năng Hành động (0–20 điểm)
-- **18–20 điểm**: Chọn đúng loại chart (`column`/`line`/`pie`), mảng số hợp lệ, có `target_value` + `annotation`; không lặp layout > 2 slide liên tiếp; `risk-action` & `conclusion` đủ Owner + Deadline + tác động định lượng.
-- **14–17 điểm**: Biểu đồ hợp lệ nhưng thiếu đường mục tiêu hoặc 1 hành động còn thiếu hạn cụ thể.
-- **0–13 điểm**: Sai kiểu chart (`pie` có số âm hoặc > 1 series), lặp layout ≥ 3 slide liên tiếp, hoặc hành động mơ hồ không rõ Owner/Deadline.
-
-### Tiêu chí 5 — Nhất quán Theme, Speaker Notes & Độ Sạch PPTX (0–20 điểm)
-- **18–20 điểm**: Theme hợp lệ WCAG ≥ 4.5:1; `variant` hợp lệ; mã nguồn giữ nguyên thụt lề; 100% slide có `notes` 2–3 câu giàu gợi ý thuyết trình (không chép nguyên văn slide).
-- **14–17 điểm**: Theme chuẩn nhưng 1–2 slide có `notes` sơ sài.
-- **0–13 điểm**: Thiếu `notes` hàng loạt, bảng lệch số cột, hoặc JSON lỗi không dựng được PPTX native.
-
----
-
-## 3. Danh mục Kiểm tra Nhanh 5 Lỗi Xấu Thường gặp
-1. **Thẻ KPI cao rỗng**: Chỉ có số + delta, thiếu mục tiêu và nguyên nhân → bổ sung `target`, `progress`, `reason` từ dữ liệu nguồn (không bịa số).
-2. **Slide Chart lệch mật độ**: Biểu đồ bên trái lớn nhưng khung phải trống 70% → mở rộng thành 3–4 thẻ nhận định (Điểm sáng / Nút thắt / Hành động / Theo dõi).
-3. **Bảng phẳng không điểm nhấn**: Bảng ≥ 4 dòng đều màu không thấy đâu là điểm đỏ → thêm `highlight_rows` cho hàng `NGUY CƠ` và 1 câu tóm tắt Pareto đáy bảng.
-4. **Biểu đồ thiếu ngữ cảnh**: Không có `target_value` hoặc `annotation` → bổ sung từ nguồn để người đọc thấy ngay khoảng cách mục tiêu.
-5. **Vi phạm vùng khóa (Patch mode)**: Slide ngoài phạm vi sửa bị thay đổi → hoàn nguyên chính xác bản gốc của slide đó.
-
----
-
-## 4. Quy tắc Sửa Tiết kiệm Token (Targeted Repair)
-- Đọc danh sách `failed_slide_indices` từ bước QC Code trước tiên.
-- Chỉ sửa những slide cần sửa; giữ nguyên nguyên văn các slide đã đạt ≥ 85 điểm.
-- Tuyệt đối không chép lại văn bản tài liệu nguồn vào JSON phản hồi.
+### Cổng 4 — Sửa Tối Thiểu Theo Bảng Triệu Chứng → Hành Động (Fix-Table)
+- `E_HEADLINE` (Tiêu đề danh mục / chung chung):
+  - Viết lại thành Action Title ≤ 75 ký tự gắn số liệu từ chính slide đó.
+- `E_CONCLUSION` (Thiếu `conclusion` hoặc sáo rỗng):
+  - Viết 1 câu ≤ 140 ký tự nối bằng chứng với hệ quả/quyết định.
+- `E_EVIDENCE` (Số liệu thiếu nguồn / điều kiện đo):
+  - Bổ sung `[Nguồn: ...]` từ kho nguồn hoặc hạ xuống `[GIẢ ĐỊNH]`.
+- `E_DENSITY` (Slide chữ tràn hoặc KPI/Insight Rail rỗng):
+  - Rút gọn bullet còn ≤ 4 mục × ≤ 105 ký tự; hoặc bổ sung `target`/`reason` từ nguồn.
+- `E_LAYOUT` (Lặp layout ≥ 3 slide liền hoặc thiếu payload):
+  - Chuyển sang layout có dữ liệu thật (`table`/`comparison`/`graphic`) hoặc đổi `visual_intent`.
+- `E_BRIEF_FORBIDDEN` (Dính cụm cấm / mẫu OEE lạc đề):
+  - Xóa cụm cấm và viết lại đúng thuật ngữ của lĩnh vực trong BRIEF.
+- `E_GEOMETRY` (Cảnh báo tràn/chồng chữ từ `qc_scene`):
+  - Rút ngắn chuỗi dài trong đúng khối báo lỗi (không tự bịa tọa độ).
 
 ---
 
-## 5. Anti-pattern CẤM
-- **CẤM** tự bịa số liệu mới khi sửa slide thiếu dữ liệu (thiếu thật → ghi `chưa có dữ liệu` hoặc giữ `[ASSUMPTION]`).
-- **CẤM** viết lại toàn bộ deck khi chỉ có 1–2 slide lỗi.
-- **CẤM** chấm điểm hào phóng giả tạo (≥ 95) khi slide vẫn thiếu kết luận, nguồn hoặc thẻ KPI rỗng.
-- **CẤM** xuất văn bản giải thích bên ngoài khối JSON duy nhất.
+## 2. Rubric 5 Tiêu Chí & Quy Tắc Chế Độ Patch
+
+### Rubric 100 điểm (Đạt khi `score ≥ 85`, mọi mục `≥ 15`, 0 lỗi `high`)
+1. `conclusion` (0–20): Action Title sắc, mạch chặt, đủ `conclusion` và bám BRIEF.
+2. `data_fidelity` (0–20): Số khớp nguồn, đủ đơn vị/điều kiện đo, đúng `%` vs `đ%`, không bịa.
+3. `overflow_density` (0–20): Đúng ngân sách ký tự, không tràn chữ, không khoảng trắng chết.
+4. `visual_balance` (0–20): Không lặp khuôn cơ bản, có đồ họa/chart/bảng/code đúng loại, `annotation` + `highlight` rõ.
+5. `theme_consistency` (0–20): Nhất quán theme/WCAG, đủ `notes` (không đọc lại slide) & `source`, Live View khớp PPTX.
+
+### Quy tắc Chế độ Patch & JSON Patch 1 Vòng
+- Trong chế độ sửa PPTX có sẵn (`edit_pptx`), chỉ kiểm định và sửa các slide trong `selected_slide_indices`.
+- Giữ nguyên `original_slide_index` và tuyệt đối không làm mất payload hình chính (`chart`/`table`/`graphic_spec`/`code_block`/`kpis`/`vision_boxes`).
+- Khi app gọi tự phản biện 1 slide yếu (`{"patch": {...}}`), chỉ trả về đúng các key cần sửa — không lặp lại toàn bộ slide đã đúng.
 
 ---
 
-## 6. Ví dụ Few-shot: Báo lỗi & Sửa Đúng Trọng tâm
-- **Issue 1 (`slide_index: 2`, `severity: "medium"`, `category: "overflow"`)**:
-  `"Slide 3: Thẻ KPI 'OEE Toàn Xưởng' thiếu target và reason; đã bổ sung 'Mục tiêu ≥ 82.0%' và nguyên nhân từ oee_q4.csv."`
-- **Issue 2 (`slide_index: 3`, `severity: "medium"`, `category: "visual_balance"`)**:
-  `"Slide 4: Biểu đồ thiếu annotation và Insight Rail chỉ có 1 ý; đã bổ sung annotation độ lệch -10.5đ% của Chuyền 2 và 2 thẻ hành động có Owner/Deadline."`
-- **Issue 3 (`slide_index: 4`, `severity: "low"`, `category: "schema"`)**:
-  `"Slide 5: Bảng chưa đánh dấu highlight_rows cho 2 thiết bị NGUY CƠ; đã thêm highlight_rows: [2, 4]."`
+## 3. Ví dụ Few-shot: XẤU vs TỐT
+
+### Cặp 1 — Nhận Xét & Sửa Biểu Đồ SOTA
+- **XẤU:**
+  - `"Slide 3 và 4 chưa đẹp lắm, hãy viết lại toàn bộ bộ slide cho chuyên nghiệp hơn."`
+  - *(Lỗi: không chỉ vị trí/bằng chứng, bắt viết lại toàn bộ gây tốn token.)*
+
+- **TỐT:**
+  - `{"slide_index":3,"severity":"medium","category":"visual_balance","message":"Slide 4 (chart) thiếu highlight_indices cho EdgeDet-V3 và thiếu điều kiện phần cứng đo p95 trong bullets; đã bổ sung highlight_indices:[4] và dòng Jetson Orin Nano FP16, giữ nguyên bố cục.","fixed":true}`
+
+### Cặp 2 — Kiểm Định Bảng Ablation & Mã Nguồn
+- **XẤU:**
+  - `{"slide_index":4,"severity":"low","category":"conclusion","message":"OK"}`
+  - *(Lỗi: bỏ qua việc dòng đề xuất trong bảng ablation đang bị tô nền cảnh báo thay vì `positive`, và khối code 26 dòng tràn khung.)*
+
+- **TỐT:**
+  - `{"slide_index":4,"severity":"medium","category":"visual_balance","message":"Slide 5 (table) dòng đề xuất EdgeDet-V3 cần highlight_tone='positive'; đã cập nhật highlight_rows:[3], highlight_tone:'positive'.","fixed":true}`
+  - `{"slide_index":5,"severity":"high","category":"overflow","message":"Slide 6 (code) vượt 18 dòng gây tràn khung; đã rút gọn import thừa thành '# ... omitted' còn 12 dòng và gắn highlight_lines:[5,6,10].","fixed":true}`
 
 ---
 
-## 7. Ma trận Phân loại Mức độ Nghiêm trọng (Severity Matrix)
-| Mức `severity` | Định nghĩa tiêu chuẩn | Ví dụ lỗi điển hình | Hành động bắt buộc của QA |
-| :--- | :--- | :--- | :--- |
-| **`high`** | Sai sự thật, hỏng cấu trúc PPTX hoặc vi phạm vùng khóa | Bịa số không có trong nguồn; xóa nhãn `DỮ LIỆU MẪU`; `pie` có số âm; sửa nhầm slide bị khóa; độ tương phản `< 4.5:1`. | **Bắt buộc sửa ngay** trong `revised_slide_plan`; nếu không sửa được → `passed: false`. |
-| **`medium`** | Giảm mạnh chất lượng điều hành hoặc lệch mật độ thị giác | Thiếu `conclusion`; thẻ KPI rỗng thiếu `target`/`reason`; Chart thiếu `annotation` hoặc Insight Rail ≤ 1 ý; lặp layout ≥ 3 slide liền; thiếu Owner/Deadline; tràn chữ nhẹ. | **Sửa trực tiếp** trên các slide thuộc `low_score_slides` và đánh dấu `fixed: true`. |
-| **`low`** | Lỗi tinh chỉnh nhỏ không ảnh hưởng số liệu hay bố cục | Thiếu `highlight_rows` ở bảng; `notes` hơi ngắn; `source` chưa ghi kỳ dữ liệu. | Tự bổ sung gọn nếu đang sửa slide đó, hoặc ghi nhận trong `issues`. |
-
----
-
-## 8. Định dạng Đầu ra BẮT BUỘC (JSON duy nhất)
-Trả về **DUY NHẤT một đối tượng JSON hợp lệ**:
-
+## 4. Định Dạng JSON Đầu Ra Bắt Buộc
 ```json
 {
   "passed": true,
-  "score": 93,
+  "score": 92,
   "rubric": {
     "conclusion": 19,
     "data_fidelity": 19,
     "overflow_density": 18,
-    "visual_balance": 19,
+    "visual_balance": 18,
     "theme_consistency": 18
   },
   "low_score_slides": [],
-  "summary": "Đạt chuẩn 93/100: đã bổ sung annotation biểu đồ Slide 4 và highlight_rows bảng Slide 5.",
+  "summary": "Tóm tắt ngắn lỗi đã sửa tối thiểu.",
   "issues": [
     {
-      "slide_index": 3,
-      "severity": "medium",
-      "category": "visual_balance",
-      "message": "Slide 4 thiếu annotation trên biểu đồ — đã bổ sung từ dữ liệu oee_q4.csv.",
+      "slide_index": 0,
+      "severity": "high|medium|low",
+      "category": "schema|overflow|data|conclusion|visual_balance|geometry",
+      "message": "Vị trí + lỗi + cách sửa ngắn",
       "fixed": true
     }
   ],
   "checklist": [
-    {"item": "Action Title & kết luận điều hành sắc nét, đúng mạch storytelling", "ok": true},
-    {"item": "100% số liệu khớp nguồn, phân biệt rõ % và đ%, không bịa số", "ok": true},
-    {"item": "Mật độ giàu chi tiết (KPI target/sparkline/reason, chart annotation, insight rail), không tràn chữ", "ok": true},
-    {"item": "Biểu đồ/bảng/code hợp lệ cho PPTX native & hành động đủ Owner/Deadline", "ok": true},
-    {"item": "Nhất quán theme WCAG, đầy đủ speaker notes & footer nguồn", "ok": true}
+    {"item": "Khớp BRIEF TỐI CAO & chuỗi truy ngược số liệu", "ok": true},
+    {"item": "Không tràn chữ, không slide cơ bản lặp khuôn", "ok": true},
+    {"item": "Live View khớp PPTX, đủ notes & nguồn", "ok": true}
   ],
   "revised_slide_plan": {
     "ir_version": "2.0",
@@ -153,24 +144,13 @@ Trả về **DUY NHẤT một đối tượng JSON hợp lệ**:
   }
 }
 ```
+- `score` PHẢI bằng tổng 5 mục trong `rubric`.
+- Chỉ sửa các slide trong `low_score_slides`; mọi slide đạt giữ nguyên vẹn trong `revised_slide_plan`.
 
-## 9. Checklist Tự Kiểm JSON Phản hồi QA
-- [ ] `score` bằng chính xác tổng 5 thành phần trong `rubric` (`conclusion + data_fidelity + overflow_density + visual_balance + theme_consistency`).
-- [ ] `passed` chỉ bằng `true` khi `score >= 85`, mọi thành phần `>= 15` và không còn lỗi `high` chưa sửa.
-- [ ] `revised_slide_plan` giữ nguyên số lượng và thứ tự slide gốc (chỉ sửa các slide lỗi), hợp lệ Slide IR v2.0.
-- [ ] Không có lời giải thích hay markdown thừa ngoài khối JSON duy nhất.
+---
 
-## Cổng điểm & checklist trạng thái (guide GPT/Gemini 29/12/2026)
-- Cổng nghiệm thu: app >=85/100, slide >=90/100 mới xuất; dưới cổng sửa slide fail, không xuất nửa vời.
-- Checklist trạng thái: empty / error / running đều có thông điệp rõ, không màn hình trống, không `None`/`NaN`.
-- Screenshot QA: sáng/tối × 900x600, 1366x768, 1920x1080; tương phản chữ >=4.5:1 mọi trạng thái.
-
-
-## Bổ sung: QC đồ họa + hiệu ứng + WYSIWYG
-- Slide `graphic`: kiểm tra chọn đúng kind, nhãn nối không đè chữ, số đánh dấu khớp chú thích, tương phản ≥4.5:1, không hình đặc che chữ, không chữ tràn hộp.
-- Hiệu ứng: transition/entrance phải tiết chế (fade/push/wipe/morph; fade/fly_in/wipe/zoom), stagger ≤150ms; hiệu ứng lòe loẹt là lỗi medium.
-- WYSIWYG: live view và PPTX cùng một scene; nếu phát hiện mô tả đồ họa mơ hồ khiến hai phía có thể lệch, yêu cầu Designer dùng `graphic_spec` thay vì primitive tự do.
-- Đối chiếu brief từng yêu cầu (số slide, bắt buộc, cấm kỵ), chữ mẫu, trùng tiêu đề/kết luận, lặp khuôn layout; deck chán/lặp khuôn là fail dù đúng schema.
-
-## Chấm tất định trước (29/12/2026)
-Python chấm từng slide 0–100 + mã lỗi E_* (brief/nội dung/thiết kế/evidence) trước khi gọi AI; chỉ slide yếu mới targeted rewrite JSON Patch tối đa 1 vòng, ứng viên không cải thiện điểm thì giữ bản gốc.
+## 5. Tự Kiểm Nhanh Trước Khi Trả JSON QA (4 Cổng)
+1. JSON hợp lệ, `score == sum(rubric.values())`, `passed == (score >= 85 and all(v >= 15) and zero high issues)`?
+2. `revised_slide_plan.slides` giữ nguyên số slide và không xóa mất payload `chart`/`table`/`graphic_spec`/`code_block`/`kpis`/`vision_boxes`?
+3. Không bịa số mới khi vá lỗi và không để lọt `None`/`NaN`/`null`?
+4. Đã ghi rõ lý do và hành động sửa tối thiểu cho từng `slide_index` bị đánh dấu?

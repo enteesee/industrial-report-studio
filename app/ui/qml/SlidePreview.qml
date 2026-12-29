@@ -3333,6 +3333,9 @@ Item {
                         var cats = p.chart.categories || [], sers = p.chart.series || []
                         var pal = p.chart.palette || ["#B5381A"]
                         var ctype = String(p.chart.type || "column").toLowerCase()
+                        var hlArr = p.chart.highlight_indices || []
+                        var mutedBarCol = col(p.chart.muted_bar_color || "#94A3B8", 1)
+                        var useFocalHl = (sers.length === 1 && (ctype === "column" || ctype === "bar") && hlArr.length > 0)
                         var vmax = Number(p.chart.axis_max || 0)
                         if (vmax <= 0) {
                             vmax = 1
@@ -3381,11 +3384,15 @@ Item {
                                 var bbh = Math.min(34 * fitScale, bgh * 0.66 / sers.length)
                                 for (var bsi = 0; bsi < sers.length; bsi++) {
                                     var bv = Number((sers[bsi].values || [])[bci] || 0)
-                                    var bcol = col(pal[bsi % pal.length], 1)
+                                    var baseBCol = col(pal[bsi % pal.length], 1)
+                                    var isHlB = useFocalHl && hlArr.indexOf(bci) >= 0
+                                    var bcol = useFocalHl ? (isHlB ? baseBCol : mutedBarCol) : baseBCol
+                                    var bLblCol = useFocalHl ? (isHlB ? baseBCol : col(p.chart.text_color, 1)) : baseBCol
                                     var bby = cyCat - bbh * sers.length / 2 + bsi * bbh
                                     var bbw = Math.max(4 * fitScale, bpw * bv / vmax)
                                     ctx.fillStyle = bcol
                                     ctx.fillRect(bpx * sx, bby * sy, bbw * sx, Math.max(2, (bbh - 4 * fitScale) * sy))
+                                    ctx.fillStyle = bLblCol
                                     ctx.fillText(fmtN(bv), (bpx + bbw + 8 * fitScale) * sx, (bby + bbh / 2 - 9 * fitScale) * sy)
                                 }
                             }
@@ -3434,14 +3441,17 @@ Item {
                                 var gw = pw / cats.length
                                 ctx.font = '700 ' + cfPx + 'px "' + cfFam + '"'
                                 for (var si = 0; si < sers.length; si++) {
-                                    var color = col(pal[si % pal.length], 1), pts2 = []
+                                    var baseCol = col(pal[si % pal.length], 1), pts2 = []
                                     for (var ci = 0; ci < cats.length; ci++) {
                                         var v = Number((sers[si].values || [])[ci] || 0)
+                                        var isHlC = useFocalHl && hlArr.indexOf(ci) >= 0
+                                        var color = useFocalHl ? (isHlC ? baseCol : mutedBarCol) : baseCol
+                                        var lblCol = useFocalHl ? (isHlC ? baseCol : col(p.chart.text_color, 1)) : baseCol
                                         var cx2 = px + ci * gw + gw / 2, vy = py + ph - ph * v / vmax
                                         var lxVal = cx2
                                         if (ctype === "line") {
                                             pts2.push([cx2, vy])
-                                            ctx.fillStyle = color; ctx.beginPath()
+                                            ctx.fillStyle = baseCol; ctx.beginPath()
                                             ctx.ellipse((cx2 - 7 * fitScale) * sx, (vy - 7 * fitScale) * sy, 14 * fitScale * sx, 14 * fitScale * sy); ctx.fill()
                                         } else {
                                             var bw = Math.min(64 * fitScale, gw * 0.68 / sers.length)
@@ -3450,15 +3460,15 @@ Item {
                                             ctx.fillRect(bx * sx, vy * sy, Math.max(2, (bw - 6 * fitScale) * sx), Math.max(1, (py + ph - vy) * sy))
                                             lxVal = bx + (bw - 6 * fitScale) / 2
                                         }
-                                        ctx.fillStyle = color
+                                        ctx.fillStyle = lblCol
                                         var vlab = fmtN(v)
                                         ctx.fillText(vlab, lxVal * sx - ctx.measureText(vlab).width / 2, (vy - 26 * fitScale) * sy)
                                     }
                                     if (ctype === "line" && pts2.length >= 2) {
-                                        ctx.strokeStyle = color; ctx.lineWidth = Math.max(2, 3 * fitScale * sx); pathPts(pts2, false); ctx.stroke()
+                                        ctx.strokeStyle = baseCol; ctx.lineWidth = Math.max(2, 3 * fitScale * sx); pathPts(pts2, false); ctx.stroke()
                                     }
                                 }
-                                // Đường mục tiêu chuẩn trục 0..vmax + pill nhãn gọn góc phải (không đè cột 1)
+                                // Đường mục tiêu chuẩn trục 0..vmax khớp 1-1 PPTX (chip nhãn đã có trên header, KHÔNG đè số cột!)
                                 if (p.chart.target_value !== null && p.chart.target_value !== undefined) {
                                     var tv = Number(p.chart.target_value)
                                     if (tv >= 0 && tv <= vmax) {
@@ -3468,16 +3478,6 @@ Item {
                                         ctx.strokeStyle = accCol; ctx.lineWidth = Math.max(1.5, 2.2 * sx)
                                         ctx.beginPath(); ctx.moveTo(px * sx, ty2 * sy); ctx.lineTo((px + pw) * sx, ty2 * sy); ctx.stroke()
                                         ctx.restore()
-                                        var tLbl = String(p.chart.target_label || ("Mục tiêu " + fmtN(tv)))
-                                        var twP = ctx.measureText(tLbl).width / sx + 20 * fitScale
-                                        var rxP = px + pw - twP - 4 * fitScale
-                                        var ryP = Math.max(py + 2 * fitScale, ty2 - 30 * fitScale)
-                                        ctx.fillStyle = col(p.chart.surface_color || "#FFFFFF", 0.94)
-                                        ctx.strokeStyle = accCol; ctx.lineWidth = Math.max(1, 1.2 * sx)
-                                        ctx.beginPath(); ctx.roundedRect(rxP * sx, ryP * sy, twP * sx, 24 * fitScale * sy, 6 * fitScale * sx, 6 * fitScale * sy)
-                                        ctx.fill(); ctx.stroke()
-                                        ctx.fillStyle = accCol
-                                        ctx.fillText(tLbl, (rxP + 10 * fitScale) * sx, (ryP + 3 * fitScale) * sy)
                                     }
                                 }
                                 ctx.fillStyle = col(p.chart.muted_color, 1)
@@ -3540,8 +3540,11 @@ Item {
                                 var cwC2 = colW ? Number(colW[ci2]) : (p.w / cols)
                                 ctx.fillStyle = hl ? hlFillCol : col(ri % 2 === 0 ? p.surface : p.surface_alt, 1)
                                 ctx.fillRect(curX * sx, curY * sy, cwC2 * sx, rhR * sy)
-                                ctx.strokeStyle = col(p.border_color, 1); ctx.lineWidth = 1
-                                ctx.strokeRect(curX * sx, curY * sy, cwC2 * sx, rhR * sy)
+                                ctx.strokeStyle = col(p.border_color, 0.8); ctx.lineWidth = 1
+                                ctx.beginPath()
+                                ctx.moveTo(curX * sx, (curY + rhR) * sy)
+                                ctx.lineTo((curX + cwC2) * sx, (curY + rhR) * sy)
+                                ctx.stroke()
                                 ctx.font = ((ci2 === 0 || hl) ? "700 " : "400 ") + tfPx + 'px "' + tfFam + '"'
                                 ctx.fillStyle = hl ? hlTxtCol : col(p.text_color, 1)
                                 var lnsC = (cLines && cLines[ri] && cLines[ri][ci2]) ? cLines[ri][ci2] : [String((rows[ri] || [])[ci2] || "")]
@@ -3670,6 +3673,24 @@ Item {
                     }
                     ctx.restore()
                 }
+            }
+        }
+        // Ảnh thực tế trong scene (image primitive) — vẽ đúng khung scene khớp 1-1 PPTX!
+        Repeater {
+            model: {
+                var ps = (slideData && slideData.scene && slideData.scene.primitives) || []
+                var out = []
+                for (var i = 0; i < ps.length; i++) if (ps[i].type === "image" && ps[i].path) out.push(ps[i])
+                return out
+            }
+            delegate: Image {
+                x: sceneOverlay.viewOffsetX() + modelData.x * sceneOverlay.viewScale()
+                y: sceneOverlay.viewOffsetY() + modelData.y * sceneOverlay.viewScale()
+                width: modelData.w * sceneOverlay.viewScale()
+                height: modelData.h * sceneOverlay.viewScale()
+                source: "file:///" + String(modelData.path).replace(/\\/g, "/").replace(/^\//, "")
+                fillMode: Image.PreserveAspectFit
+                z: 10
             }
         }
         Image {

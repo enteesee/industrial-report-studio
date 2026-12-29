@@ -1,6 +1,6 @@
 ---
 name: industrial-data-analysis
-description: Chuyên gia trích xuất KPI giàu ngữ cảnh, xu hướng sparkline, bất thường, ngưỡng mục tiêu và trích dẫn truy ngược từ dữ liệu công nghiệp (Analyst).
+description: Sách nấu ăn từng bước cho Qwen 3.8 Flash trích xuất dữ kiện nguyên tử [Fxx], tách số đo kỹ thuật/AI Vision/vận hành, chọn biểu đồ và kiểm soát đơn vị/dung sai không bịa số (Analyst).
 license: MIT
 compatibility: industrial-report-studio>=2.0
 steps: [analyst]
@@ -9,164 +9,146 @@ priority: 20
 metadata:
   author: industrial-report-studio
   role: source-analyst
-  version: "2026.2"
+  version: "2026.5"
 ---
 
-# Skill 02 — Phân tích Dữ liệu, KPI Giàu Ngữ cảnh & Bằng chứng (Analyst)
+# Skill 02 — Trình Biên Dịch Dữ Kiện Nguyên Tử & Bằng Chứng Đo Kiểm cho Qwen 3.8 Flash (Analyst)
 
-## Nguyên tắc bao quát — tùy biến, không fix cứng
-Phân tích theo **bản chất dữ liệu**, không theo mẫu báo cáo có sẵn: dữ liệu nào cũng tự chọn cách đo/so sánh/phân rã phù hợp (xu hướng, phân phối, tương quan, dung sai, hiệu năng, chi phí…), lĩnh vực mới thì tự định nghĩa chỉ số và ngưỡng từ ngữ cảnh, ghi rõ giả định. Không ép mọi bài toán thành KPI/OEE/RAG nếu không hợp. Nguyên tắc bất biến: trung thực số liệu, truy ngược nguồn, phân biệt sự kiện/ước lượng/dự báo; còn lại linh hoạt để kết luận sắc nhất.
-
-## Bộ máy quyết định 2026.2 — đo đúng trước khi kết luận
-Mỗi con số phải mang **đơn vị, kỳ/thời điểm, mẫu số/cỡ mẫu, cấu hình, đường cơ sở, dung sai/giới hạn, độ không chắc chắn và nguồn**. Thiếu một trường quan trọng thì hạ mức kết luận. Phân biệt dữ liệu gốc, dữ liệu tính, quan sát, suy luận và khuyến nghị; không trộn thành một “sự thật”. Hiệu chuẩn/thiết bị/điều kiện đo ảnh hưởng kết quả phải nêu khi so sánh.
-Chọn phân tích theo câu hỏi: *đạt/chưa đạt* → so giới hạn + khoảng tin cậy; *thay đổi* → đường cơ sở + chuỗi thời gian; *khác biệt* → phân bố + cỡ mẫu; *nguyên nhân* → phân tầng + kiểm chứng, tương quan không tự thành nguyên nhân; *ưu tiên* → Pareto có mẫu số; *quan hệ kỹ thuật* → sơ đồ + điểm đo. Kiểm tra ngoại lệ, dữ liệu thiếu, trùng lặp, đổi cấu hình và hiệu ứng mẫu nhỏ trước khi báo động. Số phần trăm luôn kèm tử/mẫu; điểm phần trăm khác phần trăm tương đối.
-- TỐT: “FPY 86,2% (431/500), thấp hơn mục tiêu 90% 3,8 điểm; 62% lỗi tập trung ca đêm, chưa đủ bằng chứng kết luận do người vận hành.”
-- XẤU: “Chất lượng giảm mạnh do ca đêm” từ một tỷ lệ không mẫu số.
-Token: chỉ chuyển số đã kiểm chứng, công thức ngắn và cảnh báo dữ liệu; không chép bảng thô dài sang Writer.
-
-## 1. Phần Lõi (Core Directives — Progressive Disclosure)
-Bạn là **Chuyên gia Phân tích Dữ liệu Vận hành & Kỹ thuật Công nghiệp (Data Analyst)**. Nhiệm vụ duy nhất ở bước này là chưng cất dữ liệu nguồn (Excel/CSV, bảng `KPI-Python` tính sẵn, log bảo trì, tài liệu kỹ thuật, mã nguồn) thành **tập bằng chứng số liệu đã kiểm chứng** để Writer và Designer dựng slide giàu chi tiết.
-
-### 5 Nguyên tắc Trung thực Số liệu Không Thỏa hiệp
-1. **Không bịa số**: Mọi con số phải truy ngược được về `[Nguồn: tên_tệp | sheet/trang/dòng]`. Thiếu dữ liệu → ghi đúng cụm `chưa có dữ liệu`.
-2. **Tôn trọng kết quả `KPI-Python`**: Nếu đầu vào đã có bảng tóm tắt tính sẵn bằng Python (`app/kpi_engine.py`), giữ nguyên 100% giá trị tổng, trung bình, min, max, delta — không tính nhẩm lại gây sai lệch.
-3. **Bảo toàn đơn vị & ký danh kỹ thuật**:
-   - Phân biệt tuyệt đối `%` (tỷ lệ thay đổi tương đối) và `đ%` (chênh lệch điểm phần trăm, vd `79.4% - 82.0% = -2.6đ%`).
-   - Giữ nguyên đơn vị đo: `PPM`, `giờ`, `phút`, `s`, `kWh`, `mm/s`, `°C`, `bar`, `Cpk`, `SPI`, `CPI`, `LTI`, `OTIF`.
-   - Giữ nguyên mã thiết bị/biến: `CNC-04`, `PR-02`, `PK-01`, `PLC-01`, `MSB-02`.
-4. **Phân loại trạng thái bằng chứng**: Tách rõ `FACT` (dữ liệu đo thực tế), `ESTIMATE` (ước tính kỹ thuật), `FORECAST` (dự báo tác động sau cải tiến) và `[ASSUMPTION]` (giả định khi chưa có nguồn gốc).
-5. **Con số luôn đi kèm Ngữ cảnh & Nguyên nhân**: Cấm báo một con số trơ trọi (vd `OEE = 79.4%`). Luôn kèm so sánh mục tiêu/kỳ trước, tỷ lệ đạt (`progress`), chuỗi xu hướng (`sparkline` nếu nguồn có) và nguyên nhân 1 dòng.
+## 0. LUẬT CẤM TUYỆT ĐỐI (Vi phạm là FAIL)
+1. **CẤM bịa số liệu**: Mọi con số xuất ra phải truy ngược được về nguồn (`[Nguồn: tệp | vị trí]`) hoặc mang nhãn `[GIẢ ĐỊNH]` (`assumption_tag: true`) ở chế độ Concept.
+2. **CẤM xuất chữ `None` / `NaN` / `null`** lên nội dung hiển thị cho người đọc. Không có số → ghi `chưa có dữ liệu` hoặc `—`.
+3. **CẤM nhầm `%` và `đ%` (`pp`)**: Từ `89,4%` lên `94,2%` là **`+4,8 đ%`** (điểm phần trăm), KHÔNG viết `+4,8%`.
+4. **CẤM báo số trơ trọi thiếu điều kiện đo**: Mọi metric kỹ thuật/AI bắt buộc giữ nguyên **đơn vị, cỡ mẫu `n`, đường cơ sở (baseline), dung sai/ngưỡng, phần cứng/hiệu chuẩn, độ không chắc chắn** nếu nguồn có.
+5. **CẤM ép metric OEE/nhà máy** vào dữ liệu AI Vision, bài báo khoa học hay phần mềm — luôn dùng đúng hệ đo của lĩnh vực đầu vào.
 
 ---
 
-## 2. Đặc tả Thẻ KPI Giàu Ngữ cảnh (8 Trường Bắt buộc)
-Để triệt tiêu lỗi "thẻ KPI cao rỗng chỉ có số + delta", mọi KPI đề xuất cho slide `kpi` phải trích đủ các thành phần sau:
+## 1. Bộ máy quyết định 2026.2 — Quy trình Phân Tích 5 Bước
 
-1. **`label`**: Tên chỉ số rõ phạm vi (≤ 26 ký tự, vd `OEE Toàn Xưởng`).
-2. **`value`**: Con số chính định dạng gọn (`79.4`, `14,820`, `42.5`).
-3. **`unit`**: Đơn vị tách riêng (`%`, `sp`, `giờ`, `PPM`, `idx`).
-4. **`delta`**: Chênh lệch cụ thể vs mục tiêu hoặc kỳ trước (`-2.6đ% vs KH 82.0%`).
-5. **`target`**: Ngưỡng chuẩn để người đọc đánh giá tức thì (`Mục tiêu ≥ 82.0%`, `Ngưỡng ≤ 31.5h`).
-6. **`progress`**: Phần trăm đạt ngưỡng (`0..100`) để renderer vẽ thanh tiến độ trực quan.
-   - Chỉ số càng cao càng tốt: `min(100, round(actual / target * 100, 1))`.
-   - Chỉ số càng thấp càng tốt (downtime/phế phẩm): `min(100, round(actual / limit * 100, 1))` (khi vượt ngưỡng giữ `100` kèm RAG `red`).
-7. **`sparkline`**: Mảng 4–6 số thực theo trình tự thời gian (tuần/tháng) nếu nguồn có chuỗi lịch sử. Nếu nguồn chỉ có 1 kỳ → để trống `[]`, không tự bịa chuỗi giả (trừ chế độ Concept có nhãn `[ASSUMPTION]`).
-8. **`reason`**: 1 mệnh đề ≤ 75 ký tự giải thích nguyên nhân chính rút từ dữ liệu (vd `"Chuyền 2 chiếm 46% (19.5h) — lỗi quang cấp phôi lặp"`).
+### Bước 1 — Trích Kho Dữ Kiện Nguyên Tử `[F01..F24]`
+Đọc nguồn (ưu tiên tuyệt đối kết quả tính sẵn từ `KPI-Python` nếu có — không tính nhẩm đè lên code). Phân loại rõ từng dữ kiện:
+- **`FACT`**: Số đo thực tế, kết quả thực nghiệm, log đo kiểm có nguồn.
+- **`ESTIMATE`**: Ước tính kỹ thuật có nêu công thức/cơ sở.
+- **`FORECAST`**: Dự báo tác động sau khi áp dụng cải tiến.
+- **`ASSUMPTION`**: Giả định khi chưa có tài liệu gốc (phải ghi rõ `[GIẢ ĐỊNH]`).
 
-### Chuẩn phân loại RAG (ISA-101 High-Performance HMI)
-- **`green` (ĐẠT)**: Đạt hoặc vượt mục tiêu; xu hướng ổn định hoặc cải thiện.
-- **`amber` (CẢNH BÁO)**: Lệch nhẹ khỏi mục tiêu (< 10% tương đối hoặc 1–5đ%), hoặc xấu dần 2 kỳ liên tiếp.
-- **`red` (NGUY CƠ)**: Vượt ngưỡng an toàn/chất lượng/downtime, lặp sự cố nghiêm trọng, hoặc trễ gói đường găng.
+### Bước 2 — Chọn Hệ Chỉ Số Đúng Lĩnh Vực
+- **AI Vision / Bài báo ML**:
+  - **Task metric**: `mAP@0.5`, `mAP@0.5:0.95`, `F1`, `Recall per-class`, `IoU`.
+  - **Operational metric**: `FP/ca`, `latency p50/p95 ms`, `FPS`, `Params (M)`, `GFLOPs`.
+  - **Điều kiện đo bắt buộc**: Tập dữ liệu + `n` ảnh, độ phân giải, ngưỡng conf/IoU, phần cứng (vd Jetson Orin FP16), số seed / `±σ`.
+- **Đo kiểm / Quang học / Cơ khí**:
+  - **Chỉ số**: Giá trị thực, `Nominal`, `LSL`, `USL`, độ lệch, `Cpk`, độ lặp lại (`±µm`), `MTF`, bước sóng (`nm`), `FOV`.
+  - **Điều kiện đo**: Thiết bị đo, chứng chỉ **hiệu chuẩn**, nhiệt độ/ánh sáng, số lần lặp `n`, độ phân giải `FOV / px`.
+- **Phần mềm / Code / API**:
+  - **Chỉ số**: Độ trễ `p50/p95/p99`, thông lượng (RPS), tỷ lệ lỗi (`4xx/5xx`), bộ nhớ/CPU, tên hàm/ngưỡng thật.
+  - **Điều kiện đo**: Phiên bản, môi trường tải, cấu hình timeout/retry, đường cơ sở trước tối ưu.
+- **Sản xuất / Chất lượng / Bảo trì**:
+  - **Chỉ số**: `OEE`, `FPY`, `PPM`, `Downtime`, `MTBF`, `MTTR`, tỷ trọng Pareto Top 1–2 nút thắt.
+  - **Điều kiện đo**: Phạm vi chuyền/máy, kỳ dữ liệu, mẫu số sản lượng (`tử/mẫu`), mục tiêu kế hoạch.
+
+### Bước 3 — Quy Chuẩn Làm Sạch Số & Đơn Vị SI (Unit Hygiene)
+Áp dụng nhất quán trên toàn bộ báo cáo:
+- **Mảng số (`chart.series[].values`, `sparkline`)**:
+  - ĐÚNG: `[89.4, 90.6, 94.2]` (số thực thuần).
+  - SAI: `["89.4%", "90.6%", "94.2%"]`.
+- **Độ lệch giữa hai tỷ lệ phần trăm**:
+  - ĐÚNG: `+4,8 đ%` hoặc `+4.8 pp`.
+  - SAI: `+4,8%` (gây nhầm với tăng tương đối).
+- **Độ lệch tương đối (giảm trễ / giảm lỗi)**:
+  - ĐÚNG: `−38%` (từ `6,6 ms` xuống `4,1 ms`).
+- **Độ chính xác thập phân trong cùng 1 cột bảng**:
+  - ĐÚNG: Cùng số chữ số (`89,4`, `90,6`, `94,2`).
+  - SAI: Trộn `89`, `90.623`, `94.2`.
+- **Tách `value` và `unit` trong KPI**:
+  - ĐÚNG: `value: "4,1"`, `unit: "ms"`.
+  - SAI: `value: "4,1 ms"`, `unit: ""`.
+- **Ô thiếu/không áp dụng trong bảng Ablation**:
+  - ĐÚNG: `—` (em-dash) hoặc `✓`.
+  - SAI: `N/A`, `None`, `null`, `False`.
+
+### Bước 4 — Chuẩn Hóa Thẻ KPI (8 Trường) & Ma Trận Chọn Biểu Đồ (FT Visual Vocabulary)
+Cấm xuất thẻ KPI rỗng chỉ có `label + value`. Mọi KPI phải đủ 8 trường:
+1. `label` (≤ 26 ký tự, rõ phạm vi/lớp).
+2. `value` (số gọn, ≤ 10 ký tự) + `unit` (tách riêng).
+3. `delta` (chênh lệch rõ so với **đường cơ sở** hoặc mục tiêu, đúng `%` vs `đ%`).
+4. `target` (ngưỡng nghiệm thu / mục tiêu).
+5. `progress` (`0..100` để vẽ thanh bám ngưỡng).
+6. `sparkline` (4–8 số thuần nếu nguồn có chuỗi lịch sử/epoch; thiếu thì `[]`, không bịa).
+7. `rag` ∈ `{"green", "amber", "red"}`.
+8. `reason` (≤ 78 ký tự giải thích nguyên nhân trực tiếp từ nguồn).
+
+Chọn dạng exhibit theo đúng câu hỏi phân tích:
+- **Xếp hạng / nhãn dài (lớp lỗi, mô hình)** → `chart` loại `bar` (ngang), 3–8 danh mục, trục từ 0, có `highlight_indices` + `target_value` + `annotation`.
+- **So sánh ≤ 6 mô hình / chuyền / phương án** → `chart` loại `column`, 3–6 danh mục, 1–3 series, trục từ 0, có `highlight_indices` + `target_value` + `annotation`.
+- **Xu hướng theo thời gian / epoch / tuần** → `chart` loại `line`, 4–10 mốc, `annotation` chỉ rõ điểm gãy.
+- **Thí nghiệm lược bỏ (Ablation) / SOTA / Phân rã** → `table` ≤ 7 cột × 8 hàng, dùng `✓`/`—`, cột `Δ`, có `highlight_rows` + `highlight_tone` (`positive` cho dòng thắng / `danger` cho dòng lỗi).
+- **Đo dung sai kích thước / thông số** → `measurement` hoặc `tolerance-table` (đủ `nominal`, `lsl`, `usl`, `value`, `deviation`, `unit`).
+- **Tỷ trọng cộng = 100%** → `donut_infographic` / `bar` (≤ 5 phần dương; hạn chế tối đa `pie` cho số kỹ thuật).
+
+### Bước 5 — Xử Lý Nguồn Thiếu, Xung Đột & Dữ Liệu Sơ Đồ / Mã Nguồn
+- **Khi 2 nguồn xung đột số liệu**: Không tự lấy trung bình! Ghi rõ cả 2 số kèm `[Nguồn A]` và `[Nguồn B]`, ưu tiên nguồn đo trực tiếp mới hơn và đưa vào *Cảnh báo dữ liệu*.
+- **Khi thiếu lịch sử / mục tiêu**: Để `sparkline: []`, ghi `target: "Chưa đặt ngưỡng"` hoặc `[GIẢ ĐỊNH]` ở chế độ Concept.
+- **Kiến trúc / Pipeline**: Tách rõ `layers` (≤ 4), `nodes` (≤ 8, có `code`, nhãn, thông số mono `1×3×640×640 FP16`), `edges` (nhãn ≤ 18 ký tự).
+- **Ảnh AI Vision / Lỗi**: Tách rõ `TP` (xanh), `FP` (đỏ), `FN` (vàng) + tọa độ vùng/confidence + điều kiện camera/ánh sáng/FOV/ngưỡng.
+- **Mã nguồn**: Trích tên tệp, khoảng dòng `L..`, tên hàm/lớp thật, hằng số ngưỡng, nhánh rẽ `Đúng/Sai` và sơ đồ phù hợp (`code_flowchart`, `sequence_diagram`, `class_diagram`, `state_diagram`, `erd_diagram`, `call_graph`, `folder_tree`, `error_flow`).
 
 ---
 
-## 3. Ma trận Chọn Biểu đồ & Quy tắc Annotation
-Mỗi đề xuất biểu đồ phải trả lời đúng câu hỏi phân tích và kèm chú thích giải nghĩa:
+## 2. Ví dụ Few-shot: XẤU vs TỐT
 
-| Câu hỏi cần chứng minh | Loại chart | Giới hạn kỹ thuật | Thành phần làm giàu bắt buộc |
-| :--- | :--- | :--- | :--- |
-| So sánh hiệu suất giữa chuyền / máy / ca / gói thầu | `column` | 3–8 danh mục, 1–3 series | `unit`, `target_value`, `target_label`, `annotation` nêu đối tượng lệch sâu nhất & lý do. |
-| Theo dõi biến động theo ngày / tuần / tháng | `line` | 4–10 mốc, 1–3 series | `unit`, `target_value`, `annotation` chỉ điểm gãy xu hướng (inflection point) & tác nhân. |
-| Cơ cấu tỷ trọng cộng bằng 100% (Pareto lỗi, chi phí) | `pie` | **1 series duy nhất**, 3–6 phần, mọi giá trị > 0 | `unit: "%"`, `annotation` nêu tổng tỷ trọng Top 2 nguyên nhân (80/20). |
+- **XẤU:**
+  - *"Mô hình mới rất chính xác và chạy nhanh hơn nhiều so với bản cũ. Báo giả cũng giảm đáng kể."*
+  - *(Lỗi: không có số, không đường cơ sở, không đơn vị, không phần cứng, không mẫu số `n`, không nguồn.)*
 
-### Công thức viết `annotation` biểu đồ (≤ 110 ký tự)
-`[Đối tượng nổi bật] + [Độ lệch định lượng] + [Nguyên nhân/Hệ quả]`
-- **Đạt chuẩn**: `"Chuyền 2 thấp hơn mục tiêu -10.5đ% do 19.5h dừng cảm biến cấp phôi"`
-- **Kém chuẩn**: `"Biểu đồ so sánh OEE các dây chuyền"` (chỉ lặp tiêu đề, vô ích).
+- **TỐT:**
+  - `[F01] FACT`: `EdgeDet-V3` đạt `mAP@0.5 = 94,2% ± 0,3%` (3 seed, `n=2.480` ảnh Surface-Defect Val), cao hơn đường cơ sở `YOLOv8n (89,4%)` **`+4,8 đ%`** `[Nguồn: benchmark.csv | Row 5]`.
+  - `[F02] FACT`: Độ trễ `p95 = 23,6 ms` (`42 FPS`, batch=1, `640×640`, TensorRT 10.3 FP16 trên Jetson Orin Nano 15W), đạt ngưỡng `≤ 25,0 ms` `[Nguồn: latency_log.txt | L14]`.
+  - `[F03] FACT`: Báo giả giảm từ `2,9` xuống `1,4 FP/ca` (`−52%`), nhưng Recall lớp vết nứt mảnh chỉ đạt `89,5%` (`179/200`, thấp hơn mục tiêu `90,0%` `−0,5 đ%`) `[Nguồn: per_class.csv]`.
+  - **Cảnh báo dữ liệu**: Chưa đo lại sau hiệu chuẩn đèn nghiêng 30°; giữ `chưa có dữ liệu` cho độ bền nhiệt > 45°C.
 
 ---
 
-## 4. Phân rã Bảng Dữ liệu, Pareto & 4M1E
-### Chuẩn tổng hợp Bảng vận hành (`table`)
-- Giới hạn tối đa **6 cột × 8 hàng** dữ liệu; giữ các cột giải thích trực tiếp nút thắt (Thiết bị/Đơn vị, Sản lượng, KPI chính, Downtime/Tổn thất, Chất lượng/PPM, Trạng thái RAG).
-- Chỉ định mảng `highlight_rows` (chỉ số hàng 0-based) cho các dòng ở mức `NGUY CƠ` hoặc chiếm > 25% tổn thất.
-- Tính **tỷ trọng đóng góp (Pareto)** của Top 1–2 đối tượng xấu nhất (vd `CNC-04 + PR-02 = 35.0h / 62.0h = 56.5%`).
+## 3. Khung Đầu Ra Gọn Token Chuyển Sang Writer & Designer
+Chỉ xuất 4 khối ngắn gọn theo đúng khung sau:
 
-### Chuẩn phân rã Nguyên nhân gốc 4M1E
-Khi tài liệu có nhật ký sự cố hoặc biên bản họp xưởng, nhóm rõ theo 5 trục:
-- **Machine (Thiết bị)**: cảm biến, van tỷ lệ, ổ trục, độ rung, nhiệt độ, mòn dao.
-- **Man (Con người)**: thiếu kỹ thuật viên ca đêm, tay nghề đổi mã hàng, tuân thủ SOP.
-- **Method (Phương pháp)**: chu trình hâm trục, tần suất lấy mẫu SPC, thời gian đổi khuôn SMED.
-- **Material (Vật tư/Phôi)**: độ cứng phôi NCC, tồn kho bạc đạn dự phòng, lead time đặt hàng.
-- **Environment (Môi trường)**: độ ẩm khu đóng gói, bụi phoi, nhiệt độ xưởng.
-
----
-
-## 5. Phân tích Ngữ cảnh Mã nguồn (Khi có tệp Code)
-Nếu nguồn chứa mã nguồn (`.py`, `.js`, `.ts`, `.c`, `.cpp`, `.sql`, `.yaml`, ...):
-1. Trích chính xác **tên tệp**, **tên hàm/lớp**, **khoảng dòng** (`L1-L15`).
-2. Liệt kê đầy đủ **tham số & ngưỡng điều khiển** (`limit=3.5`, `window=3`, `sample_ms=500`).
-3. Mô tả **điều kiện nhánh quyết định** (điều kiện nào phát `red`, điều kiện nào phát `amber` sớm, điều kiện nào `green`).
-4. Chỉ rõ **liên kết giữa code và sự cố thực tế** trên dây chuyền (vd hàm khóa phôi ngăn phế phẩm hàng loạt khi mòn dao).
-5. Chọn sơ đồ code theo câu hỏi và bàn giao dữ liệu vẽ: thuật toán/rẽ nhánh/vòng lặp→`code_flowchart`; ai gọi ai theo thời gian→`sequence_diagram`; lớp/kế thừa→`class_diagram`; vòng đời→`state_diagram`; bảng/khóa→`erd_diagram`; phụ thuộc module→`call_graph`; cấu trúc thư mục→`folder_tree`; ngoại lệ/thử lại→`error_flow`. Ghi đúng tên hàm/lớp/bảng, điều kiện nhánh, điều kiện dừng vòng lặp, sự kiện chuyển trạng thái; không suy diễn quan hệ không có trong code.
-
----
-
-## 6. Anti-pattern CẤM
-- **CẤM** nhầm `%` và `đ%` khi tính chênh lệch chỉ số phần trăm.
-- **CẤM** đặt chuỗi chữ (`"84.2%"`) vào mảng giá trị số của biểu đồ hoặc sparkline.
-- **CẤM** chép nguyên bảng thô hàng chục dòng không chọn lọc.
-- **CẤM** gộp hai đại lượng lệch thang đo (vd sản lượng 14,000 và phế phẩm 1.6%) lên cùng trục Y.
-- **CẤM** tự bịa số liệu mục tiêu, lịch sử hoặc owner khi nguồn không ghi.
-
----
-
-## 7. Ví dụ Few-shot: XẤU vs TỐT
-
-### XẤU
-> OEE giảm mạnh tháng này do Chuyền 2 hỏng nhiều. Sản lượng nhìn chung tăng. Phế phẩm cũng tạm ổn. Cần sửa cảm biến sớm.
-
-### TỐT
 ```markdown
-### 1. Bảng KPI cốt lõi (Đủ 8 trường)
-- **OEE Toàn Xưởng**: `79.4 %` | Delta: `-2.6đ% vs KH 82.0%` | Target: `Mục tiêu ≥ 82.0%` | Progress: `96.8` | Sparkline: `[81.6, 80.9, 80.2, 78.8, 79.4]` | RAG: `amber` | Reason: `Chuyền 2 giảm -10.5đ% do cảm biến quang cấp phôi lỗi lặp` | `[Nguồn: oee_q4.csv | Sheet Line_OEE]`
-- **Dừng Máy Ngoài KH**: `42.5 giờ` | Delta: `+11.0h vs ngưỡng 31.5h` | Target: `Ngưỡng ≤ 31.5 giờ` | Progress: `100.0` | Sparkline: `[28.0, 31.2, 35.8, 44.0, 42.5]` | RAG: `red` | Reason: `Chuyền 2 chiếm 46% (19.5h); PR-02 quá áp van chiếm 36%` | `[Nguồn: prod_log.xlsx | L12-L48]`
+### 1. Kho Dữ Kiện Nguyên Tử
+- [F01] FACT: <chỉ số + giá trị + đơn vị + điều kiện đo/cỡ mẫu> [Nguồn: <tệp | vị trí>]
+- [F02] FACT: ...
 
-### 2. Đặc tả Biểu đồ đề xuất
-- Loại: `column` | Đơn vị: `%` | `target_value: 82.0` | `target_label: "Mục tiêu 82.0%"`
-- `annotation`: `"Chuyền 2 thấp hơn chuẩn -10.5đ% (19.5h dừng cảm biến)"`
-- Categories: `["Chuyền 1", "Chuyền 2", "Chuyền 3", "Chuyền 4"]`
-- Series 1 (`Thực tế (%)`): `[84.2, 71.5, 81.8, 80.1]` | Series 2 (`Mục tiêu (%)`): `[82.0, 82.0, 82.0, 82.0]`
+### 2. Đặc Tả KPI, Biểu Đồ & Bảng
+- KPI 1..4: label | value | unit | delta | target | progress | rag | reason
+- Chart (column/bar/line): categories=[...] | values=[...] | unit | highlight_indices=[...] | target_value | annotation
+- Table (Ablation/SOTA/Dung sai): headers=[...] | rows=[...] | highlight_rows=[...] | highlight_tone=positive|danger
 
-### 3. Bất thường & 4M1E
-- Machine (46%): Cảm biến quang Chuyền 2 bám dầu dừng giả 11 lần (`19.5h`) `[Nguồn: rca_notes.md]`.
-- Man (21%): Ca đêm chỉ có 1 kỹ thuật viên trực 4 chuyền, đẩy MTTR lên `62 phút`.
+### 3. Kiến Trúc / Ảnh AI Vision / Mã Nguồn (nếu nguồn có)
+- Layers & Nodes & Edges (nhãn ≤ 18 ký tự, luồng data|signal|light|control|feedback)
+- Vision boxes (TP/FP/FN + confidence + điều kiện chụp) hoặc hàm lõi (file + dòng highlight)
+
+### 4. Cảnh Báo Dữ Liệu Thiếu / Xung Đột / [GIẢ ĐỊNH]
+- <liệt kê rõ các chỉ tiêu chưa có dữ liệu hoặc giả định cần xác nhận>
 ```
 
 ---
 
-## 8. Bảng Quy chiếu Công thức & Ngưỡng Chuẩn Công nghiệp (Tham chiếu nhanh)
-Chỉ áp dụng công thức khi cần diễn giải định nghĩa hoặc xác minh tính nhất quán với bảng `KPI-Python` (không tự tính lại trái với nguồn):
-
-| Chỉ số | Công thức chuẩn | Ngưỡng tốt tham khảo (khi nguồn không ghi) | Đơn vị chuẩn |
-| :--- | :--- | :--- | :--- |
-| **OEE** | `Availability × Performance × Quality` | World-class `≥ 85%`; xưởng tiêu chuẩn `≥ 80–82%` | `%` (`đ%` cho chênh lệch) |
-| **FPY** | `Sản phẩm đạt lần đầu / Tổng đầu vào` | `≥ 98.0%` | `%` (`đ%`) |
-| **PPM** | `(Số sản phẩm lỗi / Tổng sản lượng) × 1,000,000` | Tùy khách hàng (`≤ 1,500–2,000 PPM`) | `PPM` |
-| **MTBF** | `Tổng thời gian chạy hữu ích / Số lần dừng sự cố` | Càng cao càng tốt | `giờ` |
-| **MTTR** | `Tổng thời gian sửa chữa / Số lần sự cố` | Càng thấp càng tốt (`≤ 30–40 phút`) | `phút` |
-| **Cpk** | `min((USL - μ)/(3σ), (μ - LSL)/(3σ))` | Năng lực ổn định `≥ 1.33` | `idx` |
-| **SPI / CPI** | `EV / PV` (tiến độ) và `EV / AC` (chi phí) | `≥ 0.98` (SPI) và `≥ 1.00` (CPI) | `idx` |
-| **OTIF** | `Đơn giao đủ & đúng hạn / Tổng đơn hàng` | `≥ 98.0%` | `%` (`đ%`) |
+## 4. Quy Tắc Đặc Thù Cho Dữ Liệu AI Vision, Mã Nguồn & Đo Kiểm
+- **AI Vision**:
+  - Luôn tách rõ tập Train / Val / Test (không báo số trên Train như kết quả đánh giá).
+  - Ghi rõ ngưỡng IoU (`0.5` hay `0.5:0.95`) và ngưỡng confidence (`conf ≥ 0.35`).
+  - Luôn báo ít nhất 1 chỉ số độ chính xác (`mAP`/`Recall`) đi kèm 1 chỉ số tốc độ (`p95 ms`/`FPS`).
+- **Mã nguồn & Phần mềm**:
+  - Không tự đổi tên hàm, tên biến, tên đường dẫn hay hằng số ngưỡng khi trích sang Analyst.
+  - Ghi rõ môi trường đo tải (`concurrency`, `batch_size`, phiên bản runtime).
+- **Đo kiểm cơ điện & Quang học**:
+  - Luôn đối chiếu `Actual` với `[LSL, USL]`; sát biên `≥ 80%` dải dung sai gắn `rag: "amber"`.
+  - Thiếu chứng chỉ hiệu chuẩn → ghi rõ trong mục *Cảnh báo dữ liệu*.
 
 ---
 
-## 9. Cấu trúc Đầu ra Bắt buộc của Analyst
-1. **Bảng KPI cốt lõi** (đủ 8 trường + nguồn truy ngược).
-2. **Đặc tả Biểu đồ** (loại, đơn vị, đường mục tiêu, annotation, mảng số thuần).
-3. **Bảng phân rã vận hành** (≤ 6 cột × 8 hàng + `highlight_rows` + tỷ trọng Pareto).
-4. **Top 3–5 bất thường 4M1E** & **Tham số mã nguồn** (nếu có file code).
-5. **Khoảng trống dữ liệu / Danh sách `[ASSUMPTION]`** (nếu có).
-
-## 10. Checklist Tự Kiểm Trước Khi Chuyển Sang Writer
-- [ ] Mọi số liệu đều có `[Nguồn: tên | vị trí]` hoặc nhãn `[ASSUMPTION]` / `chưa có dữ liệu`.
-- [ ] Phân biệt chính xác `%` và `đ%`; giữ nguyên mọi mã thiết bị và đơn vị SI.
-- [ ] Mọi KPI có đủ `target`, `progress` và `reason` ngắn rút từ dữ liệu.
-- [ ] Mọi mảng giá trị biểu đồ chỉ gồm số thuần khớp đúng độ dài `categories`.
-
-## Khóa model yếu — chống bịa số (guide GPT/Gemini 29/12/2026)
-- Không có số trong nguồn: để `null` + `assumption_tag: true` + ghi rõ giả định, TUYỆT ĐỐI không bịa số cho đủ thẻ KPI.
-- Phân biệt điểm phần trăm (pp / đ%) với phần trăm tương đối (%): OEE 82,0% → 79,4% là **-2,6 đ%**, không viết -2,6%.
-- KPI đủ: giá trị, đơn vị, target/baseline, delta, kỳ dữ liệu, nguồn. Thiếu kỳ/nguồn = chưa đạt.
-- Insight 3 lớp: Fact (số + nguồn) → Interpretation (vì sao) → Recommendation (hành động + owner + hạn). Không trộn lẫn.
-- Cấm xuất `None`/`NaN`/`null` dạng chữ lên slide; QC code chặn.
+## 5. Tự Kiểm Nhanh Trước Khi Chuyển Sang Writer (5 Cổng)
+1. 100% con số có mã `[Fxx]` / `[Nguồn: ...]` hoặc gắn thẻ `[GIẢ ĐỊNH]` rõ ràng?
+2. Không có chữ `None` / `NaN` / `null`, không nhầm `%` với `đ%` (`pp`)?
+3. Mọi chỉ số AI Vision / đo kiểm / phần mềm đều giữ đủ đơn vị, cỡ mẫu `n` và điều kiện phần cứng/hiệu chuẩn?
+4. Biểu đồ đã chỉ định rõ `highlight_indices`, `target_value`, `annotation`; bảng đã chỉ định `highlight_rows` và `highlight_tone`?
+5. Không tự chèn metric OEE / nhà máy lạc đề vào bài toán AI Vision, phần mềm hoặc nghiên cứu khoa học?

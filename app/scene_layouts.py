@@ -399,6 +399,8 @@ def _chart(slide: dict, theme: dict) -> list[dict]:
         "palette": palette,
         "unit": str(chart.get("unit") or ""),
     }
+    if isinstance(chart.get("highlight_indices"), list):
+        chart_payload["highlight_indices"] = [int(i) for i in chart["highlight_indices"] if isinstance(i, (int, float))]
     if isinstance(chart.get("target_value"), (int, float)):
         chart_payload["target_value"] = float(chart["target_value"])
         chart_payload["target_label"] = str(chart.get("target_label") or f"Mục tiêu {_fmt_num(float(chart['target_value']))}")
@@ -427,11 +429,13 @@ def _chart(slide: dict, theme: dict) -> list[dict]:
     return prims
 
 
-def _table_grid(prims: list, headers: list, rows: list, x: float, y: float, w: float, h: float, highlight=()) -> None:
+def _table_grid(prims: list, headers: list, rows: list, x: float, y: float, w: float, h: float,
+                highlight=(), highlight_tone: str = "") -> None:
     headers = [str(v) for v in headers][:8]
     rows = [[str(c) for c in r] for r in rows][:8]
     if headers:
-        prims.append(_p("table", x, y, w, h, headers=headers, rows=rows, highlight_rows=sorted(highlight)))
+        prims.append(_p("table", x, y, w, h, headers=headers, rows=rows,
+                        highlight_rows=sorted(highlight), highlight_tone=highlight_tone))
 
 
 def _table(slide: dict, theme: dict) -> list[dict]:
@@ -439,15 +443,21 @@ def _table(slide: dict, theme: dict) -> list[dict]:
     table = slide.get("table") if isinstance(slide.get("table"), dict) else {}
     bullets = [str(b).strip() for b in (slide.get("bullets") or []) if str(b).strip()]
     avail_h = BOT - top_y
-    strip_h = 88.0 if bullets else 0.0
-    th = avail_h - (strip_h + 18.0 if bullets else 0.0)
+    rows_n = len(table.get("rows") or [])
+    est_tbl_h = min(avail_h - (104.0 if bullets else 0.0), max(210.0, (rows_n + 1) * 60.0 + 18.0))
+    # Chống khoảng trắng chết dưới bảng gọn: tính chiều cao strip sát với số bullet thật!
+    strip_h = max(92.0, min(148.0, 56.0 + len(bullets) * 42.0)) if bullets else 0.0
+    th = avail_h - (strip_h + 20.0 if bullets else 0.0)
     _table_grid(prims, table.get("headers") or [], table.get("rows") or [], X, top_y, W, th,
-                highlight=set(table.get("highlight_rows") or []))
+                highlight=set(table.get("highlight_rows") or []),
+                highlight_tone=str(table.get("highlight_tone") or ""))
     if bullets:
-        sy = BOT - strip_h
-        _card(prims, theme, X, sy, W, strip_h, fill="$surface_alt")
-        prims.append(_p("rect", X, sy, 8, strip_h, fill="$accent"))
-        _bullets(prims, bullets, X + 28, sy + 12, W - 52, strip_h - 20, 14.2, max_items=2)
+        sy = min(BOT - strip_h, top_y + est_tbl_h + 28.0)
+        sh = min(strip_h + 16.0, max(86.0, BOT - sy))
+        _card(prims, theme, X, sy, W, sh, fill="$surface_alt")
+        prims.append(_p("rect", X, sy, 8, sh, fill="$accent"))
+        _txt(prims, X + 28, sy + 12, 220, 26, "NHẬN ĐỊNH TỪ BẢNG", 11.5, bold=True, color="$accent", font="Consolas")
+        _bullets(prims, bullets, X + 28, sy + 42, W - 52, sh - 50, 14.5, max_items=3)
     return prims
 
 
@@ -456,7 +466,8 @@ def _two_col(slide: dict, theme: dict, kicker: str = "Phân tích hai cột") ->
     avail_h = BOT - top_y
     intent = slide.get("visual_intent") if isinstance(slide.get("visual_intent"), dict) else {}
     var = str(slide.get("variant") or "").lower()
-    is_sym = (var in ("symmetric", "balanced_50_50") or intent.get("block_relation") == "symmetric_compare" or kicker == "So sánh")
+    is_cmp = kicker == "So sánh"
+    is_sym = (var in ("symmetric", "balanced_50_50") or intent.get("block_relation") == "symmetric_compare" or is_cmp)
     widths = [(W - 28.0) / 2] * 2 if is_sym else [W * 0.57 - 14.0, W * 0.43 - 14.0]
     xs = [X, X + widths[0] + 28.0]
 
@@ -467,14 +478,25 @@ def _two_col(slide: dict, theme: dict, kicker: str = "Phân tích hai cột") ->
         mid = max(1, (len(all_b) + 1) // 2)
         left_items, right_items = all_b[:mid], all_b[mid:]
 
-    left_t = str(slide.get("left_title") or ("Hiện trạng / Phương án A" if kicker == "So sánh" else "Phân tích trọng tâm"))
-    right_t = str(slide.get("right_title") or ("Đề xuất / Phương án B" if kicker == "So sánh" else "Tác động & giải pháp"))
+    left_t = str(slide.get("left_title") or ("Hiện trạng / Baseline" if is_cmp else "Phân tích trọng tâm"))
+    right_t = str(slide.get("right_title") or ("Đề xuất / Sau cải tiến" if is_cmp else "Tác động & giải pháp"))
     lang = _lang(theme)
 
     for i, (title, items) in enumerate([(left_t, left_items), (right_t, right_items)]):
         x, cw = xs[i], widths[i]
-        accent_tok = "$accent" if i == 0 else "$accent2"
-        if lang == "editorial":
+        # So sánh A vs B: cột trái trung tính (Baseline), cột phải nổi bật bằng accent (Đề xuất)
+        accent_tok = ("$muted" if i == 0 else "$accent") if is_cmp else ("$accent" if i == 0 else "$accent2")
+        if is_cmp:
+            card_fill = "$surface_alt" if i == 0 else "$surface"
+            bdr_tok = "$border" if i == 0 else "$accent"
+            _card(prims, theme, x, top_y, cw, avail_h, fill=card_fill, line=bdr_tok, line_width=1.0 if i == 0 else 1.8)
+            prims.append(_p("rect", x, top_y, cw, 62, fill=accent_tok if i == 1 else "$border", alpha=1.0 if i == 1 else 0.35))
+            hdr_fg = _on_color(_color("$accent", theme)) if i == 1 else "$text"
+            tag_s = "PHƯƠNG ÁN ĐỀ XUẤT" if i == 1 else "HIỆN TRẠNG / BASELINE"
+            _txt(prims, x + 26, top_y + 8, cw - 52, 20, tag_s, 9.8, bold=True, color=hdr_fg, font="Consolas")
+            _txt(prims, x + 26, top_y + 28, cw - 52, 28, title, 16.5, bold=True, color=hdr_fg)
+            _numbered_insights(prims, theme, items, x + 26, top_y + 80, cw - 52, avail_h - 96, max_items=5, size=15.0)
+        elif lang == "editorial":
             prims.append(_p("rect", x, top_y, cw, 6, fill=accent_tok))
             if i == 1:
                 prims.append(_p("line", x - 14, top_y + 12, 1.2, avail_h - 12,
@@ -526,60 +548,184 @@ def _risk(slide: dict, theme: dict) -> list[dict]:
 
 
 def _code(slide: dict, theme: dict) -> list[dict]:
+    """Slide mã nguồn trưởng thành: thanh số dòng, tô sáng dòng trọng tâm (`highlight_lines`),
+    nhãn ngôn ngữ/số dòng và cột phân tích tham số lồng ghép AutoShape PowerPoint chuẩn."""
     prims, top_y = _base(slide, theme, "Hướng dẫn & mã nguồn")
     avail_h = BOT - top_y
     block = slide.get("code_block") if isinstance(slide.get("code_block"), dict) else {}
     code = str(block.get("code") or slide.get("code") or "")
     lines = code.splitlines()[:18]
-    cw = 920.0
+    hl_lines = {int(n) for n in (block.get("highlight_lines") or slide.get("highlight_lines") or [])
+                if isinstance(n, (int, float)) and 1 <= int(n) <= len(lines)}
+    cw = 928.0
     rad = _theme_radius(theme, 10.0)
     prims.append(_p("round_rect" if rad > 0.5 else "rect", X, top_y, cw, avail_h,
                     fill="#0F172A", line="#334155", line_width=1.2, radius=rad))
-    prims.append(_p("rect", X, top_y, cw, 44, fill="#1E293B"))
-    _txt(prims, X + 24, top_y + 8, cw - 48, 28,
-         f"{block.get('filename') or 'module'}  //  {str(block.get('language') or 'CODE').upper()}",
-         12.5, bold=True, color="#FBBF24", font="Consolas", valign="middle")
-    _txt(prims, X + 24, top_y + 58, cw - 48, avail_h - 74, "\n".join(lines), 13.8,
-         color="#E2E8F0", font="Consolas", line_spacing=1.28)
-    bx = X + cw + 26.0
-    bw = W - cw - 26.0
-    _card(prims, theme, bx, top_y, bw, avail_h, fill="$surface_alt")
+    prims.append(_p("rect", X, top_y, cw, 46, fill="#1E293B"))
+    prims.append(_p("rect", X, top_y, cw, 4, fill="$accent"))
+    fname = str(block.get("filename") or "module.py")
+    lang_tag = str(block.get("language") or "CODE").upper()
+    _txt(prims, X + 22, top_y + 10, cw - 220, 28, fname, 13.0, bold=True, color="#F8FAFC", font="Consolas", valign="middle")
+    # Badge ngôn ngữ + số dòng góc phải header
+    prims.append(_p("round_rect", X + cw - 196, top_y + 11, 92, 24, fill="#334155", radius=6))
+    _txt(prims, X + cw - 194, top_y + 12, 88, 22, lang_tag[:10], 10.2, bold=True, color="#38BDF8",
+         font="Consolas", align="center", valign="middle")
+    prims.append(_p("round_rect", X + cw - 94, top_y + 11, 74, 24, fill="#1E293B", line="#475569", line_width=0.8, radius=6))
+    _txt(prims, X + cw - 92, top_y + 12, 70, 22, f"{len(lines)} dòng", 9.8, bold=True, color="#94A3B8",
+         font="Consolas", align="center", valign="middle")
+
+    # Cột số dòng (gutter) + từng dòng code neo tọa độ y tuyệt đối (KHÔNG bao giờ lệch dải highlight giữa Live View và PPTX/LibreOffice!)
+    gutter_w = 54.0
+    code_y0 = top_y + 58.0
+    code_h = avail_h - 70.0
+    n_lines = max(1, len(lines))
+    row_h = min(34.0, max(22.0, code_h / max(n_lines, 10)))
+    c_pt = 13.0 if row_h >= 29.0 else (12.0 if row_h >= 25.0 else 11.0)
+    prims.append(_p("rect", X + 2, top_y + 46, gutter_w, avail_h - 48, fill="#131C2E"))
+    prims.append(_p("line", X + gutter_w + 2, top_y + 46, 1, avail_h - 48,
+                    points=[[X + gutter_w + 2, top_y + 46], [X + gutter_w + 2, top_y + avail_h - 2]],
+                    line="#334155", line_width=0.9))
+    for idx_l, raw_ln in enumerate(lines, start=1):
+        ry_l = code_y0 + (idx_l - 1) * row_h
+        if ry_l + row_h > top_y + avail_h - 4:
+            break
+        is_hl = idx_l in hl_lines
+        if is_hl:
+            prims.append(_p("rect", X + gutter_w + 3, ry_l, cw - gutter_w - 5, row_h,
+                            fill="$accent", alpha=0.22))
+            prims.append(_p("rect", X + gutter_w + 3, ry_l, 5, row_h, fill="$accent"))
+        _txt(prims, X + 6, ry_l, gutter_w - 12, row_h, f"{idx_l:02d}", c_pt,
+             bold=is_hl, color="#F8FAFC" if is_hl else "#64748B", font="Consolas", align="right", valign="middle")
+        _txt(prims, X + gutter_w + 16, ry_l, cw - gutter_w - 30, row_h, raw_ln[:78], c_pt,
+             bold=is_hl, color="#FFFFFF" if is_hl else "#E2E8F0", font="Consolas", valign="middle")
+
+    bx = X + cw + 24.0
+    bw = W - cw - 24.0
+    _card(prims, theme, bx, top_y, bw, avail_h, fill="$surface")
     prims.append(_p("rect", bx, top_y, bw, 6, fill="$accent"))
-    _txt(prims, bx + 24, top_y + 20, bw - 48, 58, str(slide.get("right_title") or "Tham số & luồng xử lý"),
-         17.5, bold=True, color="$text", line_spacing=1.15)
-    _numbered_insights(prims, theme, slide.get("bullets"), bx + 24, top_y + 88, bw - 48, avail_h - 104, max_items=5, size=14.2)
+    _txt(prims, bx + 24, top_y + 20, bw - 48, 56, str(slide.get("right_title") or "Tham số & luồng xử lý"),
+         17.0, bold=True, color="$text", line_spacing=1.15)
+    _numbered_insights(prims, theme, slide.get("bullets"), bx + 24, top_y + 86, bw - 48, avail_h - 100, max_items=5, size=14.0)
     return prims
 
 
 def _image_caption(slide: dict, theme: dict) -> list[dict]:
-    prims, top_y = _base(slide, theme, "Ảnh & chú thích kỹ thuật")
+    """Khung kiểm định ảnh AI Vision & Chú thích kỹ thuật:
+    - Nếu có `image_path` hợp lệ → hiển thị ảnh thật (khớp Live View + PNG + PPTX native).
+    - Nếu có `vision_boxes` (TP/FP/FN + confidence) → phủ khung bounding box + chip nhãn native PowerPoint.
+    - Không còn vẽ icon nhà máy mặc định to thô trong khung xám!"""
+    from pathlib import Path as _Path
+    prims, top_y = _base(slide, theme, "Ảnh kiểm định & chú thích")
     avail_h = BOT - top_y
-    rag_fg, _, _ = _rag_palette(theme)
+    rag_fg, rag_bg, _ = _rag_palette(theme)
     callouts = [c for c in (slide.get("callouts") or []) if isinstance(c, dict)][:6]
-    iw = 890.0
-    _card(prims, theme, X, top_y, iw, avail_h, fill="$surface_alt")
-    prims.append(_p("icon", X + iw / 2 - 80, top_y + avail_h * 0.24, 160, 160, name="factory", line="$accent", line_width=2.2))
-    _txt(prims, X + 40, top_y + avail_h - 86, iw - 80, 68, str(slide.get("image_caption") or "Minh họa hiện trường"),
-         16, bold=True, color="$muted", align="center", line_spacing=1.24)
-    for i, c in enumerate(callouts):
-        cx = X + iw * min(92.0, max(8.0, float(c.get("x") or 50))) / 100.0
-        cy = top_y + avail_h * min(86.0, max(12.0, float(c.get("y") or 50))) / 100.0
-        r = _rag(c.get("rag"))
-        prims.append(_p("ellipse", cx - 22, cy - 22, 44, 44, fill=rag_fg[r], line="$bg", line_width=2.2))
-        _txt(prims, cx - 22, cy - 14, 44, 28, str(c.get("num") or i + 1), 15.5, bold=True,
-             color=_on_color(rag_fg[r]), align="center", valign="middle", font="Consolas")
-    bx = X + iw + 26.0
-    bw = W - iw - 26.0
+    vboxes = [b for b in (slide.get("vision_boxes") or []) if isinstance(b, dict)][:10]
+    img_path = str(slide.get("image_path") or "").strip()
+    has_real_img = bool(img_path and _Path(img_path).is_file())
+    iw = 900.0
+    cap_bar_h = 54.0
+    stage_h = avail_h - cap_bar_h
+    rad = _theme_radius(theme, 10.0)
+
+    # Khung viewport quang học / ảnh kiểm tra (lồng ghép AutoShape PowerPoint chuẩn)
+    stage_bg = "#0F172A" if (vboxes or not has_real_img) else "$surface_alt"
+    prims.append(_p("round_rect" if rad > 0.5 else "rect", X, top_y, iw, avail_h,
+                    fill="$surface", line="$border", line_width=1.2, radius=rad))
+    prims.append(_p("rect", X + 2, top_y + 2, iw - 4, stage_h - 2, fill=stage_bg))
+
+    if has_real_img:
+        prims.append(_p("image", X + 8, top_y + 8, iw - 16, stage_h - 16, path=img_path, fit="contain"))
+    else:
+        # Lưới tọa độ quang học mờ + khung vùng ROI mẫu khi chưa đính ảnh thật (AI Vision / kỹ thuật)
+        for gx in range(1, 8):
+            lx = X + gx * (iw / 8.0)
+            prims.append(_p("line", lx, top_y + 12, 1, stage_h - 24,
+                            points=[[lx, top_y + 12], [lx, top_y + stage_h - 12]],
+                            line="#334155", line_width=0.7, alpha=0.5))
+        for gy in range(1, 5):
+            ly = top_y + gy * (stage_h / 5.0)
+            prims.append(_p("line", X + 12, ly, iw - 24, 1,
+                            points=[[X + 12, ly], [X + iw - 12, ly]],
+                            line="#334155", line_width=0.7, alpha=0.5))
+        # Khung ROI trung tâm + 4 góc ngắm kỹ thuật
+        rx0, ry0, rw0, rh0 = X + 52, top_y + 46, iw - 104, stage_h - 68
+        prims.append(_p("rect", rx0, ry0, rw0, rh0, fill="#1E293B", alpha=0.45, line="#475569", line_width=1.2, dash="dash"))
+        for cx_k, cy_k, dx_k, dy_k in ((rx0, ry0, 1, 1), (rx0 + rw0, ry0, -1, 1), (rx0, ry0 + rh0, 1, -1), (rx0 + rw0, ry0 + rh0, -1, -1)):
+            prims.append(_p("rect", cx_k if dx_k > 0 else cx_k - 22, cy_k - 1.5, 22, 3, fill="#38BDF8"))
+            prims.append(_p("rect", cx_k - 1.5, cy_k if dy_k > 0 else cy_k - 22, 3, 22, fill="#38BDF8"))
+        _txt(prims, X + 18, top_y + 12, 280, 22, "ROI VIEWPORT // 1280×720", 10.0, bold=True, color="#94A3B8", font="Consolas")
+        if not vboxes and not callouts:
+            prims.append(_p("icon", X + iw / 2 - 44, top_y + stage_h / 2 - 44, 88, 88,
+                            name=str(slide.get("icon_id") or "camera"), line="#38BDF8", line_width=2.0))
+
+    # Vẽ lớp Bounding Box AI Vision native (TP xanh / FP đỏ / FN vàng nét đứt + chip confidence phía trên-trái)
+    kind_style = {
+        "TP": ("#22C55E", "solid"),
+        "FP": ("#EF4444", "solid"),
+        "FN": ("#F59E0B", "dash"),
+    }
+    from app.graphics import measure_text_width as _mtw
+    for vb in vboxes:
+        bx_v = X + iw * min(78.0, max(7.0, float(vb.get("x") or 20))) / 100.0
+        by_v = max(top_y + 74.0, top_y + stage_h * min(78.0, max(16.0, float(vb.get("y") or 24))) / 100.0)
+        bw_v = iw * min(56.0, max(16.0, float(vb.get("w") or 22))) / 100.0
+        bh_v = min(top_y + stage_h - 14.0 - by_v, stage_h * min(52.0, max(16.0, float(vb.get("h") or 18))) / 100.0)
+        k_up = str(vb.get("kind") or "TP").strip().upper()
+        col_v, dash_v = kind_style.get(k_up, ("#38BDF8", "solid"))
+        bh_real = max(44.0, bh_v)
+        prims.append(_p("rect", bx_v, by_v, bw_v, bh_real, fill=col_v, alpha=0.16))
+        prims.append(_p("rect", bx_v, by_v, bw_v, bh_real, fill=None, line=col_v, line_width=2.4, dash=dash_v))
+        raw_lbl = str(vb.get("label") or "").strip()
+        lbl_v = (raw_lbl if raw_lbl.upper().startswith(k_up) else f"{k_up} · {raw_lbl}")[:26]
+        chip_w = min(iw - (bx_v - X) - 16.0, max(138.0, _mtw(lbl_v, "Consolas", True, 9.6) + 28.0))
+        chip_y = max(top_y + 42.0, by_v - 28.0)
+        prims.append(_p("round_rect", bx_v, chip_y, chip_w, 26, fill=col_v, radius=5))
+        _txt(prims, bx_v + 6, chip_y + 2, chip_w - 12, 22, lbl_v, 9.6, bold=True,
+             color=_on_color(col_v), font="Consolas", valign="middle")
+
+    # Vẽ chú giải nhỏ TP/FP/FN ở góc phải trên viewport nếu có vision_boxes
+    if vboxes:
+        lx_v = X + iw - 236
+        for tag_k, (col_v, _) in kind_style.items():
+            prims.append(_p("round_rect", lx_v, top_y + 12, 68, 22, fill="#1E293B", line=col_v, line_width=1.2, radius=6))
+            _txt(prims, lx_v + 4, top_y + 13, 60, 20, tag_k, 9.8, bold=True, color=col_v, font="Consolas", align="center", valign="middle")
+            lx_v += 76
+
+    # Chốt callout đánh số nếu có (và không trùng lên giữa vision_boxes)
+    if callouts and not vboxes:
+        for i, c in enumerate(callouts):
+            cx = X + iw * min(90.0, max(10.0, float(c.get("x") or (22 + i * 14)))) / 100.0
+            cy = top_y + stage_h * min(84.0, max(16.0, float(c.get("y") or (32 + (i % 2) * 32)))) / 100.0
+            r = _rag(c.get("rag"))
+            prims.append(_p("ellipse", cx - 20, cy - 20, 40, 40, fill=rag_fg[r], line="#FFFFFF", line_width=2.0))
+            _txt(prims, cx - 20, cy - 13, 40, 26, str(c.get("num") or i + 1), 14.5, bold=True,
+                 color=_on_color(rag_fg[r]), align="center", valign="middle", font="Consolas")
+
+    # Dải caption thông số quang học / điều kiện chụp ở đáy viewport
+    prims.append(_p("rect", X + 2, top_y + stage_h, iw - 4, cap_bar_h - 2, fill="$surface_alt"))
+    prims.append(_p("rect", X + 2, top_y + stage_h, 6, cap_bar_h - 2, fill="$accent"))
+    _txt(prims, X + 20, top_y + stage_h + 6, iw - 36, cap_bar_h - 12,
+         str(slide.get("image_caption") or "Điều kiện chụp: 1280×720 · ngưỡng tin cậy & điều kiện ánh sáng"),
+         12.2, bold=True, color="$text", font="Consolas", valign="middle")
+
+    bx = X + iw + 24.0
+    bw = W - iw - 24.0
     _card(prims, theme, bx, top_y, bw, avail_h, fill="$surface")
     prims.append(_p("rect", bx, top_y, bw, 6, fill="$accent"))
-    _txt(prims, bx + 24, top_y + 20, bw - 48, 52, str(slide.get("caption_title") or "Điểm kiểm tra & thông số"),
-         17.5, bold=True, color="$text", line_spacing=1.15)
+    _txt(prims, bx + 24, top_y + 20, bw - 48, 52, str(slide.get("caption_title") or "Điểm kiểm tra & phân tích"),
+         17.0, bold=True, color="$text", line_spacing=1.15)
     if callouts:
-        items = [f"{c.get('part', '')} — {c.get('spec', '')} [{c.get('status', '')}]".strip(" —[]")
-                 for c in callouts]
-        _numbered_insights(prims, theme, items, bx + 24, top_y + 82, bw - 48, avail_h - 96, max_items=6, size=14.0)
-    else:
-        _numbered_insights(prims, theme, slide.get("bullets"), bx + 24, top_y + 82, bw - 48, avail_h - 96, max_items=5, size=14.5)
+        items = [
+            f"{c.get('part', '')} — {c.get('spec', '')}" + (f" [{c.get('status')}]" if c.get("status") else "")
+            for c in callouts
+        ]
+        items = [it.strip(" —") for it in items]
+        _numbered_insights(prims, theme, items, bx + 24, top_y + 82, bw - 48, avail_h - 96, max_items=6, size=13.8)
+    elif slide.get("bullets"):
+        _numbered_insights(prims, theme, slide.get("bullets"), bx + 24, top_y + 82, bw - 48, avail_h - 96, max_items=5, size=14.0)
+    elif vboxes:
+        vb_items = [f"[{str(vb.get('kind') or 'BOX').upper()}] {vb.get('label') or 'Vùng phát hiện'}" for vb in vboxes[:5]]
+        _numbered_insights(prims, theme, vb_items, bx + 24, top_y + 82, bw - 48, avail_h - 96, max_items=5, size=14.0)
     return prims
 
 

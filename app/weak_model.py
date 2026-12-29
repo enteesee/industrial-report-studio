@@ -26,8 +26,11 @@ RULE_SCORE_WEIGHT = 0.7
 MAX_CRITIQUE_ROUNDS = 1  # JSON Patch 1 vòng (tư vấn Gemini 29/12/2026)
 
 _DOMAIN_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("code", ("code", "mã nguồn", "phần mềm", "api", "hàm", "module", "kiến trúc hệ thống")),
-    ("ai", ("ai ", "trí tuệ nhân tạo", "mô hình", "machine learning", "dữ liệu huấn luyện")),
+    ("ai", ("ai ", "trí tuệ nhân tạo", "ai vision", "computer vision", "thị giác máy tính", "bài báo", "paper",
+            "yolo", "transformer", "detection", "segmentation", "ablation", "map@", "cnn", "vit",
+            "deep learning", "machine learning", "dataset", "benchmark", "tensorrt", "jetson",
+            "quantization", "qat", "fp16", "int8", "mô hình", "dữ liệu huấn luyện")),
+    ("code", ("code", "mã nguồn", "phần mềm", "api", "hàm", "module", "kiến trúc hệ thống", "python", "pytorch", "c++")),
     ("optical", ("quang", "thấu kính", "cảm biến", "laser", "bước sóng")),
     ("quality", ("chất lượng", "lỗi", "ppm", "capa", "fmea", "dung sai", "kiểm tra")),
     ("maintenance", ("bảo trì", "bảo dưỡng", "sự cố", "dừng máy", "mtbf", "mttr")),
@@ -49,8 +52,8 @@ _EXAMPLES: dict[str, tuple[str, str]] = {
         "TỐT: layout='graphic' graphic_spec.kind='sequence_diagram' title='Timeout 504 sinh ở gateway chờ writer' conclusion='Writer nhóm 3 slide vượt 60 giây khiến gateway cắt kết nối; chia 1 slide/lượt khi lỗi.'",
         "XẤU: title='Kiến trúc hệ thống' bullets=['Hệ thống gồm nhiều thành phần phối hợp hiệu quả'] (không luồng, không điểm lỗi)"),
     "ai": (
-        "TỐT: layout='graphic' graphic_spec.kind='ai_architecture' title='RAG trả lời sai khi thiếu nguồn' conclusion='3/10 câu trả lời không có trích dẫn; chặn hiển thị khi điểm truy hồi dưới ngưỡng.'",
-        "XẤU: title='Ứng dụng AI' conclusion='AI giúp tối ưu hóa quy trình và nâng cao năng lực.' (chữ mẫu, không đo)"),
+        "TỐT: layout='graphic' graphic_spec.kind='ai_architecture' title='EdgeDet-V3 đạt 94,2% mAP@0.5 ở 4,1 ms trên Jetson Orin' conclusion='BiFPN-Lite + INT8 QAT tăng +4,8 đ% mAP so với YOLOv8n và giảm 38% độ trễ trên tập 1.800 ảnh [Nguồn: benchmark.csv].'",
+        "XẤU: title='Ứng dụng AI Vision' conclusion='Mô hình AI giúp tối ưu hóa quy trình và nâng cao hiệu quả vượt bậc.' (chữ mẫu, không có mAP/độ trễ/phần cứng)"),
     "optical": (
         "TỐT: layout='graphic' graphic_spec.kind='optical_system' title='Chùm 850 nm lệch tâm 0,4 mm tại cảm biến' conclusion='Gương gập lệch 0,2° làm vệt sáng dịch 0,4 mm; căn lại gương trước khi đo MTF.'",
         "XẤU: title='Hệ quang' bullets=['Hệ thống quang học hoạt động ổn định'] (không thông số, không điều kiện đo)"),
@@ -109,8 +112,11 @@ def _visual_payload_ok(slide: dict[str, Any]) -> tuple[bool, str]:
             return False, "layout graphic nhưng thiếu graphic_spec.kind"
     if layout == "process" and not (slide.get("steps") or slide.get("bullets")):
         return False, "layout process nhưng không có steps"
-    if layout == "code" and not str(slide.get("code") or "").strip():
-        return False, "layout code nhưng không có code"
+    if layout == "code":
+        cb = slide.get("code_block")
+        has_cb = isinstance(cb, dict) and bool(str(cb.get("code") or "").strip())
+        if not has_cb and not str(slide.get("code") or "").strip():
+            return False, "layout code nhưng không có code"
     return True, ""
 
 
@@ -152,9 +158,15 @@ def score_slide(slide: dict[str, Any], *, brief: dict[str, Any],
             issues.append("tiêu đề chung chung, không phải kết luận cụ thể")
             score -= 8
         bullets = [str(b) for b in (slide.get("bullets") or []) if str(b).strip()]
-        has_payload = bool(bullets or slide.get("kpis") or slide.get("rows")
+        has_payload = bool(bullets or slide.get("kpis") or slide.get("rows") or slide.get("table")
                            or slide.get("chart") or slide.get("graphic_spec")
-                           or slide.get("steps") or slide.get("code"))
+                           or slide.get("steps") or slide.get("milestones")
+                           or slide.get("code_block") or slide.get("code")
+                           or slide.get("vision_boxes") or slide.get("callouts")
+                           or slide.get("left_bullets") or slide.get("right_bullets")
+                           or slide.get("measurements") or slide.get("tolerances")
+                           or slide.get("spec_groups") or slide.get("fmea_items")
+                           or slide.get("tech_verdict"))
         if not has_payload:
             issues.append("không có bằng chứng/hình chính")
             score -= 15

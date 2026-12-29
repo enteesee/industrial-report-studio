@@ -698,18 +698,18 @@ class StudioBridge(QObject):
         if name in installed:
             return name
         for alt in {
-            "Calibri": ("Be Vietnam Pro", "Liberation Sans", "Inter"),
+            "Calibri": ("Inter", "Liberation Sans", "Be Vietnam Pro"),
             "Arial": ("Liberation Sans", "Inter", "Be Vietnam Pro"),
             "Segoe UI": ("Inter", "Liberation Sans", "Be Vietnam Pro"),
             "Tahoma": ("Inter", "Liberation Sans", "Be Vietnam Pro"),
             "Verdana": ("Inter", "Liberation Sans", "Be Vietnam Pro"),
-            "Times New Roman": ("Liberation Serif", "Be Vietnam Pro"),
-            "Consolas": ("JetBrains Mono", "Liberation Mono"),
+            "Times New Roman": ("Liberation Serif", "Inter", "Be Vietnam Pro"),
+            "Consolas": ("Liberation Mono", "JetBrains Mono"),
             "Courier New": ("Liberation Mono", "JetBrains Mono"),
-        }.get(name, ("Be Vietnam Pro",)):
+        }.get(name, ("Inter",)):
             if alt in installed:
                 return alt
-        return "Be Vietnam Pro"
+        return "Inter"
 
     @Slot()
     def resetFontSettings(self) -> None:

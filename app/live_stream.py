@@ -110,26 +110,71 @@ class SlideStreamExtractor:
         layout_s = (layout_m.group(1) if layout_m else "").strip().lower()
         concl_s = self._unescape_json_str(concl_m.group(1))[:150] if concl_m else ""
 
-        # Bóc nhanh các bullet đã khép chuỗi để live view hiển thị từng dòng đang mọc ra!
-        draft_bullets: list[str] = []
-        bm = re.search(r'"bullets"\s*:\s*\[([^\]]*)', tail)
-        if bm:
-            for item_m in re.finditer(r'"((?:[^"\\]|\\.)+)"', bm.group(1)):
-                val = self._unescape_json_str(item_m.group(1)).strip()
-                if val:
-                    draft_bullets.append(val)
-                if len(draft_bullets) >= 5:
-                    break
+        # Bóc nhanh các bullet, cột trái/phải, code, KPI đang mọc ra trong buffer stream!
+        def _extract_str_array(key: str, limit: int = 5) -> list[str]:
+            out_arr: list[str] = []
+            am = re.search(rf'"{key}"\s*:\s*\[([^\]]*)', tail)
+            if am:
+                for item_m in re.finditer(r'"((?:[^"\\]|\\.)+)"', am.group(1)):
+                    val = self._unescape_json_str(item_m.group(1)).strip()
+                    if val:
+                        out_arr.append(val)
+                    if len(out_arr) >= limit:
+                        break
+            return out_arr
+
+        draft_bullets = _extract_str_array("bullets", 5)
+        draft_left = _extract_str_array("left_bullets", 4)
+        draft_right = _extract_str_array("right_bullets", 4)
+        left_t_m = re.search(r'"left_title"\s*:\s*"((?:[^"\\]|\\.)*)', tail)
+        right_t_m = re.search(r'"right_title"\s*:\s*"((?:[^"\\]|\\.)*)', tail)
+        code_m = re.search(r'"code"\s*:\s*"((?:[^"\\]|\\.)*)', tail)
+        fname_m = re.search(r'"filename"\s*:\s*"((?:[^"\\]|\\.)*)', tail)
+        lang_m = re.search(r'"language"\s*:\s*"([^"]*)', tail)
+
+        # Bóc nhanh các object KPI hoàn chỉnh đầu tiên đang stream tới
+        draft_kpis: list[dict[str, Any]] = []
+        km = re.search(r'"kpis"\s*:\s*\[', tail)
+        if km:
+            for ka, kb in _scan_objects(tail, km.end())[:4]:
+                try:
+                    ko = json.loads(tail[ka:kb])
+                    if isinstance(ko, dict) and (ko.get("label") or ko.get("value")):
+                        draft_kpis.append(ko)
+                except ValueError:
+                    continue
 
         draft_slide: dict[str, Any] | None = None
-        if title_s or concl_s or draft_bullets:
+        if title_s or concl_s or draft_bullets or draft_left or draft_right or draft_kpis or code_m:
+            eff_layout = "agenda"
+            if layout_s in ("cover", "agenda", "section", "conclusion"):
+                eff_layout = layout_s
+            elif layout_s in ("two-col", "comparison") and (draft_left or draft_right):
+                eff_layout = layout_s
+            elif layout_s == "kpi" and draft_kpis:
+                eff_layout = "kpi"
+            elif layout_s == "code" and code_m and code_m.group(1).strip():
+                eff_layout = "code"
             draft_slide = {
-                "layout": layout_s if layout_s in ("cover", "agenda", "section", "conclusion") else "agenda",
+                "layout": eff_layout,
                 "title": title_s or f"Đang dựng Slide {len(spans) + 1}…",
                 "conclusion": concl_s,
                 "bullets": draft_bullets or (["Đang hoàn thiện các khối: " + ", ".join(blocks[:4])] if blocks else []),
                 "_streaming_draft": True,
             }
+            if eff_layout in ("two-col", "comparison"):
+                draft_slide["left_title"] = self._unescape_json_str(left_t_m.group(1))[:48] if left_t_m else "Cột trái"
+                draft_slide["right_title"] = self._unescape_json_str(right_t_m.group(1))[:48] if right_t_m else "Cột phải"
+                draft_slide["left_bullets"] = draft_left
+                draft_slide["right_bullets"] = draft_right
+            elif eff_layout == "kpi":
+                draft_slide["kpis"] = draft_kpis
+            elif eff_layout == "code" and code_m:
+                draft_slide["code_block"] = {
+                    "filename": self._unescape_json_str(fname_m.group(1))[:48] if fname_m else "snippet.py",
+                    "language": (lang_m.group(1) if lang_m else "python")[:16],
+                    "code": self._unescape_json_str(code_m.group(1))[:1400],
+                }
         return {
             "slide_index": len(spans),
             "layout": layout_s,

@@ -23,13 +23,14 @@ _STYLE_WORDS = ("tối giản", "hiện đại", "kỹ thuật", "điều hành"
 
 _VISUAL_HINTS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("chart", ("biểu đồ", "đồ thị", "chart", "bar chart", "line chart", "xu hướng theo")),
-    ("table", ("bảng số liệu", "bảng so sánh", "bảng tổng hợp", "table", "ma trận")),
-    ("diagram", ("sơ đồ", "kiến trúc", "luồng xử lý", "diagram", "flowchart", "sequence", "erd")),
+    ("table", ("bảng số liệu", "bảng so sánh", "bảng tổng hợp", "bảng lược bỏ", "ablation", "table", "ma trận", "benchmark")),
+    ("diagram", ("sơ đồ", "kiến trúc", "kiến trúc mạng", "luồng xử lý", "pipeline", "diagram", "flowchart", "sequence", "erd", "call graph")),
     ("timeline", ("lộ trình", "timeline", "gantt", "các mốc", "tiến độ theo tuần", "tiến độ theo tháng")),
     ("process", ("quy trình", "các bước", "workflow", "process")),
     ("kpi", ("kpi", "chỉ số cốt lõi", "chỉ số chính", "scorecard")),
-    ("comparison", ("so sánh", "trước và sau", "trước/sau", "phương án a", "vs ")),
-    ("code", ("mã nguồn", "đoạn code", "hàm ", "api ", "plc")),
+    ("comparison", ("so sánh", "so sánh sota", "đối chiếu", "trước và sau", "trước/sau", "phương án a", "vs ")),
+    ("code", ("mã nguồn", "đoạn code", "hàm ", "api ", "plc", "pytorch", "python", "tensorrt", "pseudocode")),
+    ("image", ("bounding box", "tp/fp", "ảnh kiểm tra", "phân tích lỗi ảnh", "trực quan lỗi")),
 )
 
 _THEME_HINTS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -108,7 +109,7 @@ def extract_brief(prompt: str, *, title: str = "", objective: str = "",
     inferred_audience = _clean(audience)
     m_aud = re.search(
         r"(?:trình bày\s+cho|gửi|dành cho|báo cáo\s+cho|cho)\s+"
-        r"(ban giám đốc|lãnh đạo|khách hàng|đội kỹ thuật|kỹ sư|nhà đầu tư|hội đồng quản trị|quản lý vận hành|nhân sự mới)",
+        r"(ban giám đốc|lãnh đạo|khách hàng|đội kỹ thuật|team kỹ thuật|nhóm r&d|kỹ sư ai|kỹ sư phần mềm|kỹ sư|nhà nghiên cứu|hội đồng khoa học|reviewer|developer|nhà đầu tư|hội đồng quản trị|quản lý vận hành|nhân sự mới|hội nghị)",
         low,
     )
     if m_aud:
@@ -171,13 +172,57 @@ def _deck_text(plan: dict[str, Any]) -> str:
     for s in plan.get("slides") or []:
         if not isinstance(s, dict):
             continue
-        for k in ("title", "conclusion", "notes", "left_title", "right_title"):
+        for k in ("title", "conclusion", "notes", "left_title", "right_title", "image_caption", "caption_title", "source"):
             parts.append(str(s.get(k) or ""))
-        for k in ("bullets", "left_bullets", "right_bullets", "recommendations"):
+        for k in ("bullets", "left_bullets", "right_bullets", "recommendations", "limitations"):
             parts.extend(str(b) for b in (s.get(k) or []))
         for kpi in s.get("kpis") or []:
             if isinstance(kpi, dict):
-                parts.append(f"{kpi.get('label','')} {kpi.get('value','')}")
+                parts.append(f"{kpi.get('label','')} {kpi.get('value','')} {kpi.get('unit','')} {kpi.get('delta','')} {kpi.get('target','')} {kpi.get('reason','')}")
+        tbl = s.get("table")
+        if isinstance(tbl, dict):
+            parts.extend(str(h) for h in (tbl.get("headers") or []))
+            for row in tbl.get("rows") or []:
+                if isinstance(row, list):
+                    parts.extend(str(c) for c in row)
+        ch = s.get("chart")
+        if isinstance(ch, dict):
+            parts.append(f"{ch.get('title','')} {ch.get('annotation','')} {ch.get('target_label','')}")
+            parts.extend(str(c) for c in (ch.get("categories") or []))
+            for sr in ch.get("series") or []:
+                if isinstance(sr, dict):
+                    parts.append(str(sr.get("name") or ""))
+        cb = s.get("code_block")
+        if isinstance(cb, dict):
+            parts.append(f"{cb.get('filename','')} {cb.get('language','')} {cb.get('code','')}")
+        elif s.get("code"):
+            parts.append(str(s.get("code") or ""))
+        gs = s.get("graphic_spec")
+        if isinstance(gs, dict):
+            parts.append(str(gs.get("kind") or ""))
+            for lk in ("layers", "nodes", "edges", "steps", "components", "parts", "items", "messages", "actors"):
+                for item in gs.get(lk) or []:
+                    if isinstance(item, dict):
+                        parts.append(" ".join(str(v) for v in item.values() if isinstance(v, (str, int, float))))
+                        if isinstance(item.get("nodes"), list):
+                            for sub_n in item["nodes"]:
+                                if isinstance(sub_n, dict):
+                                    parts.append(" ".join(str(v) for v in sub_n.values() if isinstance(v, (str, int, float))))
+                    elif isinstance(item, str):
+                        parts.append(item)
+        for seq_k in ("steps", "milestones", "measurements", "tolerances", "fmea_items", "callouts", "vision_boxes", "risks"):
+            for item in s.get(seq_k) or []:
+                if isinstance(item, dict):
+                    parts.append(" ".join(str(v) for v in item.values() if isinstance(v, (str, int, float))))
+        for sg in s.get("spec_groups") or []:
+            if isinstance(sg, dict):
+                parts.append(str(sg.get("group") or ""))
+                for it in sg.get("items") or []:
+                    if isinstance(it, dict):
+                        parts.append(" ".join(str(v) for v in it.values() if isinstance(v, (str, int, float))))
+        tv = s.get("tech_verdict")
+        if isinstance(tv, dict):
+            parts.append(" ".join(str(v) for v in tv.values() if isinstance(v, str)))
     return "\n".join(parts).lower()
 
 
@@ -232,6 +277,33 @@ def verify_deck_brief(plan: dict[str, Any], brief: dict[str, Any]) -> dict[str, 
     content = [s for s in slides if str(s.get("layout")) not in ("cover", "agenda", "section")]
     no_concl = sum(1 for s in content if not str(s.get("conclusion") or "").strip())
     add("Slide nội dung có kết luận", no_concl == 0, f"{no_concl} slide thiếu kết luận")
+    # Kiểm tra các dạng trực quan người dùng yêu cầu có thực sự xuất hiện trong deck không
+    req_vis = brief.get("requested_visuals") or []
+    if req_vis:
+        lay_set = set(layouts)
+        kinds_set = {
+            str((s.get("graphic_spec") or {}).get("kind") or "").lower()
+            for s in slides if isinstance(s.get("graphic_spec"), dict)
+        }
+        vis_matchers = {
+            "chart": lambda: "chart" in lay_set or bool(kinds_set & {"bar_infographic", "donut_infographic"}),
+            "table": lambda: bool(lay_set & {"table", "tolerance-table", "risk-action", "fmea"}),
+            "diagram": lambda: bool(lay_set & {"graphic", "system-diagram"}) or bool(kinds_set),
+            "code": lambda: "code" in lay_set or any(isinstance(s.get("code_block"), dict) for s in slides),
+            "kpi": lambda: "kpi" in lay_set or any(s.get("kpis") for s in slides),
+            "comparison": lambda: bool(lay_set & {"comparison", "two-col", "chart", "table"}),
+            "process": lambda: "process" in lay_set or bool(kinds_set & {"chevron_process", "process_flow"}),
+            "timeline": lambda: "timeline" in lay_set or "timeline_graphic" in kinds_set,
+            "image": lambda: "image-caption" in lay_set or any(s.get("vision_boxes") or s.get("image_path") for s in slides),
+        }
+        for vkey in req_vis:
+            fn = vis_matchers.get(vkey)
+            if fn is not None:
+                add(f"Trực quan yêu cầu: {vkey}", fn(), f"chưa có slide/khối '{vkey}'")
+    if brief.get("language") == "en" and slides:
+        vi_markers = ("tổng quan", "kết luận", "nguyên nhân", "hiệu suất", "đề xuất", "phân tích", "chỉ số")
+        vi_hits = sum(1 for mk in vi_markers if mk in text)
+        add("Đúng ngôn ngữ tiếng Anh", vi_hits <= 1, f"còn {vi_hits} cụm tiếng Việt khi yêu cầu tiếng Anh")
     ok = sum(1 for c in checks if c["ok"])
     score = round(100 * ok / len(checks)) if checks else 100
     return {"score": score, "passed": not missing, "checks": checks,

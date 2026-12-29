@@ -97,7 +97,7 @@ def shortlist_layouts(slide: dict[str, Any], index: int = 0, total: int = 1) -> 
         out += ["graphic", "system-diagram"]
     if s.get("left_bullets") or s.get("right_bullets"):
         out += ["comparison", "two-col"]
-    if s.get("callouts") or s.get("image_caption"):
+    if s.get("callouts") or s.get("vision_boxes") or s.get("image_caption") or s.get("image_path"):
         out += ["image-caption", "spec-sheet"]
     role = str(s.get("role") or "").lower()
     if role in ("section", "chuyển phần"):
@@ -189,7 +189,7 @@ def _has_layout_payload(slide: dict[str, Any], layout: str) -> bool:
     if layout in ("two-col", "comparison"):
         return bool(slide.get("left_bullets") or slide.get("right_bullets") or slide.get("bullets"))
     if layout == "image-caption":
-        return bool(slide.get("callouts") or slide.get("image_caption") or slide.get("image_path") or slide.get("bullets"))
+        return bool(slide.get("callouts") or slide.get("vision_boxes") or slide.get("image_caption") or slide.get("image_path") or slide.get("bullets"))
     return True
 
 

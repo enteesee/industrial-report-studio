@@ -3277,7 +3277,7 @@ def export_pptx_to_zip_bytes(
         slide_plan,
         source_pptx_path=source_pptx_path,
         source_pptx_bytes=source_pptx_bytes,
-        settings=cfg,
+        settings=settings,
     )
 
     has_source_pptx = (source_pptx_bytes is not None) or (source_pptx_path is not None)
@@ -3371,7 +3371,7 @@ def export_report_to_disk(
         slide_plan,
         source_pptx_path=source_pptx_path,
         source_pptx_bytes=source_pptx_bytes,
-        settings=cfg,
+        settings=settings,
     )
     pptx_path = output_dir / f"{stem}.pptx"
     try:

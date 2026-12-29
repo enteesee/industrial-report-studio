@@ -455,6 +455,12 @@ def normalize_slide(slide: dict[str, Any], index: int = 0) -> dict[str, Any]:
                 table_norm["highlight_rows"] = [int(i) for i in raw_table["highlight_rows"] if isinstance(i, int) and i >= 0]
             if isinstance(raw_table.get("highlight_cols"), list):
                 table_norm["highlight_cols"] = [int(i) for i in raw_table["highlight_cols"] if isinstance(i, int) and i >= 0]
+            raw_htone = str(raw_table.get("highlight_tone") or "").strip().lower()
+            if raw_htone in ("positive", "danger", "accent", "good", "bad", "green", "red"):
+                table_norm["highlight_tone"] = (
+                    "positive" if raw_htone in ("positive", "good", "green")
+                    else ("danger" if raw_htone in ("danger", "bad", "red") else "accent")
+                )
 
     chart_norm: Optional[dict[str, Any]] = None
     raw_chart = slide.get("chart") if isinstance(slide.get("chart"), dict) else (
@@ -520,6 +526,11 @@ def normalize_slide(slide: dict[str, Any], index: int = 0) -> dict[str, Any]:
                 chart_norm["target_value"] = _normalize_float(raw_target)
             if raw_chart.get("target_label"):
                 chart_norm["target_label"] = str(raw_chart["target_label"]).strip()
+            if isinstance(raw_chart.get("highlight_indices"), list):
+                hl_idx = [int(i) for i in raw_chart["highlight_indices"]
+                          if isinstance(i, (int, float)) and 0 <= int(i) < cat_len]
+                if hl_idx:
+                    chart_norm["highlight_indices"] = sorted(set(hl_idx))
 
     risks: list[dict[str, str]] = []
     for r in (slide.get("risks") or slide.get("mitigations") or [])[:7]:
@@ -567,6 +578,12 @@ def normalize_slide(slide: dict[str, Any], index: int = 0) -> dict[str, Any]:
             "truncated": fmt_cb["truncated"],
             "should_split": fmt_cb["should_split"],
         }
+        raw_hl_lines = raw_cb.get("highlight_lines") or slide.get("highlight_lines")
+        if isinstance(raw_hl_lines, list):
+            hl_ln = [int(i) for i in raw_hl_lines
+                     if isinstance(i, (int, float)) and 1 <= int(i) <= max(1, int(fmt_cb["line_count"]))]
+            if hl_ln:
+                code_block_norm["highlight_lines"] = sorted(set(hl_ln))
     elif layout == "code" and str(slide.get("code") or "").strip():
         fmt_cb = format_code_block_for_slide(str(slide.get("code") or ""), language=str(slide.get("language") or "python"))
         code_block_norm = {
@@ -577,6 +594,12 @@ def normalize_slide(slide: dict[str, Any], index: int = 0) -> dict[str, Any]:
             "truncated": fmt_cb["truncated"],
             "should_split": fmt_cb["should_split"],
         }
+        raw_hl_lines = slide.get("highlight_lines")
+        if isinstance(raw_hl_lines, list):
+            hl_ln = [int(i) for i in raw_hl_lines
+                     if isinstance(i, (int, float)) and 1 <= int(i) <= max(1, int(fmt_cb["line_count"]))]
+            if hl_ln:
+                code_block_norm["highlight_lines"] = sorted(set(hl_ln))
 
     result: dict[str, Any] = {
         "layout": layout,
@@ -630,6 +653,26 @@ def normalize_slide(slide: dict[str, Any], index: int = 0) -> dict[str, Any]:
                     break
         if not gs.get("steps") and isinstance(gs.get("stages"), list):
             gs["steps"] = gs["stages"]
+        # Chuẩn hóa biến thể Qwen: layers[].nodes lồng nhau và `name` thay vì `label`
+        if isinstance(gs.get("layers"), list):
+            flat_layers: list[dict[str, Any]] = []
+            unpacked_nodes: list[dict[str, Any]] = []
+            for li_g, l_obj in enumerate(gs["layers"][:5]):
+                if not isinstance(l_obj, dict):
+                    continue
+                lid_g = str(l_obj.get("id") or f"L{li_g + 1}").strip()
+                lbl_g = str(l_obj.get("label") or l_obj.get("name") or l_obj.get("title") or f"Tầng {li_g + 1}").strip()
+                flat_layers.append({"id": lid_g, "label": lbl_g})
+                if isinstance(l_obj.get("nodes"), list):
+                    for nd_g in l_obj["nodes"]:
+                        if isinstance(nd_g, dict):
+                            nd_copy = dict(nd_g)
+                            nd_copy.setdefault("layer", lid_g)
+                            unpacked_nodes.append(nd_copy)
+            if flat_layers:
+                gs["layers"] = flat_layers
+            if unpacked_nodes and not gs.get("nodes"):
+                gs["nodes"] = unpacked_nodes[:12]
         result["graphic_spec"] = gs
     # Template-first: đóng băng freeform — primitive `graphics` từ model bị
     # loại; khối người dùng tự thêm (scene_added/overrides) giữ nguyên.
@@ -767,6 +810,22 @@ def normalize_slide(slide: dict[str, Any], index: int = 0) -> dict[str, Any]:
             )
         if co_norm:
             result["callouts"] = co_norm
+    if isinstance(slide.get("vision_boxes"), list):
+        vb_norm: list[dict[str, Any]] = []
+        for vb in slide["vision_boxes"][:10]:
+            if not isinstance(vb, dict):
+                continue
+            raw_kind = str(vb.get("kind") or "TP").strip().upper()
+            vb_norm.append({
+                "x": max(4.0, min(85.0, _normalize_float(vb.get("x", 20)))),
+                "y": max(8.0, min(82.0, _normalize_float(vb.get("y", 22)))),
+                "w": max(8.0, min(60.0, _normalize_float(vb.get("w", 22)))),
+                "h": max(8.0, min(60.0, _normalize_float(vb.get("h", 18)))),
+                "label": str(vb.get("label") or "").strip()[:32],
+                "kind": raw_kind if raw_kind in ("TP", "FP", "FN", "GT", "BOX") else "TP",
+            })
+        if vb_norm:
+            result["vision_boxes"] = vb_norm
     if isinstance(slide.get("fmea_items"), list):
         fmea_norm = []
         for idx_f, fm in enumerate(slide["fmea_items"][:8], start=1):
@@ -1509,6 +1568,13 @@ async def run_pipeline(
         objective=objective, audience=audience, tone=tone,
         slide_count=(prompt_target_total or (None if is_edit_mode else slide_count)))
     brief_text = brief_block(brief)
+    # Prompt có yêu cầu phong cách/theme tường minh (vd "blueprint", "nền tối", "swiss") thắng mặc định khi theme chưa khóa!
+    if (
+        brief.get("theme_hint")
+        and not norm_locks.get("lock_colors")
+        and (theme == DEFAULT_THEME_ID or (isinstance(theme, dict) and theme.get("id") == DEFAULT_THEME_ID))
+    ):
+        resolved_theme = resolve_theme(brief["theme_hint"])
 
     raw_refs = list(references or [])
     if is_edit_mode and len(selected_indices) == 1:
@@ -1666,7 +1732,10 @@ async def run_pipeline(
                 "Chế độ tự thích ứng theo BRIEF TỐI CAO: tự chọn cấu trúc, chỉ số và sơ đồ đúng lĩnh vực "
                 "của prompt người dùng (KHÔNG dùng khung OEE/nhà máy mặc định).\n"
             )
+        _stale_audiences = {"ban giám đốc & quản lý vận hành"}
         eff_audience = brief.get("audience") or audience or "Ban Giám đốc & Quản lý vận hành"
+        if combined_user_prompt and eff_audience.strip().lower() in _stale_audiences and prompt_domain in ("ai", "code", "optical"):
+            eff_audience = "Kỹ sư kỹ thuật & Nhóm R&D"
         mode_header = (
             (brief_text + "\n\n" if brief_text else "")
             + f"=== {mode_label} (Tối ưu: {opt_mode} | Sáng tạo: {crea['label']}) ===\n"
@@ -2624,7 +2693,7 @@ async def run_pipeline(
                     await _emit(emit_cb, "log", {"step": "self_critique",
                                 "message": f"Slide {_idx + 1} vòng {_round}: ứng viên không đúng schema, giữ bản gốc."})
                     continue
-                _payload_keys = ("code", "code_block", "graphic_spec", "rows", "chart", "kpis")
+                _payload_keys = ("code", "code_block", "graphic_spec", "rows", "table", "chart", "kpis", "vision_boxes")
                 if any(_slides_now[_idx].get(k) and not _cand.get(k) for k in _payload_keys):
                     await _emit(emit_cb, "log", {"step": "self_critique",
                                 "message": f"Slide {_idx + 1}: ứng viên làm mất dữ liệu hình chính, giữ bản gốc."})
