@@ -370,7 +370,7 @@ def _build_skill_info(
     source: str,
     state: dict[str, dict[str, Any]],
 ) -> SkillInfo:
-    raw = md_file.read_text(encoding="utf-8")
+    raw = md_file.read_text(encoding="utf-8", errors="replace")
     parsed = parse_agent_skill_markdown(raw, fallback_filename=md_file.name)
     sid = f"user_{md_file.stem}" if source == "user" else md_file.stem
     st = state.get(sid) or {}
@@ -420,13 +420,19 @@ def list_skills(
     directory = skills_dir or DEFAULT_SKILLS_DIR
     if directory.exists():
         for md_file in sorted(directory.glob("*.md")):
-            skills.append(_build_skill_info(md_file, source="builtin", state=state))
+            try:
+                skills.append(_build_skill_info(md_file, source="builtin", state=state))
+            except OSError:
+                continue  # 1 file hỏng không được làm sập toàn bộ thư viện skill
 
     if include_user:
         u_dir = get_user_skills_dir(user_skills_dir)
         if u_dir.exists():
             for md_file in sorted(u_dir.glob("*.md")):
-                skills.append(_build_skill_info(md_file, source="user", state=state))
+                try:
+                    skills.append(_build_skill_info(md_file, source="user", state=state))
+                except OSError:
+                    continue
 
     skills.sort(key=lambda s: (s.priority, 0 if s.source == "builtin" else 1, s.filename))
     return skills
@@ -656,6 +662,12 @@ def list_skill_slots_with_selection(
     return result
 
 
+def _atomic_write(path: Path, text: str) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
+
+
 def _safe_skill_filename(name: str) -> str:
     stem = Path(name or "custom-skill").stem
     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "-", stem).strip("-._").lower()
@@ -684,7 +696,7 @@ def import_skill_markdown(
             idx += 1
         dest = u_dir / f"{stem}-{idx}.md"
 
-    dest.write_text(raw_markdown, encoding="utf-8")
+    _atomic_write(dest, raw_markdown)
     state = _load_state(user_skills_dir)
     return _build_skill_info(dest, source="user", state=state)
 
@@ -727,13 +739,13 @@ def save_skill_edit(
 
     if existing.source == "user":
         path = Path(existing.path)
-        path.write_text(raw_markdown, encoding="utf-8")
+        _atomic_write(path, raw_markdown)
         return _build_skill_info(path, source="user", state=_load_state(user_skills_dir))
 
     # Không ghi đè file tích hợp trong repo nếu cần giữ nguyên; tạo bản sao user & tắt bản gốc
     u_dir = get_user_skills_dir(user_skills_dir)
     dest = u_dir / existing.filename
-    dest.write_text(raw_markdown, encoding="utf-8")
+    _atomic_write(dest, raw_markdown)
     state = _load_state(user_skills_dir)
     state.setdefault(existing.id, {})["enabled"] = False
     _save_state(state, user_skills_dir)

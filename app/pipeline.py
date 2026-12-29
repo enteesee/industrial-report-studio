@@ -55,6 +55,7 @@ from app.templates import (
     get_template,
     resolve_theme,
 )
+from app.model_profile import resolve_model_profile
 from app.weak_model import (
     MAX_CRITIQUE_ROUNDS, build_slide_repair_prompt, candidate_is_better,
     build_claim_evidence_graph, detect_domain, extract_atomic_facts, few_shot_block, score_deck, score_slide,
@@ -1483,6 +1484,7 @@ async def run_pipeline(
     stop_after_outline: bool = False,
     approved_outline: Optional[str] = None,
     max_repair_rounds: int = 1,
+    model_tier: str = "auto",
     budget_config: Optional[BudgetConfig | dict[str, Any]] = None,
     use_streaming: bool = False,
     use_cache: bool = True,
@@ -1503,6 +1505,7 @@ async def run_pipeline(
     - QC bằng code 0 token trước -> chỉ gọi AI sửa các slide fail tối đa 1–2 vòng.
     """
     opt_mode = optimization_mode if optimization_mode in VALID_OPTIMIZATION_MODES else "balanced"
+    model_profile = resolve_model_profile(model, model_tier)
     crea = resolve_creativity_level(creativity_level)
     norm_locks = normalize_locks(deck_locks if deck_locks is not None else (existing_slide_plan or {}).get("locks"))
     combined_user_prompt = (user_prompt or "").strip()
@@ -1915,7 +1918,7 @@ async def run_pipeline(
         elif step == "writer":
             user_prompt = (
                 f"{mode_header}\n"
-                f"{few_shot_block(detect_domain(brief.get('topic','') + ' ' + combined_user_prompt))}\n\n"
+                f"{few_shot_block(detect_domain(brief.get('topic','') + ' ' + combined_user_prompt)) if model_profile.few_shot else ''}\n\n"
                 f"=== DÀN Ý TỪ PLANNER ===\n{outputs.get('planner', '')}\n\n"
                 f"=== PHÂN TÍCH TỪ ANALYST ===\n{outputs.get('analyst', '')}\n\n"
                 "HEADLINE-FIRST: viết tiêu đề-kết luận từng slide trước, rồi mới bằng chứng. Hãy soạn nội dung từng slide theo đúng BRIEF TỐI CAO và dàn ý — không ép mạch chung. Phân biệt fact/observation/insight/hypothesis/recommendation; số liệu trích [Fxx] nếu có danh sách dữ kiện. "
@@ -2300,7 +2303,7 @@ async def run_pipeline(
                 normalized = code_qc_report["revised_slide_plan"]
 
                 repair_rounds_done = 0
-                capped_rounds = max(0, min(2, int(max_repair_rounds)))
+                capped_rounds = max(0, min(model_profile.repair_rounds, int(max_repair_rounds) if int(max_repair_rounds) > 1 else model_profile.repair_rounds))
                 while (
                     repair_rounds_done < capped_rounds
                     and not code_qc_report["passed"]
