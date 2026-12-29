@@ -9,17 +9,26 @@ from typing import Any, Optional
 
 import httpx
 from PySide6.QtCore import Property, QObject, QUrl, Signal, Slot
+from PySide6.QtGui import QFontDatabase
 
 from app.ai_client import OpenAICompatibleClient
 from app.config import SUGGESTED_MODELS, load_config, save_config
 from app.design_system import (
     ARCHETYPE_MAP,
     CREATIVITY_LEVELS,
+    contrast_ratio,
+    delete_custom_theme,
+    duplicate_custom_theme,
+    ensure_theme_wcag_contrast,
     export_theme_json,
+    get_custom_theme,
     import_theme_json,
     list_all_themes,
+    list_custom_themes,
+    relative_luminance,
     save_custom_theme,
 )
+from app.style_reference import compute_theme_token_diff
 from app.ingest import build_reference_chunks, get_uploaded_blob_path
 from app.pipeline import merge_slides, split_slide
 from app.pptx_export import build_export_manifest, export_html, export_markdown
@@ -258,6 +267,8 @@ class StudioBridge(QObject):
         self._diff_decisions: dict[int, str] = {}
         self._last_translation_result: Optional[dict[str, Any]] = None
         self._extracted_style_result: dict[str, Any] = {}
+        self._is_analyzing_style: bool = False
+        self._theme_preview_slides: list[dict[str, Any]] = self._build_theme_preview_slides()
         self._live_usage: dict[str, Any] = {}
         self._qa_report: dict[str, Any] = {}
         self._outline_draft: str = ""
@@ -289,6 +300,38 @@ class StudioBridge(QObject):
 
         self._token_estimate: dict[str, Any] = {}
         self._recompute_token_estimate()
+
+    def _build_theme_preview_slides(self) -> list[dict[str, Any]]:
+        """3 slide mẫu thật (KPI / Chart / Table) để xem trước trực tiếp theme trong Theme Studio."""
+        demo = build_demo_slide_plan(template_id="production", slide_count=8)
+        slides = demo.get("slides") or []
+        picked: list[dict[str, Any]] = []
+        for target_layout in ("kpi", "chart", "table"):
+            match = next((copy.deepcopy(s) for s in slides if str(s.get("layout", "")).lower() == target_layout), None)
+            if match is not None:
+                picked.append(match)
+        return picked
+
+    def _compute_wcag_summary(self, theme: dict[str, Any]) -> dict[str, Any]:
+        bg = str(theme.get("bg_color") or "#11151B")
+        surf = str(theme.get("surface_color") or bg)
+        txt = str(theme.get("text_color") or "#F1F5F9")
+        muted = str(theme.get("muted_color") or "#94A3B8")
+        accent = str(theme.get("accent_color") or "#F07822")
+        r_text_bg = contrast_ratio(txt, bg)
+        r_text_surf = contrast_ratio(txt, surf)
+        r_muted_surf = contrast_ratio(muted, surf)
+        r_accent_bg = contrast_ratio(accent, bg)
+        r_accent_surf = contrast_ratio(accent, surf)
+        min_text = min(r_text_bg, r_text_surf)
+        min_accent = min(r_accent_bg, r_accent_surf)
+        passed = min_text >= 4.5 and r_muted_surf >= 4.5 and min_accent >= 4.5
+        return {
+            "passed": passed,
+            "text_ratio": min_text,
+            "muted_ratio": r_muted_surf,
+            "accent_ratio": min_accent,
+        }
 
     def _create_initial_project(self) -> dict[str, Any]:
         demo = build_demo_slide_plan(template_id="production")
@@ -396,6 +439,20 @@ class StudioBridge(QObject):
     def monoFont(self) -> str:
         return self._ui_mono_font
 
+    @Slot(str, result=str)
+    def resolvePreviewFont(self, font_name: str) -> str:
+        """Trả tên font nếu đã cài trên hệ thống, nếu chưa có thì fallback về Be Vietnam Pro để preview sạch lỗi Canvas."""
+        clean = (font_name or "").strip()
+        if not clean:
+            return self._ui_sans_font
+        try:
+            families = set(QFontDatabase.families())
+            if clean in families:
+                return clean
+        except Exception:
+            pass
+        return self._ui_sans_font
+
     def setResolvedFonts(self, sans: str, mono: str) -> None:
         self._ui_sans_font = sans or self._ui_sans_font
         self._ui_mono_font = mono or self._ui_mono_font
@@ -468,6 +525,14 @@ class StudioBridge(QObject):
     def extractedStyle(self) -> dict[str, Any]:
         return dict(self._extracted_style_result)
 
+    @Property(bool, notify=styleRefChanged)
+    def isAnalyzingStyle(self) -> bool:
+        return self._is_analyzing_style
+
+    @Property("QVariantList", constant=True)
+    def themePreviewSlides(self) -> list[dict[str, Any]]:
+        return list(self._theme_preview_slides)
+
     @Property("QVariantMap", notify=liveDataChanged)
     def diffDecisions(self) -> dict[str, str]:
         return {str(k): v for k, v in self._diff_decisions.items()}
@@ -492,6 +557,14 @@ class StudioBridge(QObject):
     @Property("QVariantList", notify=settingsChanged)
     def themesList(self) -> list[dict[str, Any]]:
         return list_all_themes()
+
+    @Property("QVariantList", notify=settingsChanged)
+    def builtinThemesList(self) -> list[dict[str, Any]]:
+        return [t for t in list_all_themes() if not t.get("custom")]
+
+    @Property("QVariantList", notify=settingsChanged)
+    def customThemesList(self) -> list[dict[str, Any]]:
+        return list_custom_themes()
 
     @Property("QVariantList", constant=True)
     def layoutsList(self) -> list[dict[str, str]]:
@@ -947,6 +1020,8 @@ class StudioBridge(QObject):
         settings["theme_id"] = resolved["id"]
         settings["accent_color"] = ""
         settings["bg_color"] = ""
+        settings["font_family"] = ""
+        settings["base_font_size"] = int(resolved.get("base_font_size", 13))
         self._project["report_settings"] = settings
         self._autosave()
         self.settingsChanged.emit()
@@ -1519,7 +1594,38 @@ class StudioBridge(QObject):
         self._set_status(self._qa_report["summary"])
         self.toastEmitted.emit("ok", self._qa_report["summary"])
 
-    # ---------------------- SLOTS: STYLE REFERENCE (SPEC 16) ----------------------
+    # ---------------------- SLOTS: STYLE REFERENCE & CUSTOM THEME TỪ PPTX (SPEC 16) ----------------------
+
+    @Slot(str, str, str)
+    def analyzeThemeFromPptx(self, pptx_path_raw: str, custom_prompt: str = "", similarity: str = "strict") -> None:
+        """Luồng chính Tạo theme tùy chỉnh từ file PPTX + prompt tùy chọn (trống = 0 token, có prompt = AI patch)."""
+        p = Path(_url_to_local_path(str(pptx_path_raw)))
+        if not p.exists() or not p.is_file():
+            self.toastEmitted.emit("warn", "Hãy chọn một file .pptx hợp lệ trước khi phân tích.")
+            return
+        clean_prompt = (custom_prompt or "").strip()
+        is_pptx = p.suffix.lower() == ".pptx"
+        use_ai = bool(clean_prompt) and bool(self._config.api_key or self._mock_transport is not None)
+        self._is_analyzing_style = True
+        self.styleRefChanged.emit()
+        self._set_status(
+            "Đang trích xuất theme từ PPTX + tinh chỉnh theo prompt..."
+            if (is_pptx and use_ai)
+            else "Đang trích xuất theme tất định từ PPTX (0 token)..."
+        )
+        params = {
+            "files": [(p.name, p.read_bytes())],
+            "similarity": similarity or "strict",
+            "user_prompt": clean_prompt,
+            "client": self._build_ai_client() if (use_ai or (not is_pptx and self._config.api_key)) else None,
+            "model": self._config.model,
+            "use_vision": (not is_pptx) and bool(self._config.api_key),
+            "use_cache": True,
+        }
+        self._style_worker = StyleReferenceWorker(params, parent=self)
+        self._style_worker.finishedOk.connect(self._on_style_ok)
+        self._style_worker.failed.connect(self._on_style_failed)
+        self._style_worker.start()
 
     @Slot("QVariantList", str)
     def analyzeStyleReferenceFiles(self, raw_paths: list[Any], similarity: str = "inspired") -> None:
@@ -1531,12 +1637,14 @@ class StudioBridge(QObject):
         if not files:
             self.toastEmitted.emit("warn", "Chưa chọn ảnh hoặc PPTX mẫu hợp lệ.")
             return
-        self._set_status("Đang phân tích Style Reference (Pillow / Theme XML + Vision tùy chọn)...")
+        self._is_analyzing_style = True
+        self.styleRefChanged.emit()
+        self._set_status("Đang phân tích Style Reference (Theme XML / Pillow + AI tùy chọn)...")
         params = {
             "files": files,
             "similarity": similarity or "inspired",
             "user_prompt": self.userPrompt,
-            "client": self._build_ai_client() if self._config.api_key else None,
+            "client": self._build_ai_client() if (self._config.api_key or self._mock_transport is not None) else None,
             "model": self._config.model,
             "use_vision": bool(self._config.api_key),
             "use_cache": True,
@@ -1547,38 +1655,161 @@ class StudioBridge(QObject):
         self._style_worker.start()
 
     def _on_style_ok(self, res_json: str) -> None:
-        self._extracted_style_result = json.loads(res_json)
+        self._is_analyzing_style = False
+        data = json.loads(res_json)
+        if isinstance(data.get("theme"), dict):
+            data["wcag_summary"] = self._compute_wcag_summary(data["theme"])
+        self._extracted_style_result = data
+
+        # Cộng dồn token vào bộ đếm hiện có nếu có gọi AI (không phải cache hit)
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        tot_tok = int(usage.get("total_tokens") or 0)
+        if tot_tok > 0 and not data.get("cache_hit"):
+            prompt_tok = int(usage.get("prompt_tokens") or 0)
+            comp_tok = int(usage.get("completion_tokens") or 0)
+            prev = dict(self._live_usage or {})
+            self._live_usage = {
+                "prompt_tokens": int(prev.get("prompt_tokens") or 0) + prompt_tok,
+                "completion_tokens": int(prev.get("completion_tokens") or 0) + comp_tok,
+                "total_tokens": int(prev.get("total_tokens") or 0) + tot_tok,
+                "is_estimated": bool(usage.get("is_estimated", False)),
+                "usage_label": "API thực tế" if not usage.get("is_estimated") else "Ước lượng",
+                "mode": "custom_theme_pptx",
+            }
+            updated_prj = append_usage_history(
+                self._project["id"],
+                {
+                    "prompt_tokens": prompt_tok,
+                    "completion_tokens": comp_tok,
+                    "total_tokens": tot_tok,
+                    "mode": "custom_theme_pptx",
+                    "model": self._config.model,
+                    "usage_label": self._live_usage["usage_label"],
+                },
+            )
+            self._project["usage_history"] = updated_prj.get("usage_history", [])
+            self._project["last_usage"] = self._live_usage
+            self.liveDataChanged.emit()
+
         self.styleRefChanged.emit()
-        cache_tag = " [CACHE HIT]" if self._extracted_style_result.get("cache_hit") else ""
-        notice = str(self._extracted_style_result.get("vision_notice") or "Đã trích xuất theme mẫu.")
-        self._set_status(f"Style Reference{cache_tag}: {notice}")
-        self.toastEmitted.emit("ok", f"Đã trích xuất phong cách mẫu{cache_tag}.")
+        cache_tag = " [CACHE HIT]" if data.get("cache_hit") else ""
+        notice = str(data.get("vision_notice") or "Đã trích xuất theme mẫu.")
+        self._set_status(f"Theme từ PPTX/Style{cache_tag}: {notice}")
+        self.toastEmitted.emit("ok", f"Đã phân tích theme{cache_tag}.")
 
     def _on_style_failed(self, err: str) -> None:
-        self._set_status(f"Lỗi Style Reference: {err}")
+        self._is_analyzing_style = False
+        self.styleRefChanged.emit()
+        self._set_status(f"Lỗi phân tích theme: {err}")
         self.toastEmitted.emit("error", err)
 
     @Slot(str, str)
     def updateExtractedStyleField(self, field: str, value: str) -> None:
-        """Cho phép người dùng duyệt/chỉnh tay màu hoặc font đã trích từ Style Reference trước khi áp dụng (SPEC 16)."""
+        """Chỉnh sửa trực tiếp các token cơ bản (màu nền/bề mặt/chữ/accent/font/cỡ chữ/bo góc/tên) & cập nhật preview."""
         theme = self._extracted_style_result.get("theme")
         if not isinstance(theme, dict):
             return
-        allowed = ("name", "bg_color", "surface_color", "accent_color", "text_color", "font_family")
-        if field not in allowed:
-            return
+        color_fields = (
+            "bg_color",
+            "surface_color",
+            "surface_alt_color",
+            "border_color",
+            "text_color",
+            "muted_color",
+            "accent_color",
+        )
+        str_fields = ("name", "tagline", "font_family", "title_font_family", "mono_font", "footer_position", "logo_position")
+        int_fields = {
+            "base_font_size": (10, 18),
+            "title_font_size": (14, 32),
+            "corner_radius": (0, 16),
+        }
+
         val = (value or "").strip()
-        if not val:
-            return
-        if field.endswith("_color"):
+        if field in color_fields:
+            if not val:
+                return
             if not val.startswith("#"):
                 val = "#" + val
             if len(val) != 7:
                 return
+            try:
+                int(val[1:], 16)
+            except ValueError:
+                return
             val = val.upper()
-        theme[field] = val
+            old_accent = str(theme.get("accent_color") or "").upper()
+            theme[field] = val
+            if field == "bg_color":
+                theme["is_light"] = relative_luminance(val) > 0.42
+            if field == "accent_color":
+                pal = list(theme.get("chart_palette") or [])
+                if pal and pal[0].upper() == old_accent:
+                    pal[0] = val
+                    theme["chart_palette"] = pal
+        elif field in str_fields:
+            if field not in ("footer_position", "logo_position") and not val:
+                return
+            theme[field] = val
+            if field == "font_family":
+                theme["title_font_family"] = val
+        elif field in int_fields:
+            try:
+                lo, hi = int_fields[field]
+                theme[field] = max(lo, min(hi, int(round(float(val)))))
+            except (TypeError, ValueError):
+                return
+        elif field == "is_light":
+            theme["is_light"] = val.lower() in ("true", "1", "yes", "light")
+        else:
+            return
+
+        before = self._extracted_style_result.get("before_theme")
+        if isinstance(before, dict):
+            self._extracted_style_result["token_diff"] = compute_theme_token_diff(before, theme)
         self._extracted_style_result["theme"] = theme
         self._extracted_style_result["theme_json"] = export_theme_json(theme)
+        self._extracted_style_result["wcag_summary"] = self._compute_wcag_summary(theme)
+        self.styleRefChanged.emit()
+
+    @Slot()
+    def autoFixExtractedContrast(self) -> None:
+        """Kiểm tra và tự sửa cặp chữ/nền & accent fail WCAG AA cho theme đang chỉnh."""
+        theme = self._extracted_style_result.get("theme")
+        if not isinstance(theme, dict):
+            return
+        repaired, fixes = ensure_theme_wcag_contrast(theme)
+        self._extracted_style_result["theme"] = repaired
+        self._extracted_style_result["theme_json"] = export_theme_json(repaired)
+        self._extracted_style_result["wcag_summary"] = self._compute_wcag_summary(repaired)
+        before = self._extracted_style_result.get("before_theme")
+        if isinstance(before, dict):
+            self._extracted_style_result["token_diff"] = compute_theme_token_diff(before, repaired)
+        self.styleRefChanged.emit()
+        if fixes:
+            self.toastEmitted.emit("ok", f"Đã tự sửa {len(fixes)} cặp màu đạt chuẩn WCAG AA (>= 4.5:1).")
+        else:
+            self.toastEmitted.emit("ok", "Tất cả cặp màu đều đã đạt chuẩn WCAG AA (>= 4.5:1).")
+
+    @Slot(str)
+    def loadThemeForEditing(self, theme_id: str) -> None:
+        """Nạp 1 theme (tùy chỉnh hoặc tích hợp) vào trình chỉnh sửa & preview KPI/Chart/Table."""
+        resolved = resolve_theme(theme_id)
+        self._extracted_style_result = {
+            "ok": True,
+            "source_kind": resolved.get("source_kind", "custom"),
+            "source_filename": resolved.get("source_filename", ""),
+            "ai_refined": False,
+            "vision_used": False,
+            "vision_notice": f"Đang chỉnh sửa token của theme '{resolved.get('name', theme_id)}'.",
+            "theme": copy.deepcopy(resolved),
+            "before_theme": copy.deepcopy(resolved),
+            "token_diff": [],
+            "extraction_report": {"extracted": [], "missing": [], "contrast_fixes": []},
+            "theme_json": export_theme_json(resolved),
+            "wcag_summary": self._compute_wcag_summary(resolved),
+            "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "is_estimated": False},
+        }
         self.styleRefChanged.emit()
 
     @Slot()
@@ -1586,47 +1817,112 @@ class StudioBridge(QObject):
         theme = self._extracted_style_result.get("theme")
         if not isinstance(theme, dict):
             return
-        self._project["theme"] = copy.deepcopy(theme)
+        repaired, _fixes = ensure_theme_wcag_contrast(theme)
+        self._project["theme"] = copy.deepcopy(repaired)
         if isinstance(self._project.get("slide_plan"), dict):
-            self._project["slide_plan"]["theme"] = copy.deepcopy(theme)
+            self._project["slide_plan"]["theme"] = copy.deepcopy(repaired)
         settings = dict(self._project.get("report_settings") or ReportSettings().to_dict())
-        settings["theme_id"] = theme.get("id", "custom-theme")
-        settings["bg_color"] = theme.get("bg_color", "")
-        settings["accent_color"] = theme.get("accent_color", "")
-        settings["font_family"] = theme.get("font_family", "")
+        settings["theme_id"] = repaired.get("id", "custom-theme")
+        settings["bg_color"] = ""
+        settings["accent_color"] = ""
+        settings["font_family"] = ""
+        settings["base_font_size"] = int(repaired.get("base_font_size", 13))
         self._project["report_settings"] = settings
         self._autosave()
         self.settingsChanged.emit()
         self.slidesChanged.emit()
         self.selectedSlideChanged.emit()
-        self._set_status(f"Đã áp phong cách: {theme.get('name', 'Style mẫu')}")
-        self.toastEmitted.emit("ok", "Đã áp phong cách mẫu cho bộ slide.")
+        self._set_status(f"Đã áp dụng theme: {repaired.get('name', 'Theme tùy chỉnh')}")
+        self.toastEmitted.emit("ok", f"Đã áp dụng theme '{repaired.get('name', 'Theme tùy chỉnh')}'.")
 
-    @Slot()
-    def saveExtractedStyleAsTheme(self) -> None:
+    @Slot(str)
+    def saveExtractedStyleAsTheme(self, custom_name: str = "") -> None:
         theme = self._extracted_style_result.get("theme")
         if not isinstance(theme, dict):
             return
-        saved = save_custom_theme(theme)
+        to_save = copy.deepcopy(theme)
+        clean_name = (custom_name or "").strip()
+        if clean_name:
+            to_save["name"] = clean_name
+            if not to_save.get("custom"):
+                slug = "".join(c if (c.isalnum() or c in "-_") else "_" for c in clean_name.lower()).strip("_-")[:36]
+                if slug:
+                    to_save["id"] = f"custom_{slug}"
+        saved = save_custom_theme(to_save)
+        self._extracted_style_result["theme"] = copy.deepcopy(saved)
+        self._extracted_style_result["theme_json"] = export_theme_json(saved)
+        self._extracted_style_result["wcag_summary"] = self._compute_wcag_summary(saved)
+        self.styleRefChanged.emit()
         self.settingsChanged.emit()
-        self._set_status(f"Đã lưu theme mẫu '{saved['name']}' vào thư viện dùng lại.")
+        self._set_status(f"Đã lưu theme '{saved['name']}' vào thư viện theme tùy chỉnh.")
         self.toastEmitted.emit("ok", f"Đã lưu theme '{saved['name']}'.")
 
     @Slot(str)
-    def exportCurrentThemeJsonTo(self, path_raw: str) -> None:
+    def duplicateThemeById(self, theme_id: str) -> None:
+        try:
+            cloned = duplicate_custom_theme(theme_id)
+            self.settingsChanged.emit()
+            self.loadThemeForEditing(cloned["id"])
+            self._set_status(f"Đã nhân bản theme thành '{cloned['name']}'.")
+            self.toastEmitted.emit("ok", f"Đã nhân bản theme '{cloned['name']}'.")
+        except Exception as exc:
+            self.toastEmitted.emit("error", f"Lỗi nhân bản theme: {exc}")
+
+    @Slot(str)
+    def deleteCustomThemeById(self, theme_id: str) -> None:
+        if delete_custom_theme(theme_id):
+            cur_id = str((self._project.get("theme") or {}).get("id") or "")
+            if cur_id == theme_id:
+                self.selectTheme("industrial-steel-dark")
+            ex_theme = self._extracted_style_result.get("theme")
+            if isinstance(ex_theme, dict) and ex_theme.get("id") == theme_id:
+                self._extracted_style_result = {}
+                self.styleRefChanged.emit()
+            self.settingsChanged.emit()
+            self._set_status("Đã xóa theme tùy chỉnh.")
+            self.toastEmitted.emit("info", "Đã xóa theme tùy chỉnh.")
+        else:
+            self.toastEmitted.emit("warn", "Chỉ xóa được theme tùy chỉnh (theme tích hợp luôn được giữ nguyên).")
+
+    @Slot(str, str)
+    def exportThemeByIdTo(self, theme_id: str, path_raw: str) -> None:
         target = Path(_url_to_local_path(path_raw))
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(export_theme_json(self.activeSlideTheme), encoding="utf-8")
+        if theme_id == "__extracted__" and isinstance(self._extracted_style_result.get("theme"), dict):
+            src_theme = self._extracted_style_result["theme"]
+        elif theme_id:
+            src_theme = resolve_theme(theme_id)
+        else:
+            src_theme = self.activeSlideTheme
+        target.write_text(export_theme_json(src_theme), encoding="utf-8")
         self._set_status(f"Đã xuất theme.json: {target.name}")
         self.toastEmitted.emit("ok", f"Đã xuất {target.name}")
+
+    @Slot(str)
+    def exportCurrentThemeJsonTo(self, path_raw: str) -> None:
+        self.exportThemeByIdTo("", path_raw)
 
     @Slot(str)
     def importThemeJsonFrom(self, path_raw: str) -> None:
         try:
             src = Path(_url_to_local_path(path_raw))
             loaded = import_theme_json(src.read_text(encoding="utf-8"))
-            save_custom_theme(loaded)
-            self._extracted_style_result = {"ok": True, "theme": loaded, "theme_json": export_theme_json(loaded)}
+            saved = save_custom_theme(loaded)
+            self._extracted_style_result = {
+                "ok": True,
+                "source_kind": "theme_json",
+                "source_filename": src.name,
+                "ai_refined": False,
+                "vision_used": False,
+                "vision_notice": f"Đã nhập theme từ {src.name}.",
+                "theme": copy.deepcopy(saved),
+                "before_theme": copy.deepcopy(saved),
+                "token_diff": [],
+                "extraction_report": {"extracted": [f"Nhập toàn bộ token từ {src.name}"], "missing": [], "contrast_fixes": []},
+                "theme_json": export_theme_json(saved),
+                "wcag_summary": self._compute_wcag_summary(saved),
+                "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "is_estimated": False},
+            }
             self.applyExtractedStyle()
             self.styleRefChanged.emit()
         except Exception as exc:

@@ -89,16 +89,23 @@ Rectangle {
                     }
                 }
 
-                // 2. Theme (custom dropdown kèm ô màu swatch từng theme)
+                // 2. Theme (custom dropdown kèm ô màu swatch từng theme + lối tắt Tạo từ PPTX)
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 4
                     RowLayout {
                         Layout.fillWidth: true
+                        spacing: 8
                         Text { text: "Theme"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium; Layout.fillWidth: true }
                         Text {
-                            text: "Thư viện"
+                            text: "+ Từ PPTX"
                             color: studio.palette.accentFg
                             font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.DemiBold
+                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: insp.requestOpenSettings(1) }
+                        }
+                        Text {
+                            text: "Thư viện"
+                            color: studio.palette.textMuted
+                            font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium
                             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: insp.requestOpenSettings(1) }
                         }
                     }

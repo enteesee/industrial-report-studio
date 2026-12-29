@@ -378,7 +378,7 @@ Rectangle {
                 iconName: "palette"
                 variant: "secondary"
                 iconSize: 14
-                tooltipText: "Style Reference & Thư viện 6 Theme"
+                tooltipText: "Tạo theme từ PPTX & Thư viện Theme"
                 onClicked: dock.requestOpenSettings(1)
             }
         }

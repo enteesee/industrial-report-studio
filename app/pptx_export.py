@@ -184,14 +184,30 @@ def _add_rect(
     border_rgb: Optional[RGBColor] = None,
     border_pt: float = 0.75,
     shape_type: Any = MSO_SHAPE.RECTANGLE,
+    corner_radius: int = 0,
 ) -> Any:
+    effective_shape = shape_type
+    use_round = (
+        shape_type == MSO_SHAPE.RECTANGLE
+        and int(corner_radius or 0) >= 4
+        and width >= 0.45
+        and height >= 0.35
+    )
+    if use_round:
+        effective_shape = MSO_SHAPE.ROUNDED_RECTANGLE
+
     shape = slide.shapes.add_shape(
-        shape_type,
+        effective_shape,
         Inches(max(0.0, left)),
         Inches(max(0.0, top)),
         Inches(max(0.05, width)),
         Inches(max(0.02, height)),
     )
+    if use_round:
+        try:
+            shape.adjustments[0] = max(0.02, min(0.18, float(corner_radius) / 140.0))
+        except Exception:
+            pass
     if fill_rgb is not None:
         shape.fill.solid()
         shape.fill.fore_color.rgb = fill_rgb
@@ -365,6 +381,11 @@ def _add_header_and_footer(
 ) -> tuple[float, float]:
     """Vẽ thanh đầu trang + chân trang theo kích thước slide thực tế; trả về (content_top, content_bottom)."""
     font_name = theme["font_family"]
+    title_font = str(theme.get("title_font_family") or font_name)
+    title_base_pt = float(theme.get("title_font_size") or 21)
+    card_radius = int(theme.get("corner_radius") or 0)
+    footer_pos = str(theme.get("footer_position") or "bottom-left").lower()
+    logo_pos = str(theme.get("logo_position") or "").lower()
     mono_font = theme["mono_font"]
     surface = _hex_to_rgb(theme["surface_color"])
     border = _hex_to_rgb(theme["border_color"])
@@ -379,6 +400,14 @@ def _add_header_and_footer(
     _add_rect(slide, 0.0, 0.0, slide_w, 0.07, fill_rgb=accent_rgb)
 
     y = 0.14
+    # Logo ở góc trên nếu theme chỉ định top-left / top-right
+    title_left_offset = 0.0
+    if settings.logo_path and logo_pos == "top-left":
+        if _try_add_logo(slide, settings.logo_path, m, y + 0.04, 0.36):
+            title_left_offset = 0.85
+    elif settings.logo_path and logo_pos == "top-right":
+        _try_add_logo(slide, settings.logo_path, m + cw - 1.2, y + 0.04, 0.36)
+
     # Header tùy chọn (công ty / nhãn bảo mật / chữ header)
     if settings.header_enabled and (settings.header_text or settings.company_name or settings.confidentiality_label):
         hdr_parts = [
@@ -388,9 +417,9 @@ def _add_header_and_footer(
         ]
         _add_textbox(
             slide,
-            m,
+            m + title_left_offset,
             y,
-            cw - 1.4,
+            max(1.8, cw - 1.4 - title_left_offset),
             0.22,
             "  |  ".join(hdr_parts)[:110],
             font_name=mono_font,
@@ -401,34 +430,36 @@ def _add_header_and_footer(
 
     # Tiêu đề slide
     title_txt = str(slide_data.get("title") or f"Slide {slide_number}").strip()
-    title_w = max(2.0, cw - 1.35)
+    title_w = max(2.0, cw - 1.35 - title_left_offset)
+    eff_title_pt = title_base_pt if slide_w >= 11 else max(15.0, title_base_pt - 3.0)
     _add_textbox(
         slide,
-        m,
+        m + title_left_offset,
         y,
         title_w,
         0.52,
         title_txt[:115],
-        font_name=font_name,
-        font_size=_fit_font_size(title_txt, 21 if slide_w >= 11 else 18, max_chars=54, min_pt=14.5),
+        font_name=title_font,
+        font_size=_fit_font_size(title_txt, eff_title_pt, max_chars=54, min_pt=14.0),
         color=text_rgb,
         bold=True,
     )
 
     layout_tag = str(slide_data.get("layout") or "").upper()
-    _add_textbox(
-        slide,
-        m + cw - 1.3,
-        y + 0.05,
-        1.3,
-        0.34,
-        layout_tag,
-        font_name=mono_font,
-        font_size=Pt(8.5),
-        color=muted_rgb,
-        bold=True,
-        align=PP_ALIGN.RIGHT,
-    )
+    if logo_pos != "top-right" or not settings.logo_path:
+        _add_textbox(
+            slide,
+            m + cw - 1.3,
+            y + 0.05,
+            1.3,
+            0.34,
+            layout_tag,
+            font_name=mono_font,
+            font_size=Pt(8.5),
+            color=muted_rgb,
+            bold=True,
+            align=PP_ALIGN.RIGHT,
+        )
 
     y += 0.54
     _add_rect(slide, m, y, cw, 0.015, fill_rgb=border)
@@ -437,7 +468,17 @@ def _add_header_and_footer(
     conclusion = str(slide_data.get("conclusion") or "").strip()
     if conclusion:
         conc_h = 0.58 if slide_w >= 10 else 0.68
-        _add_rect(slide, m, y, cw, conc_h, fill_rgb=surface, border_rgb=border, border_pt=0.75)
+        _add_rect(
+            slide,
+            m,
+            y,
+            cw,
+            conc_h,
+            fill_rgb=surface,
+            border_rgb=border,
+            border_pt=0.75,
+            corner_radius=card_radius,
+        )
         _add_rect(slide, m, y, 0.08, conc_h, fill_rgb=accent_rgb)
         _add_textbox(
             slide,
@@ -453,7 +494,7 @@ def _add_header_and_footer(
         )
         y += conc_h + 0.14
 
-    # Footer chuẩn theo setting
+    # Footer chuẩn theo setting & footer_position của theme
     footer_h = 0.44 if settings.footer_enabled else 0.22
     content_bottom = slide_h - footer_h - 0.14
 
@@ -473,34 +514,72 @@ def _add_header_and_footer(
             left_parts.append(settings.confidentiality_label)
 
         logo_offset = 0.0
-        if settings.logo_path and _try_add_logo(slide, settings.logo_path, m, line_y + 0.06, 0.26):
-            logo_offset = 0.72
+        if settings.logo_path and logo_pos in ("", "bottom-left"):
+            if _try_add_logo(slide, settings.logo_path, m, line_y + 0.06, 0.26):
+                logo_offset = 0.72
+        elif settings.logo_path and logo_pos == "bottom-right":
+            _try_add_logo(slide, settings.logo_path, m + cw - 0.78, line_y + 0.06, 0.26)
 
-        _add_textbox(
-            slide,
-            m + logo_offset,
-            line_y + 0.04,
-            max(1.5, cw - 1.65 - logo_offset),
-            0.32,
-            "  •  ".join(left_parts)[:145],
-            font_name=font_name,
-            font_size=Pt(8.5),
-            color=muted_rgb,
+        footer_align = (
+            PP_ALIGN.CENTER
+            if footer_pos == "bottom-center"
+            else (PP_ALIGN.RIGHT if footer_pos == "bottom-right" else PP_ALIGN.LEFT)
         )
-        if settings.show_page_numbers:
+        footer_text_str = "  •  ".join(left_parts)[:145]
+        if footer_pos == "bottom-right":
+            if settings.show_page_numbers:
+                _add_textbox(
+                    slide,
+                    m + logo_offset,
+                    line_y + 0.04,
+                    1.5,
+                    0.32,
+                    f"{slide_number:02d} / {total_slides:02d}",
+                    font_name=mono_font,
+                    font_size=Pt(9.0),
+                    color=muted_rgb,
+                    bold=True,
+                    align=PP_ALIGN.LEFT,
+                )
             _add_textbox(
                 slide,
-                m + cw - 1.5,
+                m + 1.6 + logo_offset,
                 line_y + 0.04,
-                1.5,
+                max(1.5, cw - 1.65 - logo_offset),
                 0.32,
-                f"{slide_number:02d} / {total_slides:02d}",
-                font_name=mono_font,
-                font_size=Pt(9.0),
+                footer_text_str,
+                font_name=font_name,
+                font_size=Pt(8.5),
                 color=muted_rgb,
-                bold=True,
                 align=PP_ALIGN.RIGHT,
             )
+        else:
+            _add_textbox(
+                slide,
+                m + logo_offset,
+                line_y + 0.04,
+                max(1.5, cw - 1.65 - logo_offset),
+                0.32,
+                footer_text_str,
+                font_name=font_name,
+                font_size=Pt(8.5),
+                color=muted_rgb,
+                align=footer_align,
+            )
+            if settings.show_page_numbers:
+                _add_textbox(
+                    slide,
+                    m + cw - 1.5,
+                    line_y + 0.04,
+                    1.5,
+                    0.32,
+                    f"{slide_number:02d} / {total_slides:02d}",
+                    font_name=mono_font,
+                    font_size=Pt(9.0),
+                    color=muted_rgb,
+                    bold=True,
+                    align=PP_ALIGN.RIGHT,
+                )
 
     return y, content_bottom
 
@@ -732,8 +811,10 @@ def _render_slide_content(
     muted_rgb = _hex_to_rgb(theme["muted_color"])
     accent_rgb = _hex_to_rgb(theme["accent_color"])
     font_name = theme["font_family"]
+    title_font = str(theme.get("title_font_family") or font_name)
     mono_font = theme["mono_font"]
     base_pt = float(theme.get("base_font_size", 13))
+    card_radius = int(theme.get("corner_radius") or 0)
 
     m = max(0.3, min(1.0, settings.margin_inches))
     cw = slide_w - 2 * m
@@ -748,7 +829,10 @@ def _render_slide_content(
         box_y = slide_h * 0.13
         box_h = slide_h * 0.68
 
-        _add_rect(slide, box_x, box_y, box_w, box_h, fill_rgb=surface_rgb, border_rgb=border_rgb, border_pt=1.0)
+        _add_rect(
+            slide, box_x, box_y, box_w, box_h,
+            fill_rgb=surface_rgb, border_rgb=border_rgb, border_pt=1.0, corner_radius=card_radius,
+        )
         _add_rect(slide, box_x, box_y, box_w, 0.09, fill_rgb=accent_rgb)
 
         if settings.logo_path:
@@ -780,7 +864,7 @@ def _render_slide_content(
             box_w - 0.7,
             box_h * 0.32,
             cover_title,
-            font_name=font_name,
+            font_name=title_font,
             font_size=_fit_font_size(cover_title, 32 if slide_w >= 11 else 26, max_chars=44, min_pt=19),
             color=text_rgb,
             bold=True,
@@ -900,7 +984,15 @@ def _render_slide_content(
                         left = m + c_i * (card_w + gap)
                         cy = top + r_i * (card_h + gap)
                         _add_rect(
-                            slide, left, cy, card_w, card_h, fill_rgb=surface_rgb, border_rgb=border_rgb, border_pt=1.0
+                            slide,
+                            left,
+                            cy,
+                            card_w,
+                            card_h,
+                            fill_rgb=surface_rgb,
+                            border_rgb=border_rgb,
+                            border_pt=1.0,
+                            corner_radius=card_radius,
                         )
                         rag_code = str(kpi.get("rag") or "amber").lower()
                         rag_hex, _ = RAG_COLORS.get(rag_code, RAG_COLORS["amber"])

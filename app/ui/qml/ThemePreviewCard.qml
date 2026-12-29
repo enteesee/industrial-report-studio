@@ -28,7 +28,7 @@ Rectangle {
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 54
-            radius: 5
+            radius: Math.min(8, Math.max(2, Number(themeData.corner_radius !== undefined ? themeData.corner_radius : 5)))
             color: themeData.bg_color || "#11151B"
             border.width: 1
             border.color: themeData.border_color || "#2C3748"

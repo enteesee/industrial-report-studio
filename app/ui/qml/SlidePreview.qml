@@ -70,7 +70,7 @@ Item {
     property real targetRatio: aspectRatio()
     property real canvasW: Math.min(width - 12, (height - 12) * targetRatio)
     property real canvasH: canvasW / targetRatio
-    property real sc: Math.max(0.66, Math.min(1.18, slideFrame.width / 820.0))
+    property real sc: Math.max(0.46, Math.min(1.18, slideFrame.width / 820.0))
     property bool themeIsLight: Boolean(slideTheme.is_light)
     property string themeBg: slideTheme.bg_color || "#11151B"
     property string themeSurface: slideTheme.surface_color || "#181E27"
@@ -79,6 +79,18 @@ Item {
     property string themeText: slideTheme.text_color || "#F1F5F9"
     property string themeMuted: slideTheme.muted_color || "#94A3B8"
     property string themeAccent: slideTheme.accent_color || "#F07822"
+    property string themeFont: (slideTheme && slideTheme.font_family)
+                               ? studio.resolvePreviewFont(String(slideTheme.font_family))
+                               : studio.sansFont
+    property string themeTitleFont: (slideTheme && slideTheme.title_font_family)
+                                    ? studio.resolvePreviewFont(String(slideTheme.title_font_family))
+                                    : themeFont
+    property string themeMonoFont: (slideTheme && slideTheme.mono_font)
+                                   ? studio.resolvePreviewFont(String(slideTheme.mono_font))
+                                   : studio.monoFont
+    property int themeCornerRadius: (slideTheme && slideTheme.corner_radius !== undefined)
+                                    ? Math.max(0, Math.min(16, Math.round(Number(slideTheme.corner_radius))))
+                                    : 6
     property var themeChartPalette: (slideTheme.chart_palette && slideTheme.chart_palette.length > 0)
                                     ? slideTheme.chart_palette
                                     : [themeAccent, "#5B8DEF", "#2EB872", "#E5B43B", "#8B9CB3"]
@@ -89,19 +101,19 @@ Item {
         height: slideFrame.height + 10
         anchors.centerIn: slideFrame
         anchors.verticalCenterOffset: 3
-        radius: 9
+        radius: root.themeCornerRadius + 3
         color: studio.uiTheme === "dark" ? "#75000000" : "#220F172A"
     }
 
     Rectangle {
         id: slideFrame
-        width: Math.max(280, root.canvasW)
-        height: Math.max(180, root.canvasH)
+        width: Math.max(220, root.canvasW)
+        height: Math.max(130, root.canvasH)
         anchors.centerIn: parent
         color: root.themeBg
         border.width: root.isProcessing ? 2 : 1
         border.color: root.isProcessing ? root.themeAccent : root.themeBorder
-        radius: 6
+        radius: root.themeCornerRadius
         clip: true
 
         Behavior on border.color { ColorAnimation { duration: DesignTokens.animHover } }
@@ -182,14 +194,14 @@ Item {
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    radius: 6
+                    radius: root.themeCornerRadius
                     color: root.themeSurface
                     border.width: 1
                     border.color: root.themeBorder
 
                     Rectangle {
                         anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right
-                        height: 3; color: root.themeAccent; radius: 6
+                        height: 3; color: root.themeAccent; radius: root.themeCornerRadius
                     }
 
                     ColumnLayout {
@@ -201,7 +213,7 @@ Item {
                             Layout.fillWidth: true
                             text: slideData.title || "Báo cáo Vận hành & Cải tiến Công nghiệp"
                             color: root.themeText
-                            font.family: studio.sansFont
+                            font.family: root.themeTitleFont
                             font.pixelSize: Math.round(Math.max(18, Math.min(28, 25 * root.sc)))
                             font.weight: Font.Bold
                             font.letterSpacing: -0.4
@@ -299,8 +311,8 @@ Item {
                     Layout.fillWidth: true
                     text: slideData.title || ("Slide " + (slideIndex + 1))
                     color: root.themeText
-                    font.family: studio.sansFont
-                    font.pixelSize: Math.round(Math.max(13, Math.min(20, 17.5 * root.sc)))
+                    font.family: root.themeTitleFont
+                    font.pixelSize: Math.round(Math.max(11, Math.min(20, 17.5 * root.sc)))
                     font.weight: Font.Bold
                     font.letterSpacing: -0.3
                     elide: Text.ElideRight
@@ -309,7 +321,7 @@ Item {
                     color: root.themeSurfaceAlt
                     border.width: 1
                     border.color: root.themeBorder
-                    radius: 4
+                    radius: Math.min(root.themeCornerRadius, 6)
                     implicitWidth: tagText.implicitWidth + 12
                     implicitHeight: Math.round(20 * root.sc)
                     Text {
@@ -317,8 +329,8 @@ Item {
                         anchors.centerIn: parent
                         text: String(slideData.layout || "AGENDA").toUpperCase()
                         color: root.themeAccent
-                        font.family: studio.monoFont
-                        font.pixelSize: Math.max(8, Math.round(9 * root.sc))
+                        font.family: root.themeMonoFont
+                        font.pixelSize: Math.max(7.5, Math.round(9 * root.sc))
                         font.weight: Font.Bold
                     }
                 }
@@ -329,7 +341,7 @@ Item {
                 visible: String(slideData.conclusion || "").length > 0
                 Layout.fillWidth: true
                 implicitHeight: concText.implicitHeight + Math.round(12 * root.sc)
-                radius: 5
+                radius: Math.max(0, root.themeCornerRadius - 1)
                 color: root.themeSurface
                 border.width: 1
                 border.color: root.themeBorder
@@ -347,8 +359,8 @@ Item {
                     anchors.bottomMargin: Math.round(6 * root.sc)
                     text: slideData.conclusion || ""
                     color: root.themeText
-                    font.family: studio.sansFont
-                    font.pixelSize: Math.max(9.5, Math.round(11.5 * root.sc))
+                    font.family: root.themeFont
+                    font.pixelSize: Math.max(8.5, Math.round(11.5 * root.sc))
                     font.weight: Font.Medium
                     wrapMode: Text.WordWrap
                 }
@@ -376,7 +388,7 @@ Item {
                             Rectangle {
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
-                                radius: 6
+                                radius: root.themeCornerRadius
                                 color: root.themeSurface
                                 border.width: 1
                                 border.color: root.themeBorder
@@ -649,7 +661,7 @@ Item {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         Layout.preferredWidth: 66
-                        radius: 6
+                        radius: root.themeCornerRadius
                         color: root.themeSurface
                         border.width: 1
                         border.color: root.themeBorder
@@ -694,12 +706,18 @@ Item {
                                 property string textHex: root.themeText
                                 property string mutedHex: root.themeMuted
                                 property string gridHex: root.themeBorder
-                                property string sansF: studio.sansFont
-                                property string monoF: studio.monoFont
+                                property string surfHex: root.themeSurface
+                                property string sansF: root.themeFont
+                                property string monoF: root.themeMonoFont
 
                                 onChartObjChanged: requestPaint()
                                 onPalChanged: requestPaint()
                                 onAccentHexChanged: requestPaint()
+                                onTextHexChanged: requestPaint()
+                                onMutedHexChanged: requestPaint()
+                                onGridHexChanged: requestPaint()
+                                onSurfHexChanged: requestPaint()
+                                onSansFChanged: requestPaint()
                                 onWidthChanged: requestPaint()
                                 onHeightChanged: requestPaint()
 
@@ -920,7 +938,7 @@ Item {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         Layout.preferredWidth: 34
-                        radius: 6
+                        radius: root.themeCornerRadius
                         color: root.themeSurface
                         border.width: 1
                         border.color: root.themeBorder

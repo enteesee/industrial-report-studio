@@ -164,18 +164,73 @@ def list_layouts() -> list[dict[str, str]]:
     return copy.deepcopy(LAYOUT_CATALOG)
 
 
+def _lookup_saved_custom_theme(theme_id: str) -> Optional[dict[str, Any]]:
+    """Tra cứu theme tùy chỉnh đã lưu trên đĩa theo id (lazy import tránh vòng lặp)."""
+    cleaned = (theme_id or "").strip()
+    if not cleaned or cleaned in THEME_PRESETS:
+        return None
+    try:
+        from app.design_system import get_custom_theme
+
+        return get_custom_theme(cleaned)
+    except Exception:
+        return None
+
+
+def _luminance_is_light(hex_color: str) -> bool:
+    c = (hex_color or "").strip().lstrip("#")
+    if len(c) != 6:
+        return False
+    try:
+        r, g, b = int(c[0:2], 16) / 255.0, int(c[2:4], 16) / 255.0, int(c[4:6], 16) / 255.0
+    except ValueError:
+        return False
+
+    def _lin(ch: float) -> float:
+        return ch / 12.92 if ch <= 0.03928 else ((ch + 0.055) / 1.055) ** 2.4
+
+    return (0.2126 * _lin(r) + 0.7152 * _lin(g) + 0.0722 * _lin(b)) > 0.42
+
+
+def _ensure_extended_theme_defaults(theme: dict[str, Any]) -> dict[str, Any]:
+    theme.setdefault("corner_radius", 6)
+    theme.setdefault("title_font_size", 21)
+    theme.setdefault("title_font_family", theme.get("font_family", "Be Vietnam Pro"))
+    theme.setdefault("footer_position", "")
+    theme.setdefault("logo_position", "")
+    return theme
+
+
 def resolve_theme(theme_input: Any) -> dict[str, Any]:
-    """Chuẩn hóa theme từ tên preset hoặc dict tùy biến của người dùng."""
+    """Chuẩn hóa theme từ tên preset, id theme tùy chỉnh đã lưu, hoặc dict tùy biến của người dùng."""
     if isinstance(theme_input, str):
         preset_key = theme_input.strip()
         preset_key = _THEME_ALIASES.get(preset_key, preset_key)
-        base = copy.deepcopy(THEME_PRESETS.get(preset_key, THEME_PRESETS[DEFAULT_THEME_ID]))
-        return base
+        if preset_key in THEME_PRESETS:
+            return _ensure_extended_theme_defaults(copy.deepcopy(THEME_PRESETS[preset_key]))
+        saved = _lookup_saved_custom_theme(preset_key)
+        if saved is not None:
+            return _ensure_extended_theme_defaults(saved)
+        return _ensure_extended_theme_defaults(copy.deepcopy(THEME_PRESETS[DEFAULT_THEME_ID]))
 
     if isinstance(theme_input, dict):
         raw_id = str(theme_input.get("id") or theme_input.get("preset") or DEFAULT_THEME_ID).strip()
         preset_key = _THEME_ALIASES.get(raw_id, raw_id)
-        base = copy.deepcopy(THEME_PRESETS.get(preset_key, THEME_PRESETS[DEFAULT_THEME_ID]))
+        if preset_key in THEME_PRESETS:
+            base = copy.deepcopy(THEME_PRESETS[preset_key])
+        else:
+            saved = _lookup_saved_custom_theme(preset_key)
+            base = copy.deepcopy(saved) if saved is not None else copy.deepcopy(THEME_PRESETS[DEFAULT_THEME_ID])
+
+        if raw_id and raw_id != DEFAULT_THEME_ID:
+            base["id"] = raw_id
+        for meta_key in ("name", "tagline", "source_kind", "source_filename", "slide_size"):
+            val = theme_input.get(meta_key)
+            if isinstance(val, str) and val.strip():
+                base[meta_key] = val.strip()
+        if "custom" in theme_input:
+            base["custom"] = bool(theme_input["custom"])
+
         for key in (
             "bg_color",
             "surface_color",
@@ -185,11 +240,20 @@ def resolve_theme(theme_input: Any) -> dict[str, Any]:
             "muted_color",
             "accent_color",
             "font_family",
+            "title_font_family",
             "mono_font",
+            "footer_position",
+            "logo_position",
         ):
             val = theme_input.get(key)
             if isinstance(val, str) and val.strip():
                 base[key] = val.strip()
+
+        if "is_light" in theme_input:
+            base["is_light"] = bool(theme_input["is_light"])
+        elif isinstance(theme_input.get("bg_color"), str) and theme_input["bg_color"].strip():
+            base["is_light"] = _luminance_is_light(theme_input["bg_color"])
+
         if isinstance(theme_input.get("chart_palette"), list) and theme_input["chart_palette"]:
             base["chart_palette"] = [str(c).strip() for c in theme_input["chart_palette"] if str(c).strip()][:6]
         if "base_font_size" in theme_input:
@@ -198,28 +262,55 @@ def resolve_theme(theme_input: Any) -> dict[str, Any]:
                 base["base_font_size"] = max(10, min(18, size))
             except (TypeError, ValueError):
                 pass
-        return base
+        if "title_font_size" in theme_input:
+            try:
+                tsize = int(theme_input["title_font_size"])
+                base["title_font_size"] = max(14, min(32, tsize))
+            except (TypeError, ValueError):
+                pass
+        if "corner_radius" in theme_input:
+            try:
+                cr = int(theme_input["corner_radius"])
+                base["corner_radius"] = max(0, min(16, cr))
+            except (TypeError, ValueError):
+                pass
+        for dim_key in ("slide_width_inches", "slide_height_inches"):
+            if theme_input.get(dim_key) is not None:
+                try:
+                    base[dim_key] = round(float(theme_input[dim_key]), 3)
+                except (TypeError, ValueError):
+                    pass
+        return _ensure_extended_theme_defaults(base)
 
-    return copy.deepcopy(THEME_PRESETS[DEFAULT_THEME_ID])
+    return _ensure_extended_theme_defaults(copy.deepcopy(THEME_PRESETS[DEFAULT_THEME_ID]))
 
 
 def apply_settings_to_theme(theme: dict[str, Any], settings: Optional[dict[str, Any]]) -> dict[str, Any]:
-    """Áp các tùy chỉnh màu/font/cỡ chữ từ ReportSettings lên theme hiện tại."""
+    """Áp các tùy chỉnh màu/font/cỡ chữ từ ReportSettings lên theme hiện tại (giữ nguyên theme tùy chỉnh)."""
     merged = resolve_theme(theme)
     if not isinstance(settings, dict):
         return merged
-    if settings.get("theme_id"):
-        merged = resolve_theme(str(settings["theme_id"]))
+    req_theme_id = str(settings.get("theme_id") or "").strip()
+    if req_theme_id and req_theme_id != merged.get("id"):
+        # Chỉ nạp lại từ preset/custom nếu theme_id khác với theme đang có trong slide_plan
+        resolved_req = resolve_theme(req_theme_id)
+        if resolved_req.get("id") == req_theme_id or req_theme_id in THEME_PRESETS or req_theme_id in _THEME_ALIASES:
+            merged = resolved_req
     for key in ("accent_color", "bg_color", "font_family"):
         val = str(settings.get(key) or "").strip()
         if val:
             merged[key] = val
+    if settings.get("bg_color"):
+        merged["is_light"] = _luminance_is_light(merged["bg_color"])
     if settings.get("base_font_size"):
         try:
-            merged["base_font_size"] = max(10, min(18, int(settings["base_font_size"])))
+            s_size = max(10, min(18, int(settings["base_font_size"])))
+            # Chỉ ghi đè nếu user đã đổi cỡ chữ hoặc theme chưa đặt cỡ riêng khác mặc định
+            if s_size != 13 or merged.get("base_font_size") in (None, 13):
+                merged["base_font_size"] = s_size
         except (TypeError, ValueError):
             pass
-    return merged
+    return _ensure_extended_theme_defaults(merged)
 
 
 REPORT_TEMPLATES: dict[str, dict[str, Any]] = {

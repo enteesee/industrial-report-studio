@@ -6,16 +6,36 @@ import QtQuick.Layouts
 // Hộp thoại Cài đặt 2026: Kỹ năng .md (Agent Skills) | Style & Theme | API & Token | Dịch, Diff & Phiên bản
 Dialog {
     id: dlg
+    objectName: "settingsDrawer"
     title: ""
     modal: true
-    width: Math.min(880, parent ? parent.width - 44 : 880)
-    height: Math.min(640, parent ? parent.height - 44 : 640)
+    width: Math.min(1040, parent ? parent.width - 36 : 1040)
+    height: Math.min(736, parent ? parent.height - 36 : 736)
     anchors.centerIn: parent
     padding: 0
 
     property int activeSection: 0 // 0=Skills, 1=Style/Theme, 2=API/Budget, 3=Translate/Diff
     property string editingSkillId: ""
-    property string similarityMode: "inspired"
+    property string similarityMode: "strict"
+    property string selectedPptxPath: ""
+    property string selectedPptxName: ""
+    property int previewSlideIdx: 0 // 0=KPI, 1=Chart, 2=Table
+    property bool showBeforeTheme: false
+    property string exportThemeTargetId: ""
+    property bool showExtractionDetails: true
+
+    function extractFileName(rawUrl) {
+        var s = String(rawUrl || "").replace(/\\/g, "/")
+        var idx = s.lastIndexOf("/")
+        return idx >= 0 ? s.slice(idx + 1) : s
+    }
+
+    property var activePreviewTheme: {
+        var ex = studio.extractedStyle
+        if (!ex || !ex.theme) return ({})
+        if (dlg.showBeforeTheme && ex.before_theme) return ex.before_theme
+        return ex.theme
+    }
 
     onEditingSkillIdChanged: {
         if (editingSkillId && skillEditorArea) {
@@ -66,11 +86,23 @@ Dialog {
     }
 
     FileDialog {
+        id: pptxThemeFileDlg
+        title: "Chọn file PowerPoint (.pptx) mẫu để tạo theme"
+        fileMode: FileDialog.OpenFile
+        nameFilters: ["PowerPoint (*.pptx)"]
+        onAccepted: {
+            dlg.selectedPptxPath = String(selectedFile)
+            dlg.selectedPptxName = dlg.extractFileName(selectedFile)
+            dlg.showBeforeTheme = false
+        }
+    }
+
+    FileDialog {
         id: styleRefFilesDlg
-        title: "Chọn ảnh mẫu hoặc PPTX mẫu phong cách"
+        title: "Chọn ảnh mẫu phong cách (Pillow / Vision)"
         fileMode: FileDialog.OpenFiles
         nameFilters: ["Ảnh & PPTX mẫu (*.png *.jpg *.jpeg *.webp *.pptx)"]
-        onAccepted: studio.analyzeStyleReferenceFiles(selectedFiles, dlg.similarityMode)
+        onAccepted: studio.analyzeStyleReferenceFiles(selectedFiles, "inspired")
     }
 
     FileDialog {
@@ -79,7 +111,7 @@ Dialog {
         fileMode: FileDialog.SaveFile
         defaultSuffix: "json"
         nameFilters: ["Theme JSON (*.json)"]
-        onAccepted: studio.exportCurrentThemeJsonTo(selectedFile)
+        onAccepted: studio.exportThemeByIdTo(dlg.exportThemeTargetId, selectedFile)
     }
 
     FileDialog {
@@ -331,7 +363,7 @@ Dialog {
             }
         }
 
-        // ==================== TAB 1: STYLE REFERENCE & THEME GALLERY (SPEC 16) ====================
+        // ==================== TAB 1: TẠO THEME TỪ PPTX & THƯ VIỆN THEME (SPEC 16) ====================
         Flickable {
             visible: dlg.activeSection === 1
             Layout.fillWidth: true; Layout.fillHeight: true
@@ -342,95 +374,670 @@ Dialog {
                 id: stCol
                 width: parent.width - 28; x: 14; y: 14; spacing: 14
 
-                RowLayout {
-                    Layout.fillWidth: true; spacing: 8
-                    ColumnLayout {
-                        Layout.fillWidth: true; spacing: 2
-                        Text { text: "Style Reference (Ảnh / PPTX mẫu)"; color: studio.palette.text; font.family: studio.sansFont; font.pixelSize: 13; font.weight: Font.DemiBold }
-                        Text { text: "Trích bảng màu bằng Pillow (0 token) hoặc Vision nếu API hỗ trợ"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 11 }
-                    }
-                    StudioDropdown {
-                        implicitWidth: 142; compact: true
-                        model: [{ v: "strict", label: "Giống chặt" }, { v: "inspired", label: "Lấy cảm hứng" }, { v: "colors_only", label: "Chỉ lấy màu" }]
-                        textRole: "label"
-                        currentIndex: dlg.similarityMode === "strict" ? 0 : (dlg.similarityMode === "colors_only" ? 2 : 1)
-                        onActivated: function(idx) {
-                            var vals = ["strict", "inspired", "colors_only"]
-                            dlg.similarityMode = vals[idx] || "inspired"
-                        }
-                    }
-                    StudioButton {
-                        text: "Chọn ảnh / PPTX"; iconName: "image"; variant: "primary"
-                        implicitHeight: 30; fontSize: 11; iconSize: 13
-                        onClicked: styleRefFilesDlg.open()
-                    }
-                    StudioButton {
-                        text: "Nhập JSON"; variant: "secondary"
-                        implicitHeight: 30; fontSize: 11; horizontalPadding: 10
-                        onClicked: importThemeJsonDlg.open()
-                    }
-                    StudioButton {
-                        text: "Xuất JSON"; variant: "secondary"
-                        implicitHeight: 30; fontSize: 11; horizontalPadding: 10
-                        onClicked: exportThemeJsonDlg.open()
-                    }
-                }
-
-                // Preview kết quả trích xuất Style Reference
+                // -------- KHỐI 1: STUDIO TẠO THEME TỪ FILE PPTX + PROMPT TÙY CHỌN --------
                 Rectangle {
-                    visible: Boolean(studio.extractedStyle && studio.extractedStyle.theme)
-                    Layout.fillWidth: true; implicitHeight: 122; radius: DesignTokens.rMd
-                    color: studio.palette.surfaceRaised; border.width: 1; border.color: studio.palette.accentBorder
-                    RowLayout {
-                        anchors.fill: parent; anchors.margins: 10; spacing: 12
-                        ThemePreviewCard {
-                            Layout.preferredWidth: 175
-                            themeData: (studio.extractedStyle && studio.extractedStyle.theme) || ({})
-                            selected: true
+                    Layout.fillWidth: true
+                    implicitHeight: pptxStudioCol.implicitHeight + 24
+                    radius: DesignTokens.rLg
+                    color: studio.palette.surfaceRaised
+                    border.width: 1
+                    border.color: studio.palette.border
+
+                    ColumnLayout {
+                        id: pptxStudioCol
+                        anchors.fill: parent
+                        anchors.margins: 12
+                        spacing: 11
+
+                        // Header + hành động phụ (Ảnh mẫu, Nhập/Xuất JSON)
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            Rectangle {
+                                width: 28; height: 28; radius: 7
+                                color: studio.palette.accentSoft
+                                border.width: 1; border.color: studio.palette.accentBorder
+                                IconGlyph { anchors.centerIn: parent; name: "palette"; width: 15; height: 15; strokeColor: studio.palette.accentFg }
+                            }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 1
+                                Text {
+                                    text: "Tạo theme từ PPTX"
+                                    color: studio.palette.text
+                                    font.family: studio.sansFont; font.pixelSize: 13; font.weight: Font.DemiBold
+                                }
+                                Text {
+                                    text: "Prompt trống = trích nguyên bản 0 token · Có prompt = AI tinh chỉnh token"
+                                    color: studio.palette.textMuted
+                                    font.family: studio.sansFont; font.pixelSize: 11
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                            }
+
+                            StudioButton {
+                                text: "Ảnh mẫu"
+                                iconName: "image"
+                                variant: "ghost"
+                                implicitHeight: 28; fontSize: 11; iconSize: 12; horizontalPadding: 9
+                                tooltipText: "Trích bảng màu từ ảnh mẫu (Pillow / Vision)"
+                                onClicked: styleRefFilesDlg.open()
+                            }
+                            StudioButton {
+                                text: "Nhập JSON"
+                                iconName: "import"
+                                variant: "secondary"
+                                implicitHeight: 28; fontSize: 11; iconSize: 12; horizontalPadding: 9
+                                onClicked: importThemeJsonDlg.open()
+                            }
+                            StudioButton {
+                                text: "Xuất JSON"
+                                iconName: "export"
+                                variant: "secondary"
+                                implicitHeight: 28; fontSize: 11; iconSize: 12; horizontalPadding: 9
+                                onClicked: {
+                                    dlg.exportThemeTargetId = (studio.extractedStyle && studio.extractedStyle.theme) ? "__extracted__" : ""
+                                    exportThemeJsonDlg.open()
+                                }
+                            }
                         }
-                        ColumnLayout {
-                            Layout.fillWidth: true; spacing: 6
-                            Text { text: (studio.extractedStyle.theme && studio.extractedStyle.theme.name) || ""; color: studio.palette.text; font.family: studio.sansFont; font.pixelSize: 12; font.weight: Font.DemiBold }
-                            Text { text: studio.extractedStyle.vision_notice || ""; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
+
+                        // Thanh nhập: Chọn file .pptx + Ô prompt tùy chọn + Mức giống + Nút Phân tích
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            StudioButton {
+                                text: dlg.selectedPptxName.length > 0 ? dlg.selectedPptxName : "Chọn file .pptx"
+                                iconName: "slide"
+                                variant: dlg.selectedPptxName.length > 0 ? "accentSoft" : "secondary"
+                                implicitHeight: 34
+                                Layout.preferredWidth: Math.min(196, Math.max(134, implicitWidth))
+                                fontSize: 11; iconSize: 13; horizontalPadding: 10
+                                tooltipText: dlg.selectedPptxPath || "Chọn file PowerPoint (.pptx) để trích hệ thiết kế"
+                                onClicked: pptxThemeFileDlg.open()
+                            }
+
+                            StudioTextField {
+                                id: themePromptInput
+                                Layout.fillWidth: true
+                                implicitHeight: 34
+                                fontSize: 11
+                                placeholderText: "Prompt tùy chọn (trống = giữ nguyên bản; vd: đổi accent xanh lam, nền sáng, bo góc 8px)..."
+                                onAccepted: {
+                                    if (dlg.selectedPptxPath.length > 0 && !studio.isAnalyzingStyle) {
+                                        dlg.showBeforeTheme = false
+                                        studio.analyzeThemeFromPptx(dlg.selectedPptxPath, themePromptInput.text, dlg.similarityMode)
+                                    }
+                                }
+                            }
+
+                            StudioDropdown {
+                                implicitWidth: 124; compact: true
+                                model: [
+                                    { v: "strict", label: "Giống chặt" },
+                                    { v: "inspired", label: "Cảm hứng" },
+                                    { v: "colors_only", label: "Chỉ lấy màu" }
+                                ]
+                                textRole: "label"
+                                currentIndex: dlg.similarityMode === "strict" ? 0 : (dlg.similarityMode === "colors_only" ? 2 : 1)
+                                onActivated: function(idx) {
+                                    var vals = ["strict", "inspired", "colors_only"]
+                                    dlg.similarityMode = vals[idx] || "strict"
+                                }
+                            }
+
+                            StudioButton {
+                                text: studio.isAnalyzingStyle ? "Đang phân tích..." : "Phân tích"
+                                iconName: studio.isAnalyzingStyle ? "refresh" : "play"
+                                variant: "primary"
+                                enabled: dlg.selectedPptxPath.length > 0 && !studio.isAnalyzingStyle
+                                implicitHeight: 34; fontSize: 11; iconSize: 12; horizontalPadding: 14
+                                onClicked: {
+                                    dlg.showBeforeTheme = false
+                                    studio.analyzeThemeFromPptx(dlg.selectedPptxPath, themePromptInput.text, dlg.similarityMode)
+                                }
+                            }
+                        }
+
+                        // -------- KHỐI PREVIEW SLIDE THẬT (KPI / CHART / TABLE) + CHỈNH TOKEN CƠ BẢN --------
+                        Rectangle {
+                            visible: Boolean(studio.extractedStyle && studio.extractedStyle.theme)
+                            Layout.fillWidth: true
+                            implicitHeight: studioBodyRow.implicitHeight + 20
+                            radius: DesignTokens.rMd
+                            color: studio.palette.surface
+                            border.width: 1
+                            border.color: studio.palette.accentBorder
+
                             RowLayout {
-                                Layout.fillWidth: true; spacing: 6
-                                StudioTextField {
-                                    implicitWidth: 88; implicitHeight: 28; monospace: true; fontSize: 10
-                                    text: (studio.extractedStyle.theme && studio.extractedStyle.theme.bg_color) || ""
-                                    placeholderText: "Nền #HEX"
-                                    onEditingFinished: studio.updateExtractedStyleField("bg_color", text)
+                                id: studioBodyRow
+                                anchors.fill: parent
+                                anchors.margins: 10
+                                spacing: 14
+
+                                // CỘT TRÁI: Xem trước trên slide mẫu thật KPI / Chart / Table + So sánh trước/sau + Báo cáo trích xuất
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Layout.preferredWidth: 55
+                                    spacing: 8
+
+                                    // Thanh công cụ preview: KPI | Biểu đồ | Bảng + (Sau AI | Gốc PPTX) + WCAG badge
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+
+                                        StudioSegmented {
+                                            compact: true
+                                            items: ["KPI", "Biểu đồ", "Bảng"]
+                                            currentIndex: dlg.previewSlideIdx
+                                            onActivated: function(idx) { dlg.previewSlideIdx = idx }
+                                        }
+
+                                        StudioSegmented {
+                                            visible: Boolean(studio.extractedStyle && studio.extractedStyle.ai_refined)
+                                            compact: true
+                                            items: ["Sau AI", "Gốc PPTX"]
+                                            currentIndex: dlg.showBeforeTheme ? 1 : 0
+                                            onActivated: function(idx) { dlg.showBeforeTheme = (idx === 1) }
+                                        }
+
+                                        Item { Layout.fillWidth: true }
+
+                                        StudioChip {
+                                            property var wcag: (studio.extractedStyle && studio.extractedStyle.wcag_summary) || ({})
+                                            property bool ok: Boolean(wcag.passed)
+                                            text: ok
+                                                  ? ("WCAG AA · " + Number(wcag.text_ratio || 4.5).toFixed(1) + ":1")
+                                                  : ("Sửa WCAG · " + Number(wcag.text_ratio || 0).toFixed(1) + ":1")
+                                            tone: ok ? "green" : "amber"
+                                            monospace: true
+                                            clickable: !ok
+                                            implicitHeight: 22
+                                            onClicked: studio.autoFixExtractedContrast()
+                                        }
+                                    }
+
+                                    // Sân khấu SlidePreview thật render ở độ phân giải chuẩn 820×461 rồi scale mượt (0 cắt chữ, 100% khớp stage)
+                                    Rectangle {
+                                        id: previewStageBox
+                                        Layout.fillWidth: true
+                                        implicitHeight: 260
+                                        radius: DesignTokens.rMd
+                                        color: studio.palette.stageBg
+                                        border.width: 1
+                                        border.color: studio.palette.border
+                                        clip: true
+
+                                        SlidePreview {
+                                            width: 820
+                                            height: 461
+                                            anchors.centerIn: parent
+                                            scale: Math.min((previewStageBox.width - 10) / 820.0, (previewStageBox.height - 10) / 461.0)
+                                            transformOrigin: Item.Center
+                                            slideData: (studio.themePreviewSlides && studio.themePreviewSlides[dlg.previewSlideIdx]) || ({})
+                                            slideTheme: dlg.activePreviewTheme
+                                            slideIndex: dlg.previewSlideIdx
+                                            totalSlides: 3
+                                            slideSizeKey: "16:9"
+                                        }
+                                    }
+
+                                    // Thông báo ngắn + Diff trước/sau + Báo cáo trích được / không trích được
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        implicitHeight: reportCol.implicitHeight + 16
+                                        radius: DesignTokens.rSm
+                                        color: studio.palette.surfaceAlt
+                                        border.width: 1
+                                        border.color: studio.palette.border
+
+                                        ColumnLayout {
+                                            id: reportCol
+                                            anchors.left: parent.left
+                                            anchors.right: parent.right
+                                            anchors.top: parent.top
+                                            anchors.margins: 8
+                                            spacing: 5
+
+                                            RowLayout {
+                                                Layout.fillWidth: true; spacing: 6
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    Layout.preferredWidth: 1
+                                                    text: studio.extractedStyle.vision_notice || "Đã trích xuất theme."
+                                                    color: studio.palette.textSecondary
+                                                    font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium
+                                                    wrapMode: Text.Wrap
+                                                    lineHeight: 1.2
+                                                }
+                                                StudioChip {
+                                                    Layout.alignment: Qt.AlignTop
+                                                    visible: Boolean(studio.extractedStyle && studio.extractedStyle.usage && studio.extractedStyle.usage.total_tokens > 0)
+                                                    text: String((studio.extractedStyle.usage && studio.extractedStyle.usage.total_tokens) || 0) + " tok"
+                                                    monospace: true; tone: "accent"; implicitHeight: 18
+                                                }
+                                                StudioChip {
+                                                    Layout.alignment: Qt.AlignTop
+                                                    visible: Boolean(studio.extractedStyle && (!studio.extractedStyle.usage || studio.extractedStyle.usage.total_tokens === 0))
+                                                    text: "0 token"
+                                                    monospace: true; tone: "green"; implicitHeight: 18
+                                                }
+                                            }
+
+                                            // Diff token trước / sau gọn (tối đa 4 chip chính + badge tổng số thay đổi)
+                                            Flow {
+                                                visible: Boolean(studio.extractedStyle && studio.extractedStyle.token_diff && studio.extractedStyle.token_diff.length > 0)
+                                                Layout.fillWidth: true
+                                                spacing: 5
+                                                Repeater {
+                                                    model: (studio.extractedStyle && studio.extractedStyle.token_diff) ? studio.extractedStyle.token_diff.slice(0, 4) : []
+                                                    StudioChip {
+                                                        text: (modelData.label || modelData.field) + ": " + String(modelData.before) + " → " + String(modelData.after)
+                                                        monospace: true
+                                                        tone: "accent"
+                                                        implicitHeight: 19
+                                                    }
+                                                }
+                                                StudioChip {
+                                                    visible: Boolean(studio.extractedStyle && studio.extractedStyle.token_diff && studio.extractedStyle.token_diff.length > 4)
+                                                    text: "+" + String((studio.extractedStyle.token_diff ? studio.extractedStyle.token_diff.length : 0) - 4) + " token"
+                                                    monospace: true
+                                                    tone: "neutral"
+                                                    implicitHeight: 19
+                                                }
+                                            }
+
+                                            // Tóm tắt phần trích được / không trích được
+                                            RowLayout {
+                                                visible: Boolean(
+                                                    studio.extractedStyle && studio.extractedStyle.extraction_report
+                                                    && ((studio.extractedStyle.extraction_report.extracted && studio.extractedStyle.extraction_report.extracted.length > 0)
+                                                        || (studio.extractedStyle.extraction_report.missing && studio.extractedStyle.extraction_report.missing.length > 0))
+                                                )
+                                                Layout.fillWidth: true
+                                                spacing: 12
+
+                                                ColumnLayout {
+                                                    Layout.fillWidth: true
+                                                    Layout.preferredWidth: 55
+                                                    Layout.alignment: Qt.AlignTop
+                                                    spacing: 3
+                                                    Text {
+                                                        Layout.fillWidth: true
+                                                        text: "TRÍCH ĐƯỢC"
+                                                        color: studio.palette.ragGreen
+                                                        font.family: studio.sansFont; font.pixelSize: 9; font.weight: Font.Bold; font.letterSpacing: 0.6
+                                                        wrapMode: Text.Wrap
+                                                    }
+                                                    Repeater {
+                                                        model: (studio.extractedStyle && studio.extractedStyle.extraction_report && studio.extractedStyle.extraction_report.extracted)
+                                                               ? studio.extractedStyle.extraction_report.extracted.slice(0, 3) : []
+                                                        Text {
+                                                            Layout.fillWidth: true
+                                                            text: "· " + String(modelData)
+                                                            color: studio.palette.textSecondary
+                                                            font.family: studio.sansFont; font.pixelSize: 10
+                                                            wrapMode: Text.Wrap
+                                                            lineHeight: 1.2
+                                                        }
+                                                    }
+                                                }
+
+                                                ColumnLayout {
+                                                    Layout.fillWidth: true
+                                                    Layout.preferredWidth: 45
+                                                    Layout.alignment: Qt.AlignTop
+                                                    spacing: 3
+                                                    visible: Boolean(studio.extractedStyle && studio.extractedStyle.extraction_report && studio.extractedStyle.extraction_report.missing && studio.extractedStyle.extraction_report.missing.length > 0)
+                                                    Text {
+                                                        Layout.fillWidth: true
+                                                        text: "KHÔNG TRÍCH ĐƯỢC / MẶC ĐỊNH"
+                                                        color: studio.palette.textMuted
+                                                        font.family: studio.sansFont; font.pixelSize: 9; font.weight: Font.Bold; font.letterSpacing: 0.6
+                                                        wrapMode: Text.Wrap
+                                                    }
+                                                    Repeater {
+                                                        model: (studio.extractedStyle && studio.extractedStyle.extraction_report && studio.extractedStyle.extraction_report.missing)
+                                                               ? studio.extractedStyle.extraction_report.missing.slice(0, 3) : []
+                                                        Text {
+                                                            Layout.fillWidth: true
+                                                            text: "· " + String(modelData)
+                                                            color: studio.palette.textMuted
+                                                            font.family: studio.sansFont; font.pixelSize: 10
+                                                            wrapMode: Text.Wrap
+                                                            lineHeight: 1.2
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
-                                StudioTextField {
-                                    implicitWidth: 88; implicitHeight: 28; monospace: true; fontSize: 10
-                                    text: (studio.extractedStyle.theme && studio.extractedStyle.theme.accent_color) || ""
-                                    placeholderText: "Nhấn #HEX"
-                                    onEditingFinished: studio.updateExtractedStyleField("accent_color", text)
+
+                                // CỘT PHẢI: Đặt tên, chỉnh token cơ bản (Nền, Bề mặt, Chữ, Accent, Font, Bo góc) & Lưu / Áp dụng
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Layout.preferredWidth: 45
+                                    spacing: 8
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true; spacing: 3
+                                        Text { text: "Tên theme"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.DemiBold }
+                                        StudioTextField {
+                                            id: themeNameField
+                                            Layout.fillWidth: true; implicitHeight: 30; fontSize: 12
+                                            text: (studio.extractedStyle.theme && studio.extractedStyle.theme.name) || ""
+                                            placeholderText: "Đặt tên theme tùy chỉnh..."
+                                            onEditingFinished: studio.updateExtractedStyleField("name", text)
+                                        }
+                                    }
+
+                                    // 4 màu cốt lõi (kèm ô màu swatch sống)
+                                    GridLayout {
+                                        Layout.fillWidth: true
+                                        columns: 2
+                                        columnSpacing: 8
+                                        rowSpacing: 7
+
+                                        // Màu nền
+                                        ColumnLayout {
+                                            Layout.fillWidth: true; spacing: 3
+                                            Text { text: "Màu nền"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
+                                            RowLayout {
+                                                Layout.fillWidth: true; spacing: 5
+                                                Rectangle {
+                                                    width: 24; height: 28; radius: 5
+                                                    color: (studio.extractedStyle.theme && studio.extractedStyle.theme.bg_color) || "#11151B"
+                                                    border.width: 1; border.color: studio.palette.borderStrong
+                                                }
+                                                StudioTextField {
+                                                    Layout.fillWidth: true; implicitHeight: 28; monospace: true; fontSize: 10
+                                                    text: (studio.extractedStyle.theme && studio.extractedStyle.theme.bg_color) || ""
+                                                    placeholderText: "#11151B"
+                                                    onEditingFinished: studio.updateExtractedStyleField("bg_color", text)
+                                                }
+                                            }
+                                        }
+
+                                        // Màu bề mặt
+                                        ColumnLayout {
+                                            Layout.fillWidth: true; spacing: 3
+                                            Text { text: "Màu bề mặt"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
+                                            RowLayout {
+                                                Layout.fillWidth: true; spacing: 5
+                                                Rectangle {
+                                                    width: 24; height: 28; radius: 5
+                                                    color: (studio.extractedStyle.theme && studio.extractedStyle.theme.surface_color) || "#181E27"
+                                                    border.width: 1; border.color: studio.palette.borderStrong
+                                                }
+                                                StudioTextField {
+                                                    Layout.fillWidth: true; implicitHeight: 28; monospace: true; fontSize: 10
+                                                    text: (studio.extractedStyle.theme && studio.extractedStyle.theme.surface_color) || ""
+                                                    placeholderText: "#181E27"
+                                                    onEditingFinished: studio.updateExtractedStyleField("surface_color", text)
+                                                }
+                                            }
+                                        }
+
+                                        // Màu chữ chính
+                                        ColumnLayout {
+                                            Layout.fillWidth: true; spacing: 3
+                                            Text { text: "Màu chữ"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
+                                            RowLayout {
+                                                Layout.fillWidth: true; spacing: 5
+                                                Rectangle {
+                                                    width: 24; height: 28; radius: 5
+                                                    color: (studio.extractedStyle.theme && studio.extractedStyle.theme.text_color) || "#F1F5F9"
+                                                    border.width: 1; border.color: studio.palette.borderStrong
+                                                }
+                                                StudioTextField {
+                                                    Layout.fillWidth: true; implicitHeight: 28; monospace: true; fontSize: 10
+                                                    text: (studio.extractedStyle.theme && studio.extractedStyle.theme.text_color) || ""
+                                                    placeholderText: "#F1F5F9"
+                                                    onEditingFinished: studio.updateExtractedStyleField("text_color", text)
+                                                }
+                                            }
+                                        }
+
+                                        // Màu nhấn Accent
+                                        ColumnLayout {
+                                            Layout.fillWidth: true; spacing: 3
+                                            Text { text: "Màu nhấn"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
+                                            RowLayout {
+                                                Layout.fillWidth: true; spacing: 5
+                                                Rectangle {
+                                                    width: 24; height: 28; radius: 5
+                                                    color: (studio.extractedStyle.theme && studio.extractedStyle.theme.accent_color) || "#F07822"
+                                                    border.width: 1; border.color: studio.palette.borderStrong
+                                                }
+                                                StudioTextField {
+                                                    Layout.fillWidth: true; implicitHeight: 28; monospace: true; fontSize: 10
+                                                    text: (studio.extractedStyle.theme && studio.extractedStyle.theme.accent_color) || ""
+                                                    placeholderText: "#F07822"
+                                                    onEditingFinished: studio.updateExtractedStyleField("accent_color", text)
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Font & Cỡ chữ
+                                    RowLayout {
+                                        Layout.fillWidth: true; spacing: 8
+                                        ColumnLayout {
+                                            Layout.fillWidth: true; spacing: 3
+                                            Text { text: "Font chính"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
+                                            StudioTextField {
+                                                Layout.fillWidth: true; implicitHeight: 28; fontSize: 11
+                                                text: (studio.extractedStyle.theme && studio.extractedStyle.theme.font_family) || ""
+                                                placeholderText: "Be Vietnam Pro"
+                                                onEditingFinished: studio.updateExtractedStyleField("font_family", text)
+                                            }
+                                        }
+                                        ColumnLayout {
+                                            Layout.preferredWidth: 74; spacing: 3
+                                            Text { text: "Cỡ chữ"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
+                                            StudioTextField {
+                                                Layout.fillWidth: true; implicitHeight: 28; monospace: true; fontSize: 11
+                                                text: String((studio.extractedStyle.theme && studio.extractedStyle.theme.base_font_size) || 13)
+                                                placeholderText: "13"
+                                                onEditingFinished: studio.updateExtractedStyleField("base_font_size", text)
+                                            }
+                                        }
+                                    }
+
+                                    // Bo góc (px) dạng chọn nhanh gọn
+                                    ColumnLayout {
+                                        Layout.fillWidth: true; spacing: 3
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            Text { text: "Bo góc thẻ"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium; Layout.fillWidth: true }
+                                            Text {
+                                                text: String((studio.extractedStyle.theme && studio.extractedStyle.theme.corner_radius !== undefined) ? studio.extractedStyle.theme.corner_radius : 6) + " px"
+                                                color: studio.palette.textMuted
+                                                font.family: studio.monoFont; font.pixelSize: 10
+                                            }
+                                        }
+                                        RowLayout {
+                                            Layout.fillWidth: true; spacing: 4
+                                            Repeater {
+                                                model: [0, 4, 6, 10, 14]
+                                                StudioChip {
+                                                    Layout.fillWidth: true
+                                                    property int curR: (studio.extractedStyle.theme && studio.extractedStyle.theme.corner_radius !== undefined) ? Number(studio.extractedStyle.theme.corner_radius) : 6
+                                                    text: modelData === 0 ? "Vuông" : (modelData + "px")
+                                                    monospace: modelData > 0
+                                                    clickable: true
+                                                    active: curR === modelData
+                                                    implicitHeight: 24
+                                                    onClicked: studio.updateExtractedStyleField("corner_radius", String(modelData))
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Palette biểu đồ rút gọn
+                                    RowLayout {
+                                        Layout.fillWidth: true; spacing: 6
+                                        Text { text: "Palette biểu đồ"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 10 }
+                                        Row {
+                                            spacing: 4
+                                            Repeater {
+                                                model: (studio.extractedStyle.theme && studio.extractedStyle.theme.chart_palette) ? studio.extractedStyle.theme.chart_palette.slice(0, 6) : []
+                                                Rectangle {
+                                                    width: 16; height: 12; radius: 3
+                                                    color: String(modelData)
+                                                    border.width: 1; border.color: studio.palette.border
+                                                }
+                                            }
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                        StudioButton {
+                                            text: "Tự sửa WCAG"
+                                            iconName: "shield"
+                                            variant: "ghost"
+                                            implicitHeight: 24; fontSize: 10; iconSize: 11; horizontalPadding: 7
+                                            onClicked: studio.autoFixExtractedContrast()
+                                        }
+                                    }
+
+                                    Item { Layout.fillHeight: true }
+
+                                    // Nút hành động chính: Lưu vào thư viện + Áp dụng ngay
+                                    RowLayout {
+                                        Layout.fillWidth: true; spacing: 6
+                                        StudioButton {
+                                            Layout.fillWidth: true
+                                            text: "Lưu thư viện"
+                                            iconName: "save"
+                                            variant: "primary"
+                                            implicitHeight: 32; fontSize: 11; iconSize: 13
+                                            onClicked: studio.saveExtractedStyleAsTheme(themeNameField.text)
+                                        }
+                                        StudioButton {
+                                            Layout.fillWidth: true
+                                            text: "Áp dụng ngay"
+                                            iconName: "check"
+                                            variant: "accentSoft"
+                                            implicitHeight: 32; fontSize: 11; iconSize: 13
+                                            onClicked: {
+                                                studio.updateExtractedStyleField("name", themeNameField.text)
+                                                studio.applyExtractedStyle()
+                                            }
+                                        }
+                                    }
                                 }
-                                StudioTextField {
-                                    Layout.fillWidth: true; implicitHeight: 28; fontSize: 11
-                                    text: (studio.extractedStyle.theme && studio.extractedStyle.theme.font_family) || ""
-                                    placeholderText: "Font"
-                                    onEditingFinished: studio.updateExtractedStyleField("font_family", text)
-                                }
-                                StudioButton { text: "Áp dụng"; variant: "primary"; implicitHeight: 28; fontSize: 11; onClicked: studio.applyExtractedStyle() }
-                                StudioButton { text: "Lưu"; variant: "secondary"; implicitHeight: 28; fontSize: 11; onClicked: studio.saveExtractedStyleAsTheme() }
                             }
                         }
                     }
                 }
 
+                // -------- KHỐI 2: THƯ VIỆN THEME TÙY CHỈNH (Lưu ngoài repo, CRUD + Xuất/Nhập JSON) --------
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 8
-                    Text { text: "6 THEME CÔNG NGHIỆP CHUẨN WCAG"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.DemiBold; font.letterSpacing: 0.9 }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text {
+                            text: "THƯ VIỆN THEME TÙY CHỈNH (" + studio.customThemesList.length + ")"
+                            color: studio.palette.textMuted
+                            font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.DemiBold; font.letterSpacing: 0.9
+                            Layout.fillWidth: true
+                        }
+                        Text {
+                            visible: studio.customThemesList.length === 0
+                            text: "Lưu theme từ PPTX hoặc nhập theme.json để dùng cho mọi chế độ"
+                            color: studio.palette.textMuted
+                            font.family: studio.sansFont; font.pixelSize: 10
+                        }
+                    }
+
+                    Flow {
+                        visible: studio.customThemesList.length > 0
+                        Layout.fillWidth: true
+                        spacing: 10
+                        Repeater {
+                            model: studio.customThemesList
+                            ColumnLayout {
+                                width: Math.floor((stCol.width - 20) / 3)
+                                spacing: 4
+                                ThemePreviewCard {
+                                    Layout.fillWidth: true
+                                    themeData: modelData
+                                    selected: studio.activeSlideTheme.id === modelData.id
+                                    onClicked: studio.selectTheme(modelData.id)
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true; spacing: 4
+                                    StudioButton {
+                                        Layout.fillWidth: true
+                                        text: "Sửa"
+                                        iconName: "edit"
+                                        variant: "secondary"
+                                        implicitHeight: 24; fontSize: 10; iconSize: 11; horizontalPadding: 6
+                                        onClicked: { dlg.showBeforeTheme = false; studio.loadThemeForEditing(modelData.id) }
+                                    }
+                                    StudioButton {
+                                        iconName: "copy"
+                                        variant: "secondary"
+                                        implicitWidth: 26; implicitHeight: 24; iconSize: 11
+                                        tooltipText: "Nhân bản theme"
+                                        onClicked: studio.duplicateThemeById(modelData.id)
+                                    }
+                                    StudioButton {
+                                        iconName: "export"
+                                        variant: "secondary"
+                                        implicitWidth: 26; implicitHeight: 24; iconSize: 11
+                                        tooltipText: "Xuất theme.json"
+                                        onClicked: { dlg.exportThemeTargetId = modelData.id; exportThemeJsonDlg.open() }
+                                    }
+                                    StudioButton {
+                                        iconName: "trash"
+                                        variant: "danger"
+                                        implicitWidth: 26; implicitHeight: 24; iconSize: 11
+                                        tooltipText: "Xóa theme tùy chỉnh"
+                                        onClicked: studio.deleteCustomThemeById(modelData.id)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle { Layout.fillWidth: true; height: 1; color: studio.palette.borderSubtle }
+
+                // -------- KHỐI 3: 6 THEME CÔNG NGHIỆP CHUẨN WCAG --------
+                ColumnLayout {
+                    Layout.fillWidth: true; spacing: 8
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text { text: "6 THEME CÔNG NGHIỆP CHUẨN WCAG"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.DemiBold; font.letterSpacing: 0.9; Layout.fillWidth: true }
+                        Text { text: "Bấm để áp dụng · Có thể nhân bản sang thư viện tùy chỉnh"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 10 }
+                    }
                     GridLayout {
                         Layout.fillWidth: true; columns: 3; columnSpacing: 10; rowSpacing: 10
                         Repeater {
-                            model: studio.themesList
-                            ThemePreviewCard {
-                                Layout.fillWidth: true
-                                themeData: modelData
-                                selected: studio.activeSlideTheme.id === modelData.id
-                                onClicked: studio.selectTheme(modelData.id)
+                            model: studio.builtinThemesList
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 4
+                                ThemePreviewCard {
+                                    Layout.fillWidth: true
+                                    themeData: modelData
+                                    selected: studio.activeSlideTheme.id === modelData.id
+                                    onClicked: studio.selectTheme(modelData.id)
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true; spacing: 4
+                                    Item { Layout.fillWidth: true }
+                                    StudioButton {
+                                        text: "Nhân bản"
+                                        iconName: "copy"
+                                        variant: "ghost"
+                                        implicitHeight: 22; fontSize: 10; iconSize: 11; horizontalPadding: 7
+                                        onClicked: studio.duplicateThemeById(modelData.id)
+                                    }
+                                }
                             }
                         }
                     }

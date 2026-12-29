@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import colorsys
 import copy
 import json
 import math
@@ -12,6 +13,9 @@ from app.config import get_config_dir
 from app.templates import DEFAULT_THEME_ID, THEME_PRESETS, resolve_theme
 
 DESIGN_SYSTEM_VERSION = "2.0"
+
+VALID_FOOTER_POSITIONS = ("", "bottom-left", "bottom-center", "bottom-right")
+VALID_LOGO_POSITIONS = ("", "top-left", "top-right", "bottom-left", "bottom-right")
 
 # 10+ archetype chuẩn công nghiệp ánh xạ rõ sang layout renderer (SPEC 14)
 ARCHETYPE_MAP: dict[str, dict[str, Any]] = {
@@ -232,6 +236,168 @@ def contrast_ratio(hex_a: str, hex_b: str) -> float:
     return round((hi + 0.05) / (lo + 0.05), 2)
 
 
+def _rgb_tuple_to_hex(rgb: tuple[int, int, int]) -> str:
+    r, g, b = (max(0, min(255, int(round(c)))) for c in rgb)
+    return f"#{r:02X}{g:02X}{b:02X}"
+
+
+def adjust_color_for_contrast(
+    fg_hex: str,
+    bg_hex: str,
+    min_ratio: float = 4.5,
+    *,
+    bg_secondary_hex: Optional[str] = None,
+    prefer_light: Optional[bool] = None,
+) -> tuple[str, float, float]:
+    """
+    Điều chỉnh màu tiền cảnh (giữ sắc độ gần nhất có thể) để đạt tối thiểu `min_ratio`
+    so với `bg_hex` (và `bg_secondary_hex` nếu có). Trả về `(new_hex, ratio_before, ratio_after)`.
+    """
+    bgs = [bg_hex] + ([bg_secondary_hex] if bg_secondary_hex else [])
+    before_ratio = min(contrast_ratio(fg_hex, b) for b in bgs)
+    if before_ratio >= min_ratio:
+        return fg_hex.upper(), before_ratio, before_ratio
+
+    r, g, b = _hex_to_rgb_tuple(fg_hex)
+    h, l, s = colorsys.rgb_to_hls(r / 255.0, g / 255.0, b / 255.0)
+    avg_bg_lum = sum(relative_luminance(bg) for bg in bgs) / len(bgs)
+    go_lighter = (avg_bg_lum < 0.42) if prefer_light is None else bool(prefer_light)
+
+    best_hex = fg_hex.upper()
+    best_ratio = before_ratio
+
+    # Tìm theo hướng sáng hơn hoặc tối hơn trước, giữ hue/saturation gần nhất
+    directions = ([True, False] if go_lighter else [False, True])
+    for lighter in directions:
+        for step in range(1, 45):
+            frac = step / 44.0
+            cand_l = l + (0.97 - l) * frac if lighter else l * (1.0 - frac)
+            cand_s = s if step < 28 else max(0.0, s * (1.0 - (step - 27) / 22.0))
+            cr, cg, cb = colorsys.hls_to_rgb(h, max(0.0, min(1.0, cand_l)), max(0.0, min(1.0, cand_s)))
+            cand_hex = _rgb_tuple_to_hex((int(round(cr * 255)), int(round(cg * 255)), int(round(cb * 255))))
+            ratio = min(contrast_ratio(cand_hex, bg) for bg in bgs)
+            if ratio > best_ratio:
+                best_ratio = ratio
+                best_hex = cand_hex
+            if ratio >= min_ratio:
+                return cand_hex, before_ratio, ratio
+
+    # Fallback chắc chắn: chọn trắng tinh / đen sâu đạt tương phản cao nhất
+    for fallback_hex in ("#F8FAFC", "#FFFFFF", "#0F172A", "#000000"):
+        ratio = min(contrast_ratio(fallback_hex, bg) for bg in bgs)
+        if ratio > best_ratio:
+            best_ratio = ratio
+            best_hex = fallback_hex
+        if ratio >= min_ratio:
+            return fallback_hex, before_ratio, ratio
+
+    return best_hex, before_ratio, best_ratio
+
+
+def ensure_theme_wcag_contrast(theme: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """
+    Kiểm tra & tự sửa mọi cặp chữ/nền và accent/nền không đạt chuẩn WCAG AA (>= 4.5:1).
+    Trả về `(repaired_theme, contrast_fixes)`.
+    """
+    out = copy.deepcopy(theme)
+    fixes: list[dict[str, Any]] = []
+
+    bg = str(out.get("bg_color") or "#11151B").upper()
+    surface = str(out.get("surface_color") or ("#FFFFFF" if out.get("is_light") else "#181E27")).upper()
+    is_light = bool(out.get("is_light", relative_luminance(bg) > 0.42))
+    out["is_light"] = is_light
+
+    # Đảm bảo bề mặt có cùng cực sáng/tối với nền để tránh xung đột tương phản không thể cứu
+    if is_light and relative_luminance(surface) < 0.45:
+        old_s = surface
+        surface = "#FFFFFF"
+        out["surface_color"] = surface
+        fixes.append(
+            {
+                "field": "surface_color",
+                "pair": "surface/bg",
+                "before": old_s,
+                "after": surface,
+                "ratio_before": contrast_ratio(old_s, bg),
+                "ratio_after": contrast_ratio("#0F172A", surface),
+                "reason": "Đồng bộ bề mặt sáng theo nền sáng để đảm bảo chữ đọc rõ.",
+            }
+        )
+    elif (not is_light) and relative_luminance(surface) > 0.42:
+        old_s = surface
+        r, g, b = _hex_to_rgb_tuple(bg)
+        surface = _rgb_tuple_to_hex((min(255, r + 14), min(255, g + 16), min(255, b + 20)))
+        out["surface_color"] = surface
+        fixes.append(
+            {
+                "field": "surface_color",
+                "pair": "surface/bg",
+                "before": old_s,
+                "after": surface,
+                "ratio_before": contrast_ratio(old_s, bg),
+                "ratio_after": contrast_ratio("#F1F5F9", surface),
+                "reason": "Đồng bộ bề mặt tối theo nền tối để tránh chói mắt.",
+            }
+        )
+
+    prefer_light_fg = not is_light
+
+    checks = [
+        ("text_color", "text/bg+surface", 4.5, "Chữ chính chưa đạt WCAG AA (>= 4.5:1)"),
+        ("muted_color", "muted/bg+surface", 4.5, "Chữ phụ chưa đạt WCAG AA (>= 4.5:1)"),
+        ("accent_color", "accent/bg+surface", 4.5, "Màu nhấn chưa đạt WCAG AA (>= 4.5:1)"),
+    ]
+    old_accent = str(out.get("accent_color") or "#F07822").upper()
+
+    for field, pair_label, min_r, reason_prefix in checks:
+        raw_val = str(out.get(field) or "").strip().upper()
+        if len(raw_val) != 7 or not raw_val.startswith("#"):
+            raw_val = "#0F172A" if is_light else "#F1F5F9"
+        fixed_hex, r_before, r_after = adjust_color_for_contrast(
+            raw_val,
+            bg,
+            min_ratio=min_r,
+            bg_secondary_hex=surface,
+            prefer_light=prefer_light_fg,
+        )
+        out[field] = fixed_hex
+        if fixed_hex != raw_val:
+            fixes.append(
+                {
+                    "field": field,
+                    "pair": pair_label,
+                    "before": raw_val,
+                    "after": fixed_hex,
+                    "ratio_before": r_before,
+                    "ratio_after": r_after,
+                    "reason": f"{reason_prefix} ({r_before}:1 → {r_after}:1).",
+                }
+            )
+
+    # Cập nhật màu đầu tiên của chart_palette nếu khớp accent cũ
+    palette = list(out.get("chart_palette") or [])
+    if palette:
+        if palette[0].upper() == old_accent and out["accent_color"] != old_accent:
+            palette[0] = out["accent_color"]
+        fixed_palette: list[str] = []
+        for idx, col in enumerate(palette[:6]):
+            c = str(col).strip().upper()
+            if not c.startswith("#"):
+                c = "#" + c
+            if len(c) != 7:
+                continue
+            if idx == 0:
+                c = out["accent_color"]
+            elif contrast_ratio(c, surface) < 2.2:
+                c, _, _ = adjust_color_for_contrast(c, surface, min_ratio=2.8, prefer_light=prefer_light_fg)
+            if c not in fixed_palette:
+                fixed_palette.append(c)
+        if fixed_palette:
+            out["chart_palette"] = fixed_palette
+
+    return out, fixes
+
+
 def validate_variant(
     layout_or_archetype: str,
     proposed_variant: Optional[str],
@@ -322,10 +488,49 @@ def _custom_design_dir() -> Path:
     return d
 
 
+def get_custom_themes_dir(storage_dir: Optional[Path] = None) -> Path:
+    root = Path(storage_dir) if storage_dir is not None else (_custom_design_dir() / "themes")
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _sanitize_theme_id(raw_id: str, *, avoid_builtin: bool = False) -> str:
+    cleaned = "".join(c if (c.isalnum() or c in "-_") else "_" for c in (raw_id or "").strip().lower())
+    cleaned = cleaned.strip("_-")[:48] or "custom_theme"
+    if avoid_builtin and cleaned in THEME_PRESETS:
+        cleaned = f"custom_{cleaned}"[:48]
+    return cleaned
+
+
 def export_theme_json(theme: Any) -> str:
-    """Xuất theme chuẩn `theme.json` tách biệt khỏi layout (SPEC 14 & 16)."""
+    """Xuất theme chuẩn `theme.json` tách biệt khỏi layout (SPEC 14 & 16 + mở rộng PPTX Custom Theme)."""
     resolved = resolve_theme(theme)
-    payload = {
+    raw = theme if isinstance(theme, dict) else {}
+
+    corner_radius = resolved.get("corner_radius", raw.get("corner_radius", 6))
+    try:
+        corner_radius = max(0, min(16, int(corner_radius)))
+    except (TypeError, ValueError):
+        corner_radius = 6
+
+    title_font_size = resolved.get("title_font_size", raw.get("title_font_size", 21))
+    try:
+        title_font_size = max(14, min(32, int(title_font_size)))
+    except (TypeError, ValueError):
+        title_font_size = 21
+
+    title_font_family = str(
+        resolved.get("title_font_family") or raw.get("title_font_family") or resolved["font_family"]
+    ).strip() or resolved["font_family"]
+
+    footer_pos = str(resolved.get("footer_position") or raw.get("footer_position") or "").strip().lower()
+    if footer_pos not in VALID_FOOTER_POSITIONS:
+        footer_pos = ""
+    logo_pos = str(resolved.get("logo_position") or raw.get("logo_position") or "").strip().lower()
+    if logo_pos not in VALID_LOGO_POSITIONS:
+        logo_pos = ""
+
+    payload: dict[str, Any] = {
         "schema": "industrial-report-studio.theme.v2",
         "id": resolved["id"],
         "name": resolved.get("name", resolved["id"]),
@@ -343,10 +548,24 @@ def export_theme_json(theme: Any) -> str:
         },
         "typography": {
             "font_family": resolved["font_family"],
+            "title_font_family": title_font_family,
             "mono_font": resolved["mono_font"],
             "base_font_size": int(resolved.get("base_font_size", 13)),
+            "title_font_size": title_font_size,
+        },
+        "layout": {
+            "corner_radius": corner_radius,
+            "slide_size": str(resolved.get("slide_size") or raw.get("slide_size") or ""),
+            "slide_width_inches": resolved.get("slide_width_inches") or raw.get("slide_width_inches"),
+            "slide_height_inches": resolved.get("slide_height_inches") or raw.get("slide_height_inches"),
+            "footer_position": footer_pos,
+            "logo_position": logo_pos,
         },
         "grid": {"columns": 12, "safe_margin_inches": 0.55, "gutter_inches": 0.16},
+        "meta": {
+            "source_kind": str(resolved.get("source_kind") or raw.get("source_kind") or "custom"),
+            "source_filename": str(resolved.get("source_filename") or raw.get("source_filename") or ""),
+        },
     }
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
@@ -359,6 +578,8 @@ def import_theme_json(raw_json: str) -> dict[str, Any]:
 
     colors = data.get("colors") if isinstance(data.get("colors"), dict) else {}
     typo = data.get("typography") if isinstance(data.get("typography"), dict) else {}
+    layout_cfg = data.get("layout") if isinstance(data.get("layout"), dict) else {}
+    meta_cfg = data.get("meta") if isinstance(data.get("meta"), dict) else {}
 
     def _pick_hex(nested_key: str, flat_key: str, fallback: str) -> str:
         val = str(colors.get(nested_key) or data.get(flat_key) or fallback).strip()
@@ -378,7 +599,53 @@ def import_theme_json(raw_json: str) -> dict[str, Any]:
         is_light = relative_luminance(bg) > 0.42
 
     theme_id = str(data.get("id") or "custom-theme").strip() or "custom-theme"
-    result = {
+    font_family = str(typo.get("font_family") or data.get("font_family") or "Be Vietnam Pro").strip() or "Be Vietnam Pro"
+    title_font_family = (
+        str(typo.get("title_font_family") or data.get("title_font_family") or font_family).strip() or font_family
+    )
+
+    try:
+        base_font_size = max(10, min(18, int(typo.get("base_font_size") or data.get("base_font_size") or 13)))
+    except (TypeError, ValueError):
+        base_font_size = 13
+
+    try:
+        title_font_size = max(14, min(32, int(typo.get("title_font_size") or data.get("title_font_size") or 21)))
+    except (TypeError, ValueError):
+        title_font_size = 21
+
+    raw_cr = layout_cfg.get("corner_radius") if "corner_radius" in layout_cfg else data.get("corner_radius", 6)
+    try:
+        corner_radius = max(0, min(16, int(raw_cr)))
+    except (TypeError, ValueError):
+        corner_radius = 6
+
+    footer_pos = str(layout_cfg.get("footer_position") or data.get("footer_position") or "").strip().lower()
+    if footer_pos not in VALID_FOOTER_POSITIONS:
+        footer_pos = ""
+    logo_pos = str(layout_cfg.get("logo_position") or data.get("logo_position") or "").strip().lower()
+    if logo_pos not in VALID_LOGO_POSITIONS:
+        logo_pos = ""
+
+    raw_palette = colors.get("chart_palette") or data.get("chart_palette") or []
+    clean_palette: list[str] = []
+    for c in raw_palette:
+        if isinstance(c, str):
+            s = c.strip()
+            if not s.startswith("#"):
+                s = "#" + s
+            if len(s) == 7:
+                try:
+                    int(s[1:], 16)
+                    clean_palette.append(s.upper())
+                except ValueError:
+                    pass
+
+    accent = _pick_hex("accent", "accent_color", "#F07822")
+    if not clean_palette:
+        clean_palette = [accent, "#5B8DEF", "#2EB872", "#E5B43B", "#8B9CB3"]
+
+    result: dict[str, Any] = {
         "id": theme_id,
         "name": str(data.get("name") or theme_id).strip(),
         "tagline": str(data.get("tagline") or "Theme nhập từ theme.json").strip(),
@@ -389,35 +656,121 @@ def import_theme_json(raw_json: str) -> dict[str, Any]:
         "border_color": _pick_hex("border", "border_color", "#C2CCD6" if is_light else "#3B4654"),
         "text_color": _pick_hex("text", "text_color", "#1B232C" if is_light else "#E6EDF3"),
         "muted_color": _pick_hex("muted", "muted_color", "#52606F" if is_light else "#9BA7B4"),
-        "accent_color": _pick_hex("accent", "accent_color", "#F07822"),
-        "chart_palette": [
-            str(c).strip().upper()
-            for c in (colors.get("chart_palette") or data.get("chart_palette") or [])
-            if isinstance(c, str) and len(c.strip().lstrip("#")) == 6
-        ] or ["#F07822", "#5B8DEF", "#2EB872", "#E5B43B", "#8B9CB3"],
-        "font_family": str(typo.get("font_family") or data.get("font_family") or "Be Vietnam Pro").strip(),
-        "mono_font": str(typo.get("mono_font") or data.get("mono_font") or "JetBrains Mono").strip(),
-        "base_font_size": max(10, min(18, int(typo.get("base_font_size") or data.get("base_font_size") or 13))),
+        "accent_color": accent,
+        "chart_palette": clean_palette,
+        "font_family": font_family,
+        "title_font_family": title_font_family,
+        "mono_font": str(typo.get("mono_font") or data.get("mono_font") or "JetBrains Mono").strip() or "JetBrains Mono",
+        "base_font_size": base_font_size,
+        "title_font_size": title_font_size,
+        "corner_radius": corner_radius,
+        "footer_position": footer_pos,
+        "logo_position": logo_pos,
+        "source_kind": str(meta_cfg.get("source_kind") or data.get("source_kind") or "custom"),
+        "source_filename": str(meta_cfg.get("source_filename") or data.get("source_filename") or ""),
     }
+
+    slide_size = str(layout_cfg.get("slide_size") or data.get("slide_size") or "").strip()
+    if slide_size:
+        result["slide_size"] = slide_size
+    for dim_key in ("slide_width_inches", "slide_height_inches"):
+        val = layout_cfg.get(dim_key) if dim_key in layout_cfg else data.get(dim_key)
+        if val is not None:
+            try:
+                result[dim_key] = round(float(val), 3)
+            except (TypeError, ValueError):
+                pass
+
     return result
 
 
-def save_custom_theme(theme: dict[str, Any], *, storage_dir: Optional[Path] = None) -> dict[str, Any]:
-    """Lưu theme tùy biến (từ Style Reference hoặc variant đẹp) để dùng lại (SPEC 16 & 22)."""
-    norm = import_theme_json(export_theme_json(theme))
-    root = storage_dir or (_custom_design_dir() / "themes")
-    root.mkdir(parents=True, exist_ok=True)
-    safe_id = "".join(c if (c.isalnum() or c in "-_") else "_" for c in norm["id"])[:48] or "custom_theme"
-    norm["id"] = safe_id
+def get_custom_theme(theme_id: str, *, storage_dir: Optional[Path] = None) -> Optional[dict[str, Any]]:
+    """Đọc 1 theme tùy chỉnh theo id từ thư mục dữ liệu người dùng ngoài repo."""
+    safe_id = _sanitize_theme_id(theme_id, avoid_builtin=False)
+    root = get_custom_themes_dir(storage_dir)
     path = root / f"{safe_id}.theme.json"
-    path.write_text(export_theme_json(norm), encoding="utf-8")
+    if not path.exists() or not path.is_file():
+        return None
+    try:
+        loaded = import_theme_json(path.read_text(encoding="utf-8"))
+        loaded["id"] = safe_id
+        loaded["custom"] = True
+        return loaded
+    except Exception:
+        return None
+
+
+def save_custom_theme(
+    theme: dict[str, Any],
+    *,
+    storage_dir: Optional[Path] = None,
+    auto_fix_contrast: bool = True,
+) -> dict[str, Any]:
+    """Lưu theme tùy biến (từ PPTX / Style Reference / nhập JSON) ra ngoài repo để dùng lại (SPEC 16 & 22)."""
+    norm = import_theme_json(export_theme_json(theme))
+    if auto_fix_contrast:
+        norm, _fixes = ensure_theme_wcag_contrast(norm)
+    root = get_custom_themes_dir(storage_dir)
+    safe_id = _sanitize_theme_id(norm["id"], avoid_builtin=True)
+    norm["id"] = safe_id
+    norm["custom"] = True
+    path = root / f"{safe_id}.theme.json"
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(export_theme_json(norm), encoding="utf-8")
+    tmp.replace(path)
     return norm
 
 
-def list_all_themes(*, storage_dir: Optional[Path] = None) -> list[dict[str, Any]]:
-    """Trả về toàn bộ theme tích hợp + theme tùy biến người dùng đã lưu."""
-    items = [copy.deepcopy(t) for t in THEME_PRESETS.values()]
-    root = storage_dir or (_custom_design_dir() / "themes")
+def delete_custom_theme(theme_id: str, *, storage_dir: Optional[Path] = None) -> bool:
+    """Xóa 1 theme tùy chỉnh (không bao giờ xóa theme tích hợp)."""
+    cleaned = (theme_id or "").strip()
+    if not cleaned or cleaned in THEME_PRESETS:
+        return False
+    safe_id = _sanitize_theme_id(cleaned, avoid_builtin=False)
+    root = get_custom_themes_dir(storage_dir)
+    path = root / f"{safe_id}.theme.json"
+    if not path.exists():
+        return False
+    try:
+        path.unlink()
+        return True
+    except OSError:
+        return False
+
+
+def duplicate_custom_theme(
+    theme_id: str,
+    *,
+    new_name: str = "",
+    storage_dir: Optional[Path] = None,
+) -> dict[str, Any]:
+    """Nhân bản một theme (tùy chỉnh hoặc tích hợp) thành bản sao mới trong thư viện tùy chỉnh."""
+    src = get_custom_theme(theme_id, storage_dir=storage_dir)
+    if src is None:
+        if theme_id in THEME_PRESETS:
+            src = copy.deepcopy(THEME_PRESETS[theme_id])
+        else:
+            raise FileNotFoundError(f"Không tìm thấy theme '{theme_id}' để nhân bản.")
+
+    root = get_custom_themes_dir(storage_dir)
+    base_id = _sanitize_theme_id(src["id"], avoid_builtin=True)
+    cand_id = f"{base_id[:40]}_copy"
+    suffix = 2
+    while (root / f"{cand_id}.theme.json").exists() or cand_id in THEME_PRESETS:
+        cand_id = f"{base_id[:38]}_copy{suffix}"
+        suffix += 1
+
+    cloned = copy.deepcopy(src)
+    cloned["id"] = cand_id
+    cloned["name"] = (new_name or "").strip() or f"{src.get('name', src['id'])} (Bản sao)"
+    cloned["custom"] = True
+    return save_custom_theme(cloned, storage_dir=storage_dir, auto_fix_contrast=False)
+
+
+def list_custom_themes(*, storage_dir: Optional[Path] = None) -> list[dict[str, Any]]:
+    """Trả về danh sách các theme tùy chỉnh người dùng đã lưu."""
+    items: list[dict[str, Any]] = []
+    root = get_custom_themes_dir(storage_dir)
     if root.exists():
         for f in sorted(root.glob("*.theme.json")):
             try:
@@ -426,6 +779,20 @@ def list_all_themes(*, storage_dir: Optional[Path] = None) -> list[dict[str, Any
                 items.append(loaded)
             except Exception:
                 continue
+    return items
+
+
+def list_all_themes(*, storage_dir: Optional[Path] = None) -> list[dict[str, Any]]:
+    """Trả về toàn bộ theme tích hợp + theme tùy biến người dùng đã lưu."""
+    items = []
+    for t in THEME_PRESETS.values():
+        c = copy.deepcopy(t)
+        c["custom"] = False
+        c.setdefault("corner_radius", 6)
+        c.setdefault("title_font_size", 21)
+        c.setdefault("title_font_family", c["font_family"])
+        items.append(c)
+    items.extend(list_custom_themes(storage_dir=storage_dir))
     return items
 
 

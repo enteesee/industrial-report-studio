@@ -20,6 +20,10 @@
 | :---: | :---: |
 | ![Skills Manager](docs/images/app-settings-skills.png) | ![Themes and Archetypes](docs/images/app-settings-themes-archetypes.png) |
 
+| Tạo Theme từ PPTX — Trích xuất 0 token & Preview KPI (Tối) | Tạo Theme từ PPTX — Tinh chỉnh bằng Prompt AI & Diff Trước/Sau (Sáng) |
+| :---: | :---: |
+| ![Custom Theme PPTX Dark](docs/images/app-custom-theme-pptx-dark.png) | ![Custom Theme PPTX Light Chart](docs/images/app-custom-theme-pptx-light-chart.png) |
+
 ### Xem trước 6 Theme công nghiệp × 6 Archetype tiêu biểu
 
 | Thép Cam (ISA-101) — KPI Giàu ngữ cảnh | Xanh Kỹ Thuật — Biểu đồ & Insight Rail | Than Chì Tối Giản — Bảng số liệu |
@@ -49,10 +53,12 @@
 
 - **Prompt tự do tùy chọn hiện rõ dưới slide**: áp dụng cho mọi tính năng (Sửa, Tạo mới, Dịch, Style Reference). Bỏ trống sẽ chạy theo mặc định không hỏi lại; có nhập sẽ ưu tiên áp dụng trong phạm vi khóa và ghi lại trong nhật ký chạy + `manifest.json`.
 
-### Style Reference (Ảnh mẫu & PPTX mẫu)
-- Trích bảng màu chủ đạo bằng **Pillow** (0 token) từ 1 hoặc nhiều ảnh mẫu, hoặc đọc Theme XML / shape / font trực tiếp từ PPTX mẫu.
-- Nếu model/provider hỗ trợ Vision (`image_url` base64 OpenAI-compatible), ảnh chỉ gửi **1 lần** ở bước phân tích rồi cache theo SHA-256; nếu API từ chối ảnh, tự động fallback về bảng màu Pillow và thông báo rõ giới hạn (không giả vờ đã xem ảnh).
-- Cho xem trước, chỉnh tay màu/font, chọn mức giống (`Giống chặt` / `Lấy cảm hứng` / `Chỉ lấy màu`), lưu theme dùng lại và xuất/nhập `theme.json`.
+### Tạo Theme tùy chỉnh từ file PPTX & Style Reference
+- **Luồng Tạo theme từ PPTX (`+ Từ PPTX` ở cột phải hoặc `Cài đặt → Style & Theme`)**:
+  - **Prompt trống (0 token, chạy hoàn toàn offline)**: đọc trực tiếp **Theme XML** (`dk1/lt1/dk2/lt2/accent1–6/hlink`, `majorFont/minorFont`), Slide Master/Layouts và các slide thực tế (nền, màu fill & màu chữ theo tần suất, palette biểu đồ native, cỡ chữ tiêu đề/nội dung, bo góc thẻ, vị trí footer/logo, kích thước slide). Tự kiểm tra & sửa mọi cặp màu fail **WCAG AA (>= 4.5:1)** và báo rõ phần trích được / không trích được.
+  - **Có prompt tùy chọn + API**: chỉ gửi tóm tắt token JSON trích xuất kèm yêu cầu tinh chỉnh (không gửi file PPTX), nhận patch token có kiểm định schema, kiểm tra WCAG, so sánh trực tiếp **Sau AI / Gốc PPTX** kèm chip diff và đếm token vào bộ đếm hiện có; khi chưa có API key vẫn chạy trọn vẹn offline.
+  - **Xem trước trực tiếp & Thư viện theme tùy chỉnh**: preview live trên 3 slide mẫu thật (**KPI / Biểu đồ / Bảng**), đặt tên, chỉnh trực tiếp màu nền/bề mặt/chữ/accent/font/cỡ chữ/bo góc, lưu ngoài repo (`~/.industrial-report-studio/design_system/themes/`), nhân bản, xóa, xuất/nhập `theme.json`, áp dụng ngay cho mọi chế độ và xuất PPTX khớp preview qua các lần khởi động lại.
+- **Ảnh mẫu (Style Reference)**: tiếp tục hỗ trợ trích bảng màu chủ đạo bằng **Pillow** (0 token) từ 1 hoặc nhiều ảnh mẫu, gửi Vision (`image_url`) tối đa 1 lần rồi cache theo SHA-256 (tự động fallback sang Pillow nếu API từ chối ảnh).
 
 ### Bù model yếu & Cân bằng sáng tạo (Qwen 3.8 Flash)
 - **Model không tự viết tọa độ hay XML**: chỉ chọn **archetype** (14 nhóm bố cục) + điền **Slide IR v2.0 JSON** chặt; Python renderer tất định + lưới 12 cột quyết định độ sắc nét và tỷ lệ tương phản WCAG.
