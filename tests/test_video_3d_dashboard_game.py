@@ -112,3 +112,19 @@ def test_inspect_image_finds_dark_defect():
 def test_dashboard_state_deterministic():
     a, b = dashboard_state(3.0), dashboard_state(3.0)
     assert a == b and len(a["metrics"]) == 3 and len(a["metrics"][0]["series"]) == 21
+
+
+def test_unet_scene_normalize_fallback_and_frames():
+    board = normalize_storyboard({"title": "U", "scenes": [
+        {"kind": "u-net", "headline": "Encode", "duration": 6,
+         "params": {"phase": "lạ", "levels": 99}}]})
+    scene = board["scenes"][0]
+    assert scene["kind"] == "unet"
+    assert scene["params"] == {"phase": "full", "levels": 5, "label": ""}
+    fb = fallback_storyboard("video kiến trúc U-Net encode decode upsampling input output")
+    phases = [s.get("params", {}).get("phase") for s in fb["scenes"] if s["kind"] == "unet"]
+    assert phases == ["encode", "bottleneck", "decode", "output"]
+    assert abs(sum(s["duration"] for s in fb["scenes"]) - 30.0) < 0.01
+    for t in (6.0, 12.0, 18.0, 25.0):
+        assert render_frame(fb, t, (640, 360)).size == (640, 360)
+    assert "unet" in build_video_messages("U-Net")[0]["content"]

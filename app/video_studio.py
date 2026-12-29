@@ -27,9 +27,10 @@ from PIL import Image, ImageDraw, ImageFont
 
 SCENE_KINDS = (
     "title", "bullets", "kpi", "chart", "process", "comparison",
-    "sim3d", "dashboard", "conclusion",
+    "sim3d", "dashboard", "unet", "conclusion",
 )
 SIM_TEMPLATES = ("conveyor", "camera", "machine")
+UNET_PHASES = ("full", "encode", "bottleneck", "decode", "output")
 THEMES: dict[str, dict[str, tuple[int, int, int]]] = {
     "dark": {"bg": (11, 18, 32), "panel": (20, 32, 54), "ink": (235, 242, 252),
              "muted": (148, 170, 198), "accent": (45, 212, 191), "accent2": (96, 165, 250),
@@ -79,6 +80,7 @@ def _normalize_scene(raw: dict[str, Any]) -> Optional[dict[str, Any]]:
                "steps": "process", "flow": "process", "compare": "comparison",
                "sim": "sim3d", "simulation": "sim3d", "3d": "sim3d",
                "conveyor": "sim3d", "camera": "sim3d", "machine": "sim3d",
+               "u-net": "unet", "segmentation": "unet", "encoder-decoder": "unet",
                "closing": "conclusion", "cta": "conclusion", "realtime": "dashboard", "monitor": "dashboard"}
     template_hint = kind if kind in SIM_TEMPLATES else ""
     kind = aliases.get(kind, kind)
@@ -118,11 +120,20 @@ def _normalize_scene(raw: dict[str, Any]) -> Optional[dict[str, Any]]:
             "defect_every": int(max(0, min(10, _num(p.get("defect_every"), 4)))),
             "label": _clip(p.get("label") or raw.get("label"), 28),
         }
-    if not scene["headline"] and not scene["bullets"] and kind != "sim3d":
+    if kind == "unet":
+        p = raw.get("params") if isinstance(raw.get("params"), dict) else {}
+        phase = _clip(p.get("phase") or raw.get("phase") or "full", 20).lower()
+        scene["params"] = {
+            "phase": phase if phase in UNET_PHASES else "full",
+            "levels": int(max(3, min(5, _num(p.get("levels"), 4)))),
+            "label": _clip(p.get("label") or raw.get("label"), 28),
+        }
+    if not scene["headline"] and not scene["bullets"] and kind not in ("sim3d", "unet"):
         return None
     if not scene["headline"]:
         scene["headline"] = {"conveyor": "Dây chuyền sản xuất", "camera": "Camera AI Vision kiểm tra",
-                             "machine": "Máy móc vận hành"}.get(scene.get("template", ""), "Mô phỏng 3D")
+                             "machine": "Máy móc vận hành"}.get(
+            scene.get("template", ""), "Kiến trúc U-Net" if kind == "unet" else "Mô phỏng 3D")
     return scene
 
 
@@ -194,7 +205,9 @@ def build_video_messages(prompt: str, reference_text: str = "",
         f"Video {duration:.0f} giây, 6-7 cảnh, 1 ý lõi duy nhất, cung: vấn đề -> hệ quả -> "
         "giải pháp -> cách hoạt động (1-3 bước) -> kết quả/CTA. Cảnh đầu là hook nêu vấn đề "
         "trong 3 giây đầu; cảnh cuối kết luận + 1 hành động.\n"
-        "kind chỉ thuộc: title|bullets|kpi|chart|process|comparison|sim3d|dashboard|conclusion. Bảng điều khiển sống/KPI realtime=dashboard (metrics tối đa 4 + alert 1 câu). "
+        "kind chỉ thuộc: title|bullets|kpi|chart|process|comparison|sim3d|dashboard|unet|conclusion. Bảng điều khiển sống/KPI realtime=dashboard (metrics tối đa 4 + alert 1 câu). "
+        "Kiến trúc U-Net/phân đoạn ảnh=unet, params {phase:full|encode|bottleneck|decode|output, levels:3-5, label}; "
+        "chia cảnh encode (cuộn 3x3+max-pool) -> bottleneck -> decode (upsampling+skip connection) -> output (mặt nạ). "
         "Chọn kind theo nội dung: số liệu nổi bật=kpi (tối đa 3), so sánh số=chart (tối đa 6 cột), "
         "quy trình=process (tối đa 5 bước), hai phương án=comparison, mô phỏng dây chuyền/"
         "camera AI Vision/máy móc=sim3d với template conveyor|camera|machine và params "
@@ -222,6 +235,24 @@ def fallback_storyboard(prompt: str, reference_text: str = "",
                         duration: float = DEFAULT_DURATION) -> dict[str, Any]:
     """Storyboard offline tất định khi chưa có API — vẫn ra video xem được, 0 token."""
     text = _clip(prompt, 400) or "Giới thiệu kỹ thuật"
+    low0 = text.lower()
+    if any(k in low0 for k in ("u-net", "unet", "phân đoạn", "segmentation")):
+        scenes_u: list[dict[str, Any]] = [
+            {"kind": "title", "headline": "U-Net: từ ảnh vào đến mặt nạ lỗi",
+             "sub": "Encoder nén ngữ cảnh, decoder khôi phục từng pixel", "duration": 3},
+            {"kind": "unet", "headline": "Encoder: cuộn 3×3 rồi max-pool, nhỏ dần sâu dần",
+             "params": {"phase": "encode", "levels": 4, "label": "Encoder"}, "duration": 7},
+            {"kind": "unet", "headline": "Bottleneck: nén ngữ cảnh toàn cục",
+             "params": {"phase": "bottleneck", "levels": 4, "label": "Bottleneck"}, "duration": 4},
+            {"kind": "unet", "headline": "Decoder: upsampling + skip connection",
+             "params": {"phase": "decode", "levels": 4, "label": "Decoder"}, "duration": 8},
+            {"kind": "unet", "headline": "Output: cuộn 1×1 ra mặt nạ từng pixel",
+             "params": {"phase": "output", "levels": 4, "label": "Mask"}, "duration": 5},
+            {"kind": "conclusion", "headline": "Skip connection giữ chi tiết biên lỗi",
+             "sub": "Đó là lý do U-Net mạnh ở phân đoạn ảnh công nghiệp", "duration": 3},
+        ]
+        return normalize_storyboard(
+            {"title": "Kiến trúc U-Net", "theme": "dark", "scenes": scenes_u}, duration)
     sentences = [s.strip() for s in re.split(r"[.!?\n]+", text) if len(s.strip()) > 8]
     title = (sentences[0] if sentences else text)[:70]
     points = sentences[1:5] or ["Vấn đề cần giải quyết", "Giải pháp đề xuất",
@@ -406,6 +437,216 @@ def _draw_sim3d(img: Image.Image, scene: dict[str, Any], t: float, pal: dict[str
         draw.line([wrist, (wrist[0] - s * 0.3, wrist[1] + s * 0.45)], fill=pal["ink"], width=3)
         draw.line([wrist, (wrist[0] + s * 0.3, wrist[1] + s * 0.45)], fill=pal["ink"], width=3)
 
+def _dashed_line(draw: ImageDraw.ImageDraw, a: tuple[float, float], b: tuple[float, float],
+                 color: tuple[int, int, int], width: int = 3, dash: int = 10,
+                 offset: float = 0.0) -> None:
+    dist = math.hypot(b[0] - a[0], b[1] - a[1]) or 1.0
+    ux, uy = (b[0] - a[0]) / dist, (b[1] - a[1]) / dist
+    pos = -(offset % (dash * 2))
+    while pos < dist:
+        s, e = max(0.0, pos), min(dist, pos + dash)
+        if e > s:
+            draw.line([(a[0] + ux * s, a[1] + uy * s), (a[0] + ux * e, a[1] + uy * e)],
+                      fill=color, width=width)
+        pos += dash * 2
+
+
+def _arrow(draw: ImageDraw.ImageDraw, a: tuple[float, float], b: tuple[float, float],
+           color: tuple[int, int, int], width: int = 3) -> None:
+    draw.line([a, b], fill=color, width=width)
+    ang = math.atan2(b[1] - a[1], b[0] - a[0])
+    for da in (2.65, -2.65):
+        draw.line([b, (b[0] + math.cos(ang + da) * 11, b[1] + math.sin(ang + da) * 11)],
+                  fill=color, width=width)
+
+
+def _draw_unet(img: Image.Image, scene: dict[str, Any], local: float, pal: dict[str, Any],
+               box: tuple[int, int, int, int]) -> None:
+    """Mô phỏng kiến trúc U-Net: input -> encoder (conv+pool) -> bottleneck ->
+    decoder (upsampling + skip connection) -> mặt nạ output. Hàm thuần của t."""
+    draw = ImageDraw.Draw(img, "RGBA")
+    x0, y0, x1, y1 = box
+    w, h = x1 - x0, y1 - y0
+    params = scene.get("params") or {}
+    phase = params.get("phase", "full")
+    levels = int(params.get("levels", 4))
+    p = max(0.0, min(1.0, local / max(0.1, float(scene.get("duration", 5.0)))))
+    center = (x0 + x1) / 2
+    dx = min(92.0, w * 0.072)
+    top = y0 + h * 0.06
+    heights = [h * f for f in (0.62, 0.52, 0.42, 0.33, 0.26)][:levels]
+    widths = [52 + i * 8 for i in range(levels)]
+    sizes = [256 >> i for i in range(levels)]
+    channels = [64 << i for i in range(levels)]
+    enc = [(center - (levels - i) * dx, top + i * h * 0.085) for i in range(levels)]
+    bottle = (center, top + levels * h * 0.085)
+    dec = [(center + (levels - i) * dx, top + i * h * 0.085) for i in range(levels)]
+    # chỉ số khối đang sáng theo pha
+    if phase == "encode":
+        active_enc, active_dec, bottle_on, out_on = min(levels - 1, int(p * levels)), -1, False, False
+    elif phase == "bottleneck":
+        active_enc, active_dec, bottle_on, out_on = levels - 1, -1, True, False
+    elif phase == "decode":
+        active_enc = levels - 1
+        active_dec = levels - 1 - min(levels - 1, int(p * levels))  # sâu -> nông
+        bottle_on, out_on = True, False
+    elif phase == "output":
+        active_enc, active_dec, bottle_on, out_on = levels - 1, 0, True, True
+    else:  # full: chạy tuần tự toàn bộ đường đi
+        step = int(p * (2 * levels + 2))
+        active_enc = min(levels - 1, step)
+        bottle_on = step >= levels
+        active_dec = levels - 1 - min(levels - 1, max(0, step - levels - 1)) if step > levels else -1
+        out_on = step >= 2 * levels + 1
+    f_small = _font(max(12, int(h * 0.032)), mono=True)
+    f_tag = _font(max(12, int(h * 0.034)), bold=True, mono=True)
+
+    def block(cx: float, ty: float, bw: float, bh: float, color: tuple[int, int, int],
+              lit: bool, active: bool, seed: int, cell: int) -> None:
+        base = color if lit else _shade(pal["muted"], 0.5)
+        for k in (2, 1, 0):  # chồng lớp feature map
+            ox, oy = cx - bw / 2 + k * 7, ty - k * 5
+            draw.rounded_rectangle([ox, oy, ox + bw, oy + bh], radius=7,
+                                   fill=(*_shade(base, 0.55 + 0.22 * (2 - k)), 255),
+                                   outline=(*pal["ink"], 200 if active else 90),
+                                   width=3 if active else 1)
+        # lưới đặc trưng tất định, ô to dần ở tầng sâu (sau pooling)
+        gx, gy = cx - bw / 2, ty
+        cols, rows = max(2, int(bw // cell)), max(3, int(bh // cell))
+        for i in range(cols):
+            for j in range(rows):
+                v = 0.5 + 0.5 * math.sin(seed * 12.9 + i * 3.7 + j * 5.3)
+                if v > 0.72:
+                    draw.rectangle([gx + 3 + i * cell, gy + 3 + j * cell,
+                                    gx + (i + 1) * cell - 3, gy + (j + 1) * cell - 3],
+                                   fill=(*pal["ink"], int(120 * v) if lit else 40))
+
+    # --- tile INPUT (bề mặt có vết lỗi) và OUTPUT (mặt nạ)
+    tile = h * 0.34
+    in_cx, out_cx, tile_y = x0 + w * 0.062, x1 - w * 0.062, top + h * 0.1
+    for cx, title in ((in_cx, "INPUT 256×256"), (out_cx, "OUTPUT mask")):
+        draw.rounded_rectangle([cx - tile / 2, tile_y, cx + tile / 2, tile_y + tile],
+                               radius=8, fill=(*pal["panel"], 255),
+                               outline=(*(pal["accent"] if cx == out_cx and out_on else pal["muted"]), 255),
+                               width=3 if cx == out_cx and out_on else 1)
+        draw.text((cx, tile_y - h * 0.055), title, font=f_tag, fill=pal["ink"], anchor="ma")
+    for i in range(90):  # nhiễu bề mặt tất định
+        nx = in_cx - tile / 2 + 6 + (math.sin(i * 47.3) * 0.5 + 0.5) * (tile - 12)
+        ny = tile_y + 6 + (math.sin(i * 91.7) * 0.5 + 0.5) * (tile - 12)
+        draw.ellipse([nx, ny, nx + 3, ny + 3], fill=(*pal["muted"], 110))
+    crack = [(in_cx - tile * 0.28, tile_y + tile * 0.62), (in_cx - tile * 0.1, tile_y + tile * 0.48),
+             (in_cx + tile * 0.05, tile_y + tile * 0.58), (in_cx + tile * 0.24, tile_y + tile * 0.4),
+             (in_cx + tile * 0.34, tile_y + tile * 0.46)]
+    draw.line(crack, fill=pal["warn"], width=5)
+    draw.ellipse([in_cx - tile * 0.16, tile_y + tile * 0.36, in_cx + tile * 0.2, tile_y + tile * 0.68],
+                 outline=(*pal["warn"], 160), width=2)
+    # mặt nạ hiện dần theo tiến trình pha output/full
+    reveal = 0.3 + 0.7 * p if phase == "output" else (1.0 if out_on else 0.0)
+    blob = [(out_cx + math.cos(a) * tile * (0.2 + 0.07 * math.sin(a * 3)) * reveal,
+             tile_y + tile * 0.52 + math.sin(a) * tile * (0.14 + 0.05 * math.cos(a * 2)) * reveal)
+            for a in [i * math.pi / 14 for i in range(28)]]
+    if reveal > 0.05:
+        draw.polygon(blob, fill=(*pal["accent"], 235))
+        draw.line([(out_cx - tile * 0.28 * reveal, tile_y + tile * 0.62),
+                   (out_cx + tile * 0.34 * reveal, tile_y + tile * 0.46)],
+                  fill=pal["bg"], width=3)
+
+    # --- mũi tên đường đi chính
+    pts = [(in_cx + tile / 2, tile_y + tile / 2)]
+    pts += [(cx, ty + heights[i] / 2) for i, (cx, ty) in enumerate(enc)]
+    pts.append((bottle[0], bottle[1] + h * 0.09))
+    pts += [(dec[i][0], dec[i][1] + heights[i] / 2) for i in reversed(range(levels))]
+    pts.append((out_cx - tile / 2, tile_y + tile / 2))
+    for a, b in zip(pts, pts[1:]):
+        _arrow(draw, a, b, pal["muted"], 3)
+    # xung dữ liệu chạy dọc đường đi
+    seg = p * (len(pts) - 1)
+    si = min(len(pts) - 2, int(seg))
+    frac = seg - si
+    px = pts[si][0] + (pts[si + 1][0] - pts[si][0]) * frac
+    py = pts[si][1] + (pts[si + 1][1] - pts[si][1]) * frac
+    draw.ellipse([px - 8, py - 8, px + 8, py + 8], fill=pal["accent2"], outline=pal["ink"], width=2)
+
+    # --- skip connection (nét đứt chạy)
+    for i in range(levels):
+        lit = active_dec >= 0 and i >= active_dec
+        a = (enc[i][0] + widths[i] / 2 + 14, enc[i][1] + 16)
+        b = (dec[i][0] - widths[i] / 2 - 4, dec[i][1] + 16)
+        _dashed_line(draw, a, b, pal["accent"] if lit else _shade(pal["muted"], 0.7),
+                     width=3 if lit else 2, dash=9, offset=local * 46)
+        _arrow(draw, (b[0] - 12, b[1]), b, pal["accent"] if lit else _shade(pal["muted"], 0.7), 3)
+    draw.text((center, top - h * 0.045), "skip connection (concat)", font=f_tag,
+              fill=pal["accent"] if active_dec >= 0 else pal["muted"], anchor="ma")
+
+    # --- khối encoder / bottleneck / decoder
+    for i in range(levels):
+        block(enc[i][0], enc[i][1], widths[i], heights[i], pal["accent2"],
+              lit=i <= active_enc, active=(phase in ("encode", "full") and i == active_enc),
+              seed=i + 1, cell=10 + i * 5)
+        draw.text((enc[i][0], enc[i][1] + heights[i] + 8), f"{sizes[i]}²·{channels[i]}",
+                  font=f_small, fill=pal["muted"], anchor="ma")
+        block(dec[i][0], dec[i][1], widths[i], heights[i], pal["accent"],
+              lit=active_dec >= 0 and i >= active_dec,
+              active=(phase in ("decode", "full") and i == active_dec),
+              seed=i + 11, cell=10 + i * 5)
+        draw.text((dec[i][0], dec[i][1] + heights[i] + 8), f"{sizes[i]}²·{channels[i]}",
+                  font=f_small, fill=pal["muted"], anchor="ma")
+    bw_b, bh_b = widths[-1] + 10, h * 0.18
+    pulse = 1.0 + (0.05 * math.sin(local * 5) if bottle_on else 0.0)
+    block(bottle[0], bottle[1], bw_b * pulse, bh_b, (251, 191, 36),
+          lit=bottle_on, active=phase == "bottleneck", seed=99, cell=18)
+    draw.text((bottle[0], bottle[1] + bh_b + 8),
+              f"{256 >> levels}²·{64 << levels}", font=f_small, fill=pal["muted"], anchor="ma")
+    draw.text((enc[0][0], top - h * 0.045), "ENCODER", font=f_tag, fill=pal["accent2"], anchor="ma")
+    draw.text((dec[0][0], top - h * 0.045), "DECODER", font=f_tag, fill=pal["accent"], anchor="ma")
+    draw.text((bottle[0], bottle[1] + bh_b + 30), "BOTTLENECK", font=f_tag,
+              fill=(251, 191, 36) if bottle_on else pal["muted"], anchor="ma")
+
+    # --- kernel cuộn 3×3 quét trên khối encoder đang sáng
+    if phase in ("encode", "full") and 0 <= active_enc < levels:
+        i = active_enc
+        kx = enc[i][0] - widths[i] / 2 + 4 + (0.5 + 0.5 * math.sin(local * 3.2)) * (widths[i] - 30)
+        ky = enc[i][1] + 6 + (0.5 + 0.5 * math.cos(local * 2.3)) * (heights[i] - 34)
+        for a in range(3):
+            for b_ in range(3):
+                draw.rectangle([kx + a * 9, ky + b_ * 9, kx + a * 9 + 8, ky + b_ * 9 + 8],
+                               outline=pal["warn"], width=2)
+        draw.rounded_rectangle([enc[i][0] - 52, enc[i][1] - h * 0.062,
+                                enc[i][0] + 52, enc[i][1] - h * 0.012], radius=8,
+                               fill=(*pal["bg"], 235), outline=pal["warn"], width=1)
+        draw.text((enc[i][0], enc[i][1] - h * 0.055), "conv 3×3", font=f_tag,
+                  fill=pal["warn"], anchor="ma")
+    # --- upsampling: lưới phóng to trên khối decoder đang sáng
+    if phase in ("decode", "full") and 0 <= active_dec < levels:
+        i = active_dec
+        grow = 0.35 + 0.65 * ((local * 0.9) % 1.0)
+        gw, gh = widths[i] * grow, heights[i] * 0.5 * grow
+        gx, gy = dec[i][0] - gw / 2, dec[i][1] + heights[i] * 0.22
+        draw.rectangle([gx, gy, gx + gw, gy + gh], outline=pal["warn"], width=3)
+        for k in (1, 2, 3):
+            draw.line([(gx + gw * k / 4, gy), (gx + gw * k / 4, gy + gh)], fill=pal["warn"], width=1)
+            draw.line([(gx, gy + gh * k / 4), (gx + gw, gy + gh * k / 4)], fill=pal["warn"], width=1)
+        draw.rounded_rectangle([dec[i][0] - 74, dec[i][1] - h * 0.062,
+                                dec[i][0] + 74, dec[i][1] - h * 0.012], radius=8,
+                               fill=(*pal["bg"], 235), outline=pal["warn"], width=1)
+        draw.text((dec[i][0], dec[i][1] - h * 0.055), "upsampling ×2", font=f_tag,
+                  fill=pal["warn"], anchor="ma")
+
+    captions = {
+        "encode": "Mỗi tầng: Conv 3×3 ×2 + ReLU → MaxPool 2×2  ·  kích thước /2, số kênh ×2",
+        "bottleneck": "Đặc trưng nén nhất: trường nhìn rộng nhất, nhưng mất chi tiết vị trí",
+        "decode": "UpConv 2×2 phóng to ×2  ·  concat đặc trưng encoder cùng tầng qua skip connection",
+        "output": "Conv 1×1 → xác suất lỗi từng pixel → ngưỡng hoá thành mặt nạ phân đoạn",
+        "full": "Input → Encoder → Bottleneck → Decoder → mặt nạ lỗi từng pixel",
+    }
+    cap = captions.get(phase, captions["full"])
+    cy = y1 - h * 0.075
+    draw.rounded_rectangle([x0 + w * 0.16, cy - h * 0.038, x1 - w * 0.16, cy + h * 0.038],
+                           radius=int(h * 0.02), fill=(*pal["panel"], 235),
+                           outline=(*pal["accent"], 160), width=1)
+    draw.text((center, cy - h * 0.024), cap, font=_font(max(13, int(h * 0.036))),
+              fill=pal["ink"], anchor="ma")
+
 
 def render_frame(board: dict[str, Any], t: float, size: tuple[int, int] = (1280, 720)) -> Image.Image:
     """Khung hình tại thời gian t — tất định, không đồng hồ/ngẫu nhiên."""
@@ -561,6 +802,9 @@ def render_frame(board: dict[str, Any], t: float, size: tuple[int, int] = (1280,
                   font=body_font, fill=pal["warn"] if warn else pal["accent"])
     elif kind == "sim3d":
         _draw_sim3d(img, scene, local, pal, (margin // 2, content_y, w - margin // 2, int(h * 0.9)))
+        draw = ImageDraw.Draw(img, "RGBA")
+    elif kind == "unet":
+        _draw_unet(img, scene, local, pal, (margin // 2, content_y, w - margin // 2, int(h * 0.93)))
         draw = ImageDraw.Draw(img, "RGBA")
     # thanh tiến trình + số cảnh
     draw.rectangle([0, h - 6, w, h], fill=pal["grid"])

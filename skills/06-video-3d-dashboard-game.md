@@ -35,7 +35,7 @@ Một phép ẩn dụ duy nhất nếu cần; ẩn dụ phải tự hiểu, khô
 Nhịp: vấn đề nhanh, cách làm chậm từng bước, kết quả giữ khung cuối ≥2s.
 
 ## 2. Cảnh (kind đóng) và ngân sách chữ
-`title|bullets|kpi|chart|process|comparison|sim3d|dashboard|conclusion`, 6–7 cảnh.
+`title|bullets|kpi|chart|process|comparison|sim3d|dashboard|unet|conclusion`, 6–7 cảnh.
 headline ≤70 ký tự là câu kết luận; sub ≤110; bullet ≤64 (≤4); step ≤34 (≤5);
 kpi ≤3 số; chart ≤6 cột, đúng 1 cột nổi bật, nhãn trực tiếp trên cột.
 Một cảnh một ý. Thứ tự hiện dần theo thứ bậc: tiêu đề → vật chứng → nhãn;
@@ -49,6 +49,14 @@ Màu là ngữ nghĩa cố định (accent = chính/đạt, đỏ = lỗi), khô
 Dùng khi chủ đề sản xuất/kiểm tra/máy móc; tối đa 2 cảnh, không lặp template.
 Đặt sim3d ở đoạn "cách hoạt động", sau cảnh nêu vấn đề. Không mô tả chuyển động
 bằng chữ dài — tham số đã nói thay.
+
+## 3b. Kiến trúc U-Net (unet)
+Chủ đề U-Net/phân đoạn ảnh: dùng cảnh `unet`, params
+`{phase:full|encode|bottleneck|decode|output, levels:3-5, label}`.
+Chia 4 cảnh theo pha: encode (cuộn 3×3 + max-pool, nhỏ dần sâu dần) →
+bottleneck (nén ngữ cảnh) → decode (upsampling + skip connection/concat) →
+output (cuộn 1×1 ra mặt nạ từng pixel). App tự vẽ sơ đồ chữ U, kernel quét,
+nét skip chạy và mặt nạ hiện dần; model không mô tả tọa độ.
 
 ## 4. Dashboard realtime (dashboard)
 Cảnh bảng điều khiển sống: KPI nhảy số, sparkline chạy, đèn trạng thái, cảnh báo.
