@@ -39,13 +39,15 @@
 | **Quản trị & Tối ưu AI** | **5 Skill `.md` v2026.5** định hướng Qwen 3.8 Flash, Brief tối cao, chấm từng slide 0 token + tự sửa JSON Patch 1 vòng, **Chat AI**, **Nhật ký AI** |
 | **Lưu trữ & Riêng tư** | Local-first (0 telemetry), SQLite (`studio.db`) + JSON project, Zero-Copy ingest, nạp `.zip` trong RAM, lưu key ngoài repo (`chmod 600`) |
 
-### Giao diện ứng dụng & Công cụ tích hợp (ảnh chụp thật trong `docs/images/`)
+### Giao diện ứng dụng & Công cụ tích hợp (toàn bộ 27 ảnh chụp lại từ bản mới nhất `225190c`)
+
+> Toàn bộ ảnh giao diện desktop (`PySide6/QML`), sơ đồ AutoShape, đối chiếu WYSIWYG (Scene ↔ PPTX render qua LibreOffice), bảng 6 khổ slide và tiến trình Live View realtime trong README này đều được chụp mới trực tiếp từ mã nguồn hiện tại (`225190c`), thể hiện đồng nhất định dạng xuất mặc định `ZIP (PPTX)`, bảng gán **Kỹ năng `v2026.5`**, ngân sách `1.000.000` token và bộ 6 theme / AutoShape PowerPoint native mới nhất.
 
 | Giao diện chính: Live View + Sửa khối trực tiếp + Bảng Lớp/Khối + Xuất ZIP mặc định | Bộ 10 slide mẫu Template-first (`Editorial Điều Hành` — dữ kiện mẫu minh họa) |
 | :---: | :---: |
 | ![Scene Editor & Layer Panel](docs/images/scene-editor-layer-panel.png) | ![Template-First Mature Deck](docs/images/template-first-deck-mau.png) |
 
-| Thư viện 6 Theme Hệ Thiết Kế & Danh mục bố cục | Tạo Theme tùy chỉnh từ PPTX (trích xuất 0 token offline + kiểm tra WCAG AA) |
+| Thư viện 6 Theme Hệ Thiết Kế & Danh mục bố cục | Tạo Theme tùy chỉnh từ PPTX (trích xuất 0 token offline + WCAG AA `12.4:1` + font Windows) |
 | :---: | :---: |
 | ![Themes Grid](docs/images/app-themes-grid.png) | ![Custom Theme from PPTX](docs/images/app-custom-theme-pptx-dark.png) |
 
@@ -53,7 +55,7 @@
 | :---: | :---: |
 | ![AI Activity Log](docs/images/app-ai-log-running.png) | ![Chat AI Panel](docs/images/app-chat-ai.png) |
 
-| Đối chiếu 6 khổ slide (`16:9`, `4:3`, `16:10`, `A4 ngang`, `A4 dọc`, `Tùy chỉnh`) — giữ nguyên tỉ lệ, không hoán đổi khổ |
+| Đối chiếu 6 khổ slide (`16:9`, `4:3`, `16:10`, `A4 ngang`, `A4 dọc` & `Tùy chỉnh` bố cục dọc tự nhiên — không hoán đổi khổ) |
 | :---: |
 | ![6 Slide Sizes Contact Sheet](docs/images/live-size-contact-sheet.png) |
 
@@ -95,11 +97,9 @@ Mỗi chế độ có thanh điều khiển riêng, nhãn nút chạy riêng, b�
 - **Tuyệt đối không copy tệp gốc vào ổ C / thư mục dữ liệu app**: Nhiều máy công ty chặn ghi đuôi `.pptx/.xlsx/.docx/.csv` (lỗi DLP `OSError: [Errno 22]`). Ứng dụng đọc trực tiếp tại chỗ từ đường dẫn người dùng chọn (hỗ trợ tiếng Việt, khoảng trắng, `file://` QUrl và đường dẫn mạng UNC Windows) và chỉ lưu metadata + SHA-256 + văn bản trích xuất dạng `.json`/SQLite.
 - **Nạp gói `.zip` trong bộ nhớ (`zipfile` + `io.BytesIO`)**: Kéo thả hoặc chọn `.zip` ở mọi điểm nạp (Cột trái, Tạo từ file, Sửa slide, Dịch tài liệu, Tạo theme từ PPTX). Tự tách tệp con hợp lệ, bỏ `__MACOSX`/`.DS_Store`, chống **path traversal** (`../`) và **zip bomb** (giới hạn tối đa 60 tệp/ZIP, 50 MB nén, 100 MB giải nén, tỉ lệ nén ≤ 100:1).
 
-| Nạp gói `.zip` đa định dạng trực tiếp trong RAM (0 copy file gốc ra đĩa) |
+| Nạp gói `.zip` đa định dạng trực tiếp trong RAM (0 copy file gốc ra đĩa, xuất mặc định `ZIP (PPTX)`) |
 | :---: |
 | ![ZIP Ingest](docs/images/app-zip-ingest.png) |
-
-> *Ghi chú ảnh chụp*: Các ảnh minh họa 4 chế độ và nạp `.zip` ở trên được chụp từ phiên bản UI trước khi chuyển định dạng xuất mặc định sang `ZIP (PPTX)`; ở bản `225190c` hiện tại, ô định dạng xuất mặc định là `ZIP (PPTX)` (như thấy ở ảnh mục 1 và mục 6).
 
 ---
 
@@ -120,7 +120,7 @@ Trước đây Live View chỉ hiện sau khi AI trả xong toàn bộ JSON. Hi�
 - **Sửa khối trực tiếp trên Live View**: Bấm **Sửa khối** để chọn, kéo di chuyển, đổi cỡ, sửa chữ trực tiếp, thêm chữ/hình/tròn/biểu tượng/đường, đổi màu, nâng/hạ lớp trong bảng **Lớp / Khối** và hoàn tác Undo/Redo.
 - **Hiệu ứng tiết chế**: Hỗ trợ chuyển slide (`fade`, `push`, `wipe`, `morph`) và hiệu ứng xuất hiện (`fade`, `fly_in`, `wipe`, `zoom`) có thể bật/tắt (`animation.enabled`); Live View hiển thị rõ nhãn hiệu ứng sẽ chạy khi xuất PPTX.
 
-| Đối chiếu 1 Scene duy nhất — Live View QML (`kpi`) | File `.pptx` xuất ra render lại (`kpi`) |
+| Đối chiếu 1 Scene duy nhất — Scene Live View (`kpi`) | File `.pptx` xuất ra render lại bằng LibreOffice (`kpi`) |
 | :---: | :---: |
 | ![WYSIWYG KPI Live](docs/images/wysiwyg-kpi-live.png) | ![WYSIWYG KPI PPTX](docs/images/wysiwyg-kpi-pptx.png) |
 
@@ -190,7 +190,7 @@ Mỗi skill (~151–156 dòng) được viết theo cấu trúc **trình biên d
    - **Chống làm tệ hơn (`candidate_is_better`)**: Chỉ nhận bản sửa nếu điểm tất định tăng rõ rệt (`≥ +5` điểm) và không phát sinh lỗi cứng mới.
 4. **Kiểm soát ngân sách & Tối ưu token**: Hỗ trợ 3 chế độ **Tiết kiệm / Cân bằng / Chất lượng** (mặc định **Cân bằng**: gộp Planner+Analyst để giảm số lượt gọi; **Chất lượng** giữ đủ 5 bước), hỗ trợ `cheap_model` tùy chọn, ngân sách mặc định 1.000.000 token và giới hạn đầu ra theo từng artifact.
 
-| Trình quản lý Kỹ năng `.md` chuẩn Agent Skills (tích hợp trong Cài đặt) |
+| Trình quản lý Kỹ năng `.md` bản `2026.5` (Qwen 3.8 Flash) & gán kỹ năng theo bước |
 | :---: |
 | ![Skills Manager](docs/images/app-settings-skills.png) |
 
@@ -321,7 +321,7 @@ Mở **Cài đặt → API**:
    - `context_window` (mặc định `250000`) chỉ dùng tính ngân sách cục bộ, không gửi trường lạ lên API; `reasoning_effort` (`low`/`medium`/`high`, mặc định `medium`) tự động bỏ và thử lại 1 lần nếu provider không hỗ trợ.
    - Bảng chẩn đoán lỗi hiển thị mã HTTP, URL thực gọi, phản hồi server đã scrub, đường đi mạng (trực tiếp / proxy đã che mật khẩu) và nút **Sao chép chẩn đoán** an toàn.
 
-| Cài đặt API — Gateway nội bộ, Proxy hệ thống/NO_PROXY, CA nội bộ, Reasoning Effort & Chẩn đoán |
+| Cài đặt API — Gateway nội bộ (`Tùy chỉnh`), Context 250k, Reasoning Effort, Proxy hệ thống / `NO_PROXY` & Chứng chỉ CA |
 | :---: |
 | ![API Settings Gateway Proxy CA](docs/images/app-api-settings.png) |
 
