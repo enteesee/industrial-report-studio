@@ -78,7 +78,8 @@ Rectangle {
                     { id: "edit_pptx", label: "Sửa slide", icon: "edit", tip: "Mở PPTX/ZIP gốc, chọn slide đích và duyệt Diff" },
                     { id: "create_from_files", label: "Tạo từ file", icon: "file", tip: "Tạo báo cáo bám dữ kiện từ Excel, Word, PDF, Code, ZIP" },
                     { id: "create_from_text", label: "Tạo từ mô tả", icon: "chat", tip: "Dựng báo cáo từ mục tiêu & ý tưởng (gắn thẻ [GIẢ ĐỊNH])" },
-                    { id: "translate_pptx", label: "Dịch tài liệu", icon: "translate", tip: "Dịch PPTX/ZIP giữ layout, số liệu & mã thiết bị" }
+                    { id: "translate_pptx", label: "Dịch tài liệu", icon: "translate", tip: "Dịch PPTX/ZIP giữ layout, số liệu & mã thiết bị" },
+                    { id: "create_video", label: "Video 3D 30s", icon: "play", tip: "Video kỹ thuật 30s: mô phỏng 3D dây chuyền/camera AI Vision, dashboard realtime" }
                 ]
                 Rectangle {
                     Layout.fillWidth: true

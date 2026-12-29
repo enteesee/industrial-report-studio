@@ -41,6 +41,7 @@ ApplicationWindow {
         if (modeId === "edit_pptx") return "Sửa slide"
         if (modeId === "create_from_files") return "Tạo từ file"
         if (modeId === "translate_pptx") return "Dịch PPTX"
+        if (modeId === "create_video") return "Tạo video"
         return "Tạo slide"
     }
 
@@ -48,6 +49,7 @@ ApplicationWindow {
         if (modeId === "edit_pptx") return "Yêu cầu sửa slide..."
         if (modeId === "create_from_files") return "Yêu cầu bổ sung..."
         if (modeId === "translate_pptx") return "Ghi chú dịch..."
+        if (modeId === "create_video") return "Mô tả video kỹ thuật 30 giây..."
         return "Mô tả ý tưởng báo cáo..."
     }
 
@@ -88,6 +90,14 @@ ApplicationWindow {
         fileMode: FileDialog.OpenFile
         nameFilters: studio.pptxOrZipFileFilters
         onAccepted: studio.loadExistingPptx(selectedFile)
+    }
+
+    FileDialog {
+        id: inspectImageDialog
+        title: "Chọn ảnh kiểm tra lỗi (sàng lọc local)"
+        fileMode: FileDialog.OpenFile
+        nameFilters: ["Ảnh (*.png *.jpg *.jpeg *.bmp *.webp)"]
+        onAccepted: studio.inspectImageFile(selectedFile)
     }
 
     FolderDialog {
@@ -678,6 +688,33 @@ ApplicationWindow {
                             StudioHelpTip {
                                 title: "Tạo từ mô tả"
                                 text: "Không bắt buộc file (file bên cột trái chỉ tham chiếu bổ sung). Số liệu ước tính sẽ gắn thẻ [GIẢ ĐỊNH]."
+                            }
+                        }
+
+                        // ---------- CHẾ ĐỘ 5: VIDEO KỸ THUẬT 3D (create_video) ----------
+                        RowLayout {
+                            visible: studio.reportMode === "create_video"
+                            Layout.fillWidth: true
+                            spacing: 6
+                            StudioButton {
+                                text: "Game huấn luyện"
+                                iconName: "play"
+                                variant: "secondary"
+                                implicitHeight: 28; fontSize: 11; iconSize: 12; horizontalPadding: 9
+                                tooltipText: "Xuất game câu hỏi HTML offline từ mô tả + tham chiếu"
+                                onClicked: studio.exportTrainingGame(freePromptInput.text)
+                            }
+                            StudioButton {
+                                text: "Kiểm tra lỗi bằng ảnh"
+                                iconName: "image"
+                                variant: "secondary"
+                                implicitHeight: 28; fontSize: 11; iconSize: 12; horizontalPadding: 9
+                                tooltipText: "Sàng lọc vùng nghi ngờ local, xuất ảnh chú thích (cần người xác nhận)"
+                                onClicked: inspectImageDialog.open()
+                            }
+                            StudioHelpTip {
+                                title: "Video kỹ thuật 3D"
+                                text: "Mô tả ở ô prompt bên dưới, tham chiếu tùy chọn. AI chỉ viết JSON cảnh (ít token), app render mô phỏng 3D dây chuyền/camera AI Vision/máy móc + dashboard realtime thành MP4 30 giây."
                             }
                         }
 

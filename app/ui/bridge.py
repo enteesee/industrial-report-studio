@@ -146,8 +146,10 @@ from app.ui.workers import (
     ExportWorker,
     IngestWorker,
     PipelineWorker,
+    QuizWorker,
     StyleReferenceWorker,
     TranslateWorker,
+    VideoWorker,
 )
 
 UI_PALETTES: dict[str, dict[str, str]] = {
@@ -323,6 +325,19 @@ MODE_SPECS: dict[str, dict[str, Any]] = {
         "requires_pptx": True,
         "requires_files": False,
     },
+    "create_video": {
+        "id": "create_video",
+        "title": "Video kỹ thuật 3D",
+        "badge": "VIDEO 30s",
+        "short_desc": "Video 30 giây từ mô tả (+ tham chiếu tùy chọn): mô phỏng 3D dây chuyền/camera AI Vision/máy móc, dashboard realtime. AI chỉ viết JSON cảnh, app render local.",
+        "steps_hint": "1. Mô tả video · 2. Tham chiếu tùy chọn · 3. Tạo video MP4",
+        "run_label": "Tạo video 30s",
+        "prompt_placeholder": "Mô tả video — vd: camera AI Vision kiểm tra lỗi trên dây chuyền, giảm tỉ lệ lỗi...",
+        "sources_title": "THAM CHIẾU (TÙY CHỌN)",
+        "sources_empty_text": "Không bắt buộc — thêm tài liệu/số liệu/ảnh nếu muốn bám dữ kiện",
+        "requires_pptx": False,
+        "requires_files": False,
+    },
 }
 
 
@@ -372,6 +387,8 @@ class StudioBridge(QObject):
         # Trạng thái worker
         self._pipeline_worker: Optional[PipelineWorker] = None
         self._translate_worker: Optional[TranslateWorker] = None
+        self._video_worker: Optional[VideoWorker] = None
+        self._quiz_worker: Optional[QuizWorker] = None
         self._style_worker: Optional[StyleReferenceWorker] = None
         self._api_worker: Optional[ApiActionWorker] = None
         self._chat_worker: Optional[ChatWorker] = None
@@ -854,6 +871,14 @@ class StudioBridge(QObject):
                 if not missing
                 else missing[0]
             )
+        elif mode == "create_video":
+            has_brief = any(str(x or "").strip() for x in (
+                meta.get("objective"), meta.get("title"), meta.get("user_prompt"),
+                self._project.get("free_text"))) or bool(enabled_refs)
+            if not has_brief:
+                missing.append("Chưa mô tả video (tham chiếu không bắt buộc).")
+            ready_summary = (f"Sẵn sàng tạo video 30s · {len(enabled_refs)} tham chiếu"
+                             if not missing else missing[0])
         elif mode == "translate_pptx":
             if not has_pptx:
                 missing.append(pptx_err or "Chưa nạp file PPTX gốc (hoặc file .zip chứa 1 PPTX) để dịch.")
@@ -2045,10 +2070,104 @@ class StudioBridge(QObject):
         if self._is_running or self._is_stopping:
             return
         self.setUserPrompt(prompt_text)
-        if self.reportMode == "translate_pptx":
+        if self.reportMode == "create_video":
+            self.startVideo()
+        elif self.reportMode == "translate_pptx":
             self.startTranslation()
         else:
             self.startPipeline(False, False)
+
+    @Slot()
+    def startVideo(self) -> None:
+        """Tạo video kỹ thuật 30s từ prompt + tham chiếu tùy chọn, render local."""
+        if self._is_running or self._is_stopping:
+            return
+        validation = self.validateCurrentMode()
+        if not validation.get("valid"):
+            msg = str(validation.get("message") or "Chưa mô tả video.")
+            self._set_status(msg)
+            self.toastEmitted.emit("warn", msg)
+            return
+        self._is_running = True
+        self._is_stopping = False
+        self.runStateChanged.emit()
+        self._set_status("Đang tạo video kỹ thuật 30 giây…")
+        self._video_worker = VideoWorker({
+            "client": self._build_ai_client(), "model": self._config.model,
+            "prompt": self.userPrompt,
+            "references": list(self._project.get("references") or []),
+        }, parent=self)
+        self._video_worker.progress.connect(self._set_status)
+        self._video_worker.finishedOk.connect(self._on_video_finished)
+        self._video_worker.failed.connect(self._on_video_failed)
+        self._video_worker.start()
+
+    def _on_video_finished(self, result_json: str) -> None:
+        self._is_running = False
+        self._is_stopping = False
+        self.runStateChanged.emit()
+        try:
+            res = json.loads(result_json)
+        except ValueError:
+            res = {}
+        msg = f"Video xong ({res.get('format', '')}): {res.get('path', '')}"
+        self._set_status(msg)
+        self.toastEmitted.emit("ok", msg)
+
+    def _on_video_failed(self, message: str) -> None:
+        self._is_running = False
+        self._is_stopping = False
+        self.runStateChanged.emit()
+        self._set_status(f"Tạo video thất bại: {message}")
+        self.toastEmitted.emit("error", f"Tạo video thất bại: {message}")
+
+    @Slot(str)
+    def exportTrainingGame(self, prompt_text: str) -> None:
+        """Xuất game huấn luyện HTML offline từ prompt + tham chiếu đã nạp."""
+        if self._quiz_worker and self._quiz_worker.isRunning():
+            return
+        self._set_status("Đang tạo game huấn luyện…")
+        self._quiz_worker = QuizWorker({
+            "client": self._build_ai_client(), "model": self._config.model,
+            "prompt": prompt_text or self.userPrompt,
+            "references": list(self._project.get("references") or []),
+        }, parent=self)
+        self._quiz_worker.finishedOk.connect(self._on_quiz_finished)
+        self._quiz_worker.failed.connect(
+            lambda m: self.toastEmitted.emit("error", f"Tạo game thất bại: {m}"))
+        self._quiz_worker.start()
+
+    def _on_quiz_finished(self, result_json: str) -> None:
+        try:
+            res = json.loads(result_json)
+        except ValueError:
+            res = {}
+        msg = f"Game huấn luyện xong ({res.get('questions', 0)} câu): {res.get('path', '')}"
+        self._set_status(msg)
+        self.toastEmitted.emit("ok", msg)
+
+    @Slot(str, result=str)
+    def inspectImageFile(self, path_text: str) -> str:
+        """Sàng lọc lỗi bằng ảnh local; lưu ảnh chú thích, trả JSON báo cáo (không phán quyết)."""
+        from app.config import get_config_dir
+        from app.industrial_tools import inspect_image_file
+        from app.ingest import normalize_local_path
+
+        try:
+            path = Path(normalize_local_path(path_text))
+            report = inspect_image_file(path)
+            out_dir = get_config_dir() / "inspections"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            out = out_dir / f"{path.stem}-annotated.png"
+            out.write_bytes(report.pop("annotated_png"))
+            report["annotated_path"] = str(out)
+            msg = f"Kiểm tra ảnh: {report['verdict']} Ảnh chú thích: {out}"
+            self._set_status(msg)
+            self.toastEmitted.emit("ok" if not report["suspects"] else "warn", msg)
+            return json.dumps(report, ensure_ascii=False)
+        except Exception as exc:  # noqa: BLE001
+            self.toastEmitted.emit("error", f"Kiểm tra ảnh thất bại: {exc}")
+            return json.dumps({"error": str(exc)}, ensure_ascii=False)
 
     @Slot(str, str, str, str, float, int)
     def saveApiConfigEx(
@@ -3735,6 +3854,12 @@ class StudioBridge(QObject):
             stopped_any = True
         if self._translate_worker and self._translate_worker.isRunning():
             self._translate_worker.request_stop()
+            stopped_any = True
+        if self._video_worker and self._video_worker.isRunning():
+            self._video_worker.request_stop()
+            stopped_any = True
+        if self._quiz_worker and self._quiz_worker.isRunning():
+            self._quiz_worker.request_stop()
             stopped_any = True
         if stopped_any or self._is_running:
             self._is_stopping = True

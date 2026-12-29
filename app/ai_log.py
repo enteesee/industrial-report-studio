@@ -23,6 +23,7 @@ FEATURE_LABELS: dict[str, str] = {
     "custom_theme": "Theme",
     "chat": "Chat",
     "connection": "Kết nối",
+    "create_video": "Video",
 }
 
 VALID_STATUSES = ("running", "ok", "retry", "error", "cancelled")

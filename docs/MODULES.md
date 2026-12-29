@@ -35,3 +35,13 @@ không biết tên model hay nội dung skill cụ thể.
 - Chưa test end-to-end Qwen nội bộ / PowerPoint Windows thật.
 - `graphics.py`/`pptx_export.py`/`ai_client.py` còn lớn; tách tiếp khi có nhu cầu thật,
   không tách chỉ để đẹp số dòng.
+
+## Video 3D / dashboard / game / kiểm tra ảnh
+
+- `app/video_studio.py`: storyboard JSON (Qwen 1 lượt, ít token) → renderer
+  Pillow tất định; cảnh sim3d conveyor/camera/machine, dashboard realtime;
+  MP4 qua ffmpeg (tùy chọn imageio-ffmpeg), fallback GIF. Không Remotion
+  (license công ty >3 người + Node/Chromium).
+- `app/industrial_tools.py`: game huấn luyện HTML offline, sàng lọc lỗi bằng
+  ảnh local (thống kê lưới, khoanh vùng nghi ngờ), trạng thái dashboard.
+- `skills/06-video-3d-dashboard-game.md`: skill định hướng Qwen cho cả bộ.

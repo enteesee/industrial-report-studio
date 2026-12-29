@@ -2,7 +2,7 @@
 
 Ứng dụng desktop chạy cục bộ (**Python 3.11+ · PySide6 / Qt Quick QML**) để lập mới, sửa có phạm vi, dịch và áp phong cách báo cáo công nghiệp, kỹ thuật, AI Vision và phần mềm/mã nguồn bằng agent AI qua API OpenAI-compatible (định hướng mặc định cho **Qwen 3.8 Flash** — `qwen3.8-flash`).
 
-> **Hiện trạng mã nguồn (commit `225190c`)**: Kiến trúc **Template-first Scene Compiler** một nguồn dựng duy nhất (Live View QML ↔ PPTX native), **4 chế độ làm việc**, **6 theme hệ thiết kế**, **22 layout/archetype**, **31 loại sơ đồ ghép từ 23 AutoShape PowerPoint native**, **Live View realtime từng slide/khối**, **bộ 5 skill Qwen 3.8 Flash bản `2026.5`**, **xuất ZIP thuần RAM mặc định**, **chỉ dùng 8 font cơ bản Windows (không nhúng font)** và hỗ trợ đầy đủ **Gateway nội bộ / Proxy / Root CA**.
+> **Hiện trạng mã nguồn (commit `225190c`)**: Kiến trúc **Template-first Scene Compiler** một nguồn dựng duy nhất (Live View QML ↔ PPTX native), **5 chế độ làm việc (thêm Video kỹ thuật 3D 30s)**, **6 theme hệ thiết kế**, **22 layout/archetype**, **31 loại sơ đồ ghép từ 23 AutoShape PowerPoint native**, **Live View realtime từng slide/khối**, **bộ 6 skill Qwen 3.8 Flash bản `2026.5`**, **xuất ZIP thuần RAM mặc định**, **chỉ dùng 8 font cơ bản Windows (không nhúng font)** và hỗ trợ đầy đủ **Gateway nội bộ / Proxy / Root CA**.
 >
 > **Lưu ý quan trọng về kiểm thử**: Xem mục [9. Giới hạn thực tế hiện tại](#9-giới-hạn-thực-tế-hiện-tại) — dự án **chưa được kiểm thử trực tiếp trên Qwen / Gateway nội bộ thật và chưa mở kiểm chứng trực tiếp trên Microsoft PowerPoint Windows**.
 
@@ -60,6 +60,25 @@
 | ![6 Slide Sizes Contact Sheet](docs/images/live-size-contact-sheet.png) |
 
 ---
+
+### Video kỹ thuật 3D, dashboard, game huấn luyện, kiểm tra ảnh
+
+Chế độ **Video 3D 30s**: mô tả prompt (+ tham chiếu tùy chọn) → AI viết **một JSON
+storyboard** (ít token, enum đóng, ngân sách chữ cứng) → app render local video
+30 giây 1280×720: mô phỏng 3D isometric **dây chuyền / camera AI Vision quét
+PASS-FAIL / máy móc + tay robot**, **dashboard realtime** (KPI sống, sparkline,
+cảnh báo), KPI đếm số, biểu đồ cột, quy trình, so sánh. Chưa cấu hình API vẫn
+dựng storyboard offline 0 token. Xuất MP4 H.264 khi máy có `ffmpeg` (hoặc
+`pip install imageio-ffmpeg`); không có thì GIF dự phòng + poster + storyboard JSON.
+Không dùng Remotion: license trả phí cho công ty trên 3 người và cần Node/Chromium,
+không hợp máy công ty Python/offline — renderer Pillow tất định theo thời gian.
+Kèm theo trong cùng chế độ: **Game huấn luyện** xuất HTML offline tự chứa
+(AI sinh câu hỏi JSON hoặc bộ câu dự phòng) và **Kiểm tra lỗi bằng ảnh** sàng lọc
+local khoanh vùng nghi ngờ + ảnh chú thích (không thay thế phán quyết chất lượng,
+cần người xác nhận). Skill định hướng: `skills/06-video-3d-dashboard-game.md`.
+
+![Cảnh mô phỏng 3D camera AI Vision](docs/images/video-3d-camera-mau.png)
+
 
 ## 2. 4 Chế độ làm việc & Nạp `.zip` Zero-Copy
 

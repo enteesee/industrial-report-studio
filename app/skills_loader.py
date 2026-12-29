@@ -24,6 +24,7 @@ STEP_TO_SKILL_PREFIX = {
     "writer": "03-",
     "designer": "04-",
     "qa": "05-",
+    "video": "06-",
 }
 
 # 5 khe chọn kỹ năng gọn theo loại slide / chức năng trong UI
@@ -75,6 +76,14 @@ SKILL_SLOTS: tuple[dict[str, Any], ...] = (
         "hint": "Áp dụng khi dựng JSON Slide IR & bố cục trực quan cho mọi slide",
     },
     {
+        "key": "video",
+        "label": "Video 3D / Dashboard / Game",
+        "short_label": "Video",
+        "slide_types": ("video",),
+        "default_skill_id": "06-video-3d-dashboard-game",
+        "hint": "Storyboard video kỹ thuật, mô phỏng 3D, dashboard, game huấn luyện",
+    },
+    {
         "key": "qa",
         "label": "Kiểm định QC",
         "short_label": "QC",
@@ -94,10 +103,11 @@ SKILL_SHORT_LABELS: dict[str, str] = {
     "03-industrial-report-writing": "03 · Biên tập Điều hành & Kỹ thuật",
     "04-presentation-design": "04 · Thiết kế Slide IR & Bố cục",
     "05-qc-review": "05 · Kiểm định QC & Rubric",
+    "06-video-3d-dashboard-game": "06 · Video 3D & Dashboard",
 }
 
-ALL_SKILL_STEPS = ("planner", "analyst", "writer", "designer", "qa", "translate", "style", "all")
-ALL_SKILL_MODES = ("create_from_text", "create_from_files", "edit_pptx", "translate_pptx", "all")
+ALL_SKILL_STEPS = ("planner", "analyst", "writer", "designer", "qa", "translate", "style", "video", "all")
+ALL_SKILL_MODES = ("create_from_text", "create_from_files", "edit_pptx", "translate_pptx", "create_video", "all")
 
 
 def get_user_skills_dir(user_skills_dir: Optional[Path] = None) -> Path:

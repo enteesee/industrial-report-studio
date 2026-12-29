@@ -701,3 +701,111 @@ class ExportWorker(QThread):
             self.finishedOk.emit(json.dumps(res, ensure_ascii=False))
         except Exception as exc:
             self.failed.emit(f"Xuất file thất bại: {exc}")
+
+
+class VideoWorker(QThread):
+    """Tạo video 30s: 1 lượt model lấy JSON cảnh (hoặc offline), render local MP4/GIF."""
+
+    progress = Signal(str)
+    finishedOk = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, params: dict[str, Any], parent: Optional[Any] = None) -> None:
+        super().__init__(parent)
+        self._params = params
+        self._cancel = threading.Event()
+
+    def request_stop(self) -> None:
+        self._cancel.set()
+
+    def run(self) -> None:
+        import re as _re
+        from datetime import datetime as _dt
+
+        from app.config import get_config_dir
+        from app.video_studio import (
+            VideoRenderError, fallback_storyboard, find_ffmpeg, generate_storyboard,
+            render_gif, render_poster, render_video,
+        )
+
+        try:
+            prompt = str(self._params.get("prompt") or "")
+            refs = list(self._params.get("references") or [])
+            client = self._params.get("client")
+            model = str(self._params.get("model") or "")
+            usage: dict[str, Any] = {}
+            if client is not None and getattr(client, "api_key", "") and model:
+                self.progress.emit("AI viết storyboard JSON (1 lượt, ít token)…")
+                board, usage = asyncio.run(generate_storyboard(
+                    client, model, prompt, refs, cancel_event=self._cancel))
+            else:
+                self.progress.emit("Chưa cấu hình API — dựng storyboard offline (0 token)…")
+                from app.video_studio import reference_text_from_references
+                board = fallback_storyboard(prompt, reference_text_from_references(refs))
+            slug = _re.sub(r"[^a-z0-9]+", "-", board["title"].lower()).strip("-")[:40] or "video"
+            stamp = _dt.now().strftime("%Y%m%d-%H%M%S")
+            out_dir = get_config_dir() / "videos"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            base = out_dir / f"{stamp}-{slug}"
+            (base.with_suffix(".storyboard.json")).write_text(
+                json.dumps(board, ensure_ascii=False, indent=2), encoding="utf-8")
+            render_poster(board, base.with_suffix(".poster.png"))
+
+            def _cb(done: int, total: int) -> None:
+                self.progress.emit(f"Đang render video… {done * 100 // max(1, total)}%")
+
+            if find_ffmpeg():
+                out = render_video(board, base.with_suffix(".mp4"),
+                                   progress_cb=_cb, cancel_event=self._cancel)
+                fmt = "MP4"
+            else:
+                self.progress.emit("Máy chưa có ffmpeg — xuất GIF dự phòng…")
+                out = render_gif(board, base.with_suffix(".gif"),
+                                 progress_cb=_cb, cancel_event=self._cancel)
+                fmt = "GIF (chưa có ffmpeg)"
+            self.finishedOk.emit(json.dumps(
+                {"path": str(out), "format": fmt, "title": board["title"],
+                 "scenes": len(board["scenes"]), "usage": usage}, ensure_ascii=False))
+        except Exception as exc:  # noqa: BLE001 - báo lỗi thật cho UI
+            self.failed.emit(str(exc))
+
+
+class QuizWorker(QThread):
+    """Game huấn luyện HTML offline: AI sinh câu hỏi JSON hoặc bộ câu dự phòng."""
+
+    finishedOk = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, params: dict[str, Any], parent: Optional[Any] = None) -> None:
+        super().__init__(parent)
+        self._params = params
+        self._cancel = threading.Event()
+
+    def request_stop(self) -> None:
+        self._cancel.set()
+
+    def run(self) -> None:
+        from datetime import datetime as _dt
+
+        from app.config import get_config_dir
+        from app.industrial_tools import build_training_game_html, fallback_quiz, generate_quiz
+
+        try:
+            prompt = str(self._params.get("prompt") or "")
+            client = self._params.get("client")
+            model = str(self._params.get("model") or "")
+            if client is not None and getattr(client, "api_key", "") and model:
+                quiz = asyncio.run(generate_quiz(
+                    client, model, prompt, list(self._params.get("references") or []),
+                    cancel_event=self._cancel))
+            else:
+                quiz = fallback_quiz(prompt)
+            out_dir = get_config_dir() / "games"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            out = out_dir / f"game-{_dt.now().strftime('%Y%m%d-%H%M%S')}.html"
+            out.write_text(build_training_game_html(quiz), encoding="utf-8")
+            self.finishedOk.emit(json.dumps(
+                {"path": str(out), "title": quiz["title"],
+                 "questions": len(quiz["questions"])}, ensure_ascii=False))
+        except Exception as exc:  # noqa: BLE001
+            self.failed.emit(str(exc))
