@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Cột trái 2026: 4 Chế độ với vạch nhấn tinh tế + Nguồn tham chiếu giàu ngữ cảnh + thanh tiện ích đáy
+// Cột trái gọn sạch: 4 Chế độ + Công cụ + Nguồn (hướng dẫn chuyển vào tooltip / nút ?)
 Rectangle {
     id: dock
     objectName: "leftDock"
@@ -44,36 +44,45 @@ Rectangle {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.leftMargin: 11; anchors.rightMargin: 11
+        anchors.leftMargin: 10; anchors.rightMargin: 10
         anchors.topMargin: 12; anchors.bottomMargin: 10
-        spacing: 9
+        spacing: 8
 
-        // ==================== CHẾ ĐỘ (4 CHẾ ĐỘ NGANG HÀNG) ====================
+        // ==================== CHẾ ĐỘ (4 CHẾ ĐỘ — KHÔNG CHIP CHỮ THỪA) ====================
         ColumnLayout {
             Layout.fillWidth: true
             spacing: 2
 
-            Text {
-                text: "CHẾ ĐỘ LÀM VIỆC"
-                color: studio.palette.textMuted
-                font.family: studio.sansFont
-                font.pixelSize: 10
-                font.weight: Font.DemiBold
-                font.letterSpacing: 0.9
-                Layout.leftMargin: 6
-                Layout.bottomMargin: 3
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: 6; Layout.rightMargin: 2
+                Layout.bottomMargin: 2
+                Text {
+                    Layout.fillWidth: true
+                    text: "CHẾ ĐỘ"
+                    color: studio.palette.textMuted
+                    font.family: studio.sansFont
+                    font.pixelSize: 10
+                    font.weight: Font.DemiBold
+                    font.letterSpacing: 0.9
+                }
+                StudioHelpTip {
+                    title: studio.modeMeta.title || "Chế độ làm việc"
+                    text: (studio.modeMeta.short_desc || "") + (studio.modeMeta.steps_hint ? ("\n" + studio.modeMeta.steps_hint) : "")
+                    iconSize: 12
+                }
             }
 
             Repeater {
                 model: [
-                    { id: "edit_pptx", label: "Sửa slide", badge: "PATCH", icon: "edit" },
-                    { id: "create_from_files", label: "Tạo từ file", badge: "DATA", icon: "file" },
-                    { id: "create_from_text", label: "Tạo từ mô tả", badge: "IDEA", icon: "chat" },
-                    { id: "translate_pptx", label: "Dịch tài liệu", badge: "LANG", icon: "translate" }
+                    { id: "edit_pptx", label: "Sửa slide", icon: "edit", tip: "Mở PPTX/ZIP gốc, chọn slide đích và duyệt Diff" },
+                    { id: "create_from_files", label: "Tạo từ file", icon: "file", tip: "Tạo báo cáo bám dữ kiện từ Excel, Word, PDF, Code, ZIP" },
+                    { id: "create_from_text", label: "Tạo từ mô tả", icon: "chat", tip: "Dựng báo cáo từ mục tiêu & ý tưởng (gắn thẻ [GIẢ ĐỊNH])" },
+                    { id: "translate_pptx", label: "Dịch tài liệu", icon: "translate", tip: "Dịch PPTX/ZIP giữ layout, số liệu & mã thiết bị" }
                 ]
                 Rectangle {
                     Layout.fillWidth: true
-                    height: 34
+                    height: 32
                     radius: DesignTokens.rMd
                     property bool active: dock.activeView === "studio" && studio.reportMode === modelData.id
                     color: active
@@ -84,7 +93,6 @@ Rectangle {
 
                     Behavior on color { ColorAnimation { duration: DesignTokens.animFast } }
 
-                    // Vạch nhấn dọc mảnh bên trái (Linear-style active nav indicator)
                     Rectangle {
                         visible: parent.active
                         width: 3
@@ -115,13 +123,6 @@ Rectangle {
                             font.weight: parent.parent.active ? Font.DemiBold : Font.Normal
                             elide: Text.ElideRight
                         }
-                        Text {
-                            text: modelData.badge
-                            color: parent.parent.active ? studio.palette.selectedAccent : studio.palette.textMuted
-                            font.family: studio.monoFont
-                            font.pixelSize: 9
-                            font.weight: parent.parent.active ? Font.Bold : Font.Medium
-                        }
                     }
 
                     MouseArea {
@@ -134,12 +135,16 @@ Rectangle {
                             dock.requestViewChange("studio")
                         }
                     }
+
+                    ToolTip.visible: modeMa.containsMouse
+                    ToolTip.delay: 450
+                    ToolTip.text: modelData.tip
                 }
             }
 
-            // Hai mục tiện ích trực tiếp: Chat AI (test API) & Nhật ký AI
+            // Hai công cụ trực tiếp: Chat AI & Nhật ký AI (không chip API/LOG)
             Text {
-                text: "KIỂM THỬ & NHẬT KÝ"
+                text: "CÔNG CỤ"
                 color: studio.palette.textMuted
                 font.family: studio.sansFont
                 font.pixelSize: 10
@@ -152,13 +157,13 @@ Rectangle {
 
             Repeater {
                 model: [
-                    { id: "chat", label: "Chat AI", badge: "API", icon: "chat", objName: "leftChatAiBtn" },
-                    { id: "log", label: "Nhật ký AI", badge: "LOG", icon: "history", objName: "leftAiLogBtn" }
+                    { id: "chat", label: "Chat AI", icon: "chat", objName: "leftChatAiBtn", tip: "Kiểm thử API & model trực tiếp (streaming)" },
+                    { id: "log", label: "Nhật ký AI", icon: "history", objName: "leftAiLogBtn", tip: "Theo dõi tiến trình & lịch sử gọi AI" }
                 ]
                 Rectangle {
                     objectName: modelData.objName
                     Layout.fillWidth: true
-                    height: 32
+                    height: 30
                     radius: DesignTokens.rMd
                     property bool active: dock.activeView === modelData.id
                     property bool isLogRunning: modelData.id === "log" && studio.isAnyAiRunning
@@ -203,13 +208,12 @@ Rectangle {
                             color: studio.palette.accent
                         }
                         Text {
-                            text: modelData.id === "log"
-                                  ? (studio.isAnyAiRunning ? "LIVE" : String(studio.aiLogTotalCount))
-                                  : modelData.badge
-                            color: (parent.parent.active || parent.parent.isLogRunning) ? studio.palette.selectedAccent : studio.palette.textMuted
+                            visible: modelData.id === "log" && !parent.parent.isLogRunning && studio.aiLogTotalCount > 0
+                            text: String(studio.aiLogTotalCount)
+                            color: parent.parent.active ? studio.palette.selectedAccent : studio.palette.textMuted
                             font.family: studio.monoFont
-                            font.pixelSize: 9
-                            font.weight: (parent.parent.active || parent.parent.isLogRunning) ? Font.Bold : Font.Medium
+                            font.pixelSize: 10
+                            font.weight: Font.Medium
                         }
                     }
 
@@ -220,75 +224,67 @@ Rectangle {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: dock.requestViewChange(modelData.id)
                     }
+
+                    ToolTip.visible: toolMa.containsMouse
+                    ToolTip.delay: 450
+                    ToolTip.text: modelData.tip
                 }
             }
         }
 
-        // ==================== THẺ HƯỚNG DẪN & TRẠNG THÁI RIÊNG THEO CHẾ ĐỘ ====================
+        // Chỉ hiện cảnh báo gọn 1 dòng khi thiếu điều kiện bắt buộc (bỏ thẻ mô tả dài khi đã sẵn sàng)
         Rectangle {
-            visible: dock.activeTab !== 3
+            visible: dock.activeTab !== 3 && !studio.modeValidation.valid
             Layout.fillWidth: true
-            implicitHeight: modeGuideCol.implicitHeight + 14
-            radius: DesignTokens.rMd
-            color: studio.modeValidation.valid ? studio.palette.surfaceRaised : studio.palette.ragAmberSoft
+            height: 28
+            radius: DesignTokens.rSm
+            color: studio.palette.ragAmberSoft
             border.width: 1
-            border.color: studio.modeValidation.valid ? studio.palette.border : studio.palette.ragAmber
+            border.color: studio.palette.ragAmber
 
-            ColumnLayout {
-                id: modeGuideCol
-                anchors.left: parent.left; anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.margins: 8
-                spacing: 4
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 6
-                    Rectangle {
-                        width: 7; height: 7; radius: 3.5
-                        color: studio.modeValidation.valid ? studio.palette.ragGreen : studio.palette.ragAmber
-                    }
-                    Text {
-                        Layout.fillWidth: true
-                        text: studio.modeMeta.title || "Chế độ làm việc"
-                        color: studio.modeValidation.valid ? studio.palette.text : studio.palette.ragAmber
-                        font.family: studio.sansFont
-                        font.pixelSize: 11
-                        font.weight: Font.DemiBold
-                        elide: Text.ElideRight
-                    }
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 8; anchors.rightMargin: 6
+                spacing: 6
+                Rectangle {
+                    width: 6; height: 6; radius: 3
+                    color: studio.palette.ragAmber
                 }
-
                 Text {
                     Layout.fillWidth: true
-                    text: studio.modeValidation.valid
-                          ? (studio.modeValidation.ready_summary || studio.modeMeta.short_desc)
-                          : (studio.modeValidation.message || studio.modeMeta.short_desc)
-                    color: studio.modeValidation.valid ? studio.palette.textSecondary : studio.palette.ragAmber
+                    text: studio.modeValidation.message || "Thiếu điều kiện"
+                    color: studio.palette.ragAmber
                     font.family: studio.sansFont
                     font.pixelSize: 10
-                    wrapMode: Text.Wrap
-                    lineHeight: 1.25
-                    maximumLineCount: 3
+                    font.weight: Font.DemiBold
                     elide: Text.ElideRight
                 }
             }
+
+            MouseArea {
+                id: warnMa
+                anchors.fill: parent
+                hoverEnabled: true
+            }
+            ToolTip.visible: warnMa.containsMouse
+            ToolTip.delay: 250
+            ToolTip.text: studio.modeValidation.message || ""
         }
 
         Rectangle { Layout.fillWidth: true; height: 1; color: studio.palette.borderSubtle }
 
-        // ==================== NGUỒN THAM CHIẾU / DỮ KIỆN (ĐỔI VAI TRÒ THEO CHẾ ĐỘ) ====================
+        // ==================== NGUỒN THAM CHIẾU / DỮ KIỆN ====================
         ColumnLayout {
             visible: dock.activeTab !== 3
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: 7
 
-            // Thẻ mở PPTX / ZIP chứa PPTX khi ở chế độ Sửa slide / Dịch tài liệu
+            // Thẻ mở PPTX / ZIP gốc khi ở chế độ Sửa slide / Dịch tài liệu
             Rectangle {
                 visible: studio.reportMode === "edit_pptx" || studio.reportMode === "translate_pptx"
                 Layout.fillWidth: true
-                height: 44
+                height: 40
                 radius: DesignTokens.rMd
                 property bool hasPptx: Boolean(studio.modeValidation.has_pptx)
                 color: pptxMa.containsMouse ? studio.palette.surfaceHover : (hasPptx ? studio.palette.surfaceRaised : studio.palette.accentSoft)
@@ -303,7 +299,7 @@ Rectangle {
                     spacing: 7
                     IconGlyph {
                         Layout.fillWidth: false
-                        name: "slide"; width: 15; height: 15
+                        name: "slide"; width: 14; height: 14
                         strokeColor: studio.palette.accentFg
                     }
                     ColumnLayout {
@@ -312,7 +308,7 @@ Rectangle {
                         Text {
                             Layout.fillWidth: true
                             text: (studio.currentProject.source_pptx && (studio.currentProject.source_pptx.original_filename || studio.currentProject.source_pptx.filename))
-                                  || "Mở .pptx hoặc .zip chứa PPTX"
+                                  || "Mở PPTX / ZIP"
                             color: studio.palette.text
                             font.family: studio.sansFont
                             font.pixelSize: 11
@@ -321,27 +317,13 @@ Rectangle {
                         }
                         Text {
                             Layout.fillWidth: true
-                            text: (studio.currentProject.source_pptx && studio.currentProject.source_pptx.from_zip)
-                                  ? ("Bắt buộc · " + (studio.currentProject.source_pptx.origin_label || "từ ZIP"))
-                                  : (studio.modeValidation.has_pptx ? ("PPTX gốc · " + studio.slidesList.length + " slide") : "Bắt buộc cho chế độ này")
+                            text: studio.modeValidation.has_pptx
+                                  ? (studio.slidesList.length + " slide" + ((studio.currentProject.source_pptx && studio.currentProject.source_pptx.from_zip) ? " · ZIP" : ""))
+                                  : "Bắt buộc"
                             color: studio.palette.textMuted
                             font.family: studio.sansFont
                             font.pixelSize: 10
-                            elide: Text.ElideMiddle
-                        }
-                    }
-                    Rectangle {
-                        visible: Boolean(studio.currentProject.source_pptx && studio.currentProject.source_pptx.from_zip)
-                        height: 17; radius: 4
-                        implicitWidth: zipTagTxt.implicitWidth + 8
-                        color: studio.palette.accentSoft
-                        border.width: 1; border.color: studio.palette.accentBorder
-                        Text {
-                            id: zipTagTxt
-                            anchors.centerIn: parent
-                            text: "ZIP"
-                            color: studio.palette.accentFg
-                            font.family: studio.monoFont; font.pixelSize: 9; font.weight: Font.Bold
+                            elide: Text.ElideRight
                         }
                     }
                 }
@@ -350,29 +332,38 @@ Rectangle {
                     anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     onClicked: dock.requestLoadPptx()
                 }
+                ToolTip.visible: pptxMa.containsMouse
+                ToolTip.delay: 400
+                ToolTip.text: (studio.currentProject.source_pptx && studio.currentProject.source_pptx.origin_label)
+                              ? ("PPTX gốc (" + studio.currentProject.source_pptx.origin_label + ") — bấm để đổi")
+                              : "Chọn tệp .pptx hoặc .zip chứa 1 PPTX"
             }
 
             RowLayout {
                 Layout.fillWidth: true
-                Layout.leftMargin: 3
-                spacing: 5
+                Layout.leftMargin: 4
+                spacing: 4
 
                 Text {
-                    Layout.fillWidth: true
-                    text: studio.modeMeta.sources_title || "NGUỒN THAM CHIẾU"
+                    text: "NGUỒN"
                     color: studio.palette.textMuted
                     font.family: studio.sansFont
                     font.pixelSize: 10
                     font.weight: Font.DemiBold
-                    font.letterSpacing: 0.7
-                    elide: Text.ElideRight
+                    font.letterSpacing: 0.8
+                }
+
+                Rectangle {
+                    visible: studio.reportMode === "create_from_files" && studio.modeValidation.factual_sources_count === 0
+                    width: 5; height: 5; radius: 2.5
+                    color: studio.palette.ragAmber
                 }
 
                 Rectangle {
                     visible: studio.referencesList.length > 0
-                    height: 17
+                    height: 16
                     radius: 4
-                    implicitWidth: cntTxt.implicitWidth + 10
+                    implicitWidth: cntTxt.implicitWidth + 8
                     color: studio.palette.badgeBg
                     Text {
                         id: cntTxt
@@ -385,16 +376,26 @@ Rectangle {
                     }
                 }
 
+                Item { Layout.fillWidth: true }
+
+                StudioHelpTip {
+                    title: studio.modeMeta.sources_title || "Nguồn tham chiếu"
+                    text: (studio.modeMeta.sources_empty_text || "Excel, CSV, Word, PDF, PPTX, Code, Ảnh hoặc .zip")
+                          + "\n\n" + (studio.corporateZipHint || "")
+                          + "\nĐọc trực tiếp tại chỗ / trong RAM, không copy file gốc."
+                    iconSize: 12
+                }
+
                 StudioButton {
                     iconName: "plus"
                     variant: studio.reportMode === "create_from_files" && studio.referencesList.length === 0 ? "accentSoft" : "ghost"
-                    implicitWidth: 24; implicitHeight: 24; iconSize: 14
-                    tooltipText: "Thêm tài liệu, Excel, code, ảnh hoặc gói .zip"
+                    implicitWidth: 22; implicitHeight: 22; iconSize: 13
+                    tooltipText: "Thêm file hoặc .zip"
                     onClicked: dock.requestAddFiles()
                 }
             }
 
-            // Danh sách nguồn tham chiếu: hiện tên, nguồn gốc 'trong file.zip' & vai trò rõ theo chế độ
+            // Danh sách nguồn tham chiếu gọn sắc
             ListView {
                 visible: studio.referencesList.length > 0
                 Layout.fillWidth: true
@@ -406,7 +407,7 @@ Rectangle {
 
                 delegate: Rectangle {
                     width: ListView.view.width
-                    height: 46
+                    height: 44
                     radius: DesignTokens.rSm
                     color: srcMa.containsMouse ? studio.palette.surfaceHover : studio.palette.surfaceAlt
                     border.width: 1
@@ -421,11 +422,17 @@ Rectangle {
                         onClicked: studio.toggleReference(index)
                     }
 
+                    ToolTip.visible: srcMa.containsMouse
+                    ToolTip.delay: 500
+                    ToolTip.text: (modelData.original_filename || modelData.name || "Nguồn")
+                                  + (modelData.origin_label ? (" · " + modelData.origin_label) : "")
+                                  + "\nBấm để bật/tắt · Bấm nhãn vai trò để đổi"
+
                     ColumnLayout {
                         anchors.fill: parent
                         anchors.leftMargin: 7; anchors.rightMargin: 6
-                        anchors.topMargin: 5; anchors.bottomMargin: 5
-                        spacing: 3
+                        anchors.topMargin: 4; anchors.bottomMargin: 4
+                        spacing: 2
 
                         RowLayout {
                             Layout.fillWidth: true
@@ -449,7 +456,7 @@ Rectangle {
                                 iconName: "x"
                                 variant: "ghost"
                                 implicitWidth: 18; implicitHeight: 18; iconSize: 11
-                                tooltipText: "Xóa nguồn này"
+                                tooltipText: "Xóa nguồn"
                                 onClicked: studio.removeReference(index)
                             }
                         }
@@ -458,10 +465,9 @@ Rectangle {
                             Layout.fillWidth: true
                             spacing: 4
 
-                            // Nhãn vai trò nguồn theo chế độ (bấm để đổi nhanh vai trò)
                             Rectangle {
-                                height: 16; radius: 4
-                                implicitWidth: roleLbl.implicitWidth + 9
+                                height: 15; radius: 4
+                                implicitWidth: roleLbl.implicitWidth + 8
                                 color: dock.roleToneForSource(modelData) === "accent"
                                        ? studio.palette.accentSoft
                                        : (dock.roleToneForSource(modelData) === "green"
@@ -487,11 +493,10 @@ Rectangle {
                                 }
                             }
 
-                            // Nhãn nguồn gốc 'trong file.zip' nếu nạp từ gói nén ZIP
                             Text {
                                 visible: Boolean(modelData.from_zip || modelData.origin_label)
                                 Layout.fillWidth: true
-                                text: modelData.origin_label || ("trong " + (modelData.archive_name || "file.zip"))
+                                text: modelData.archive_name || "ZIP"
                                 color: studio.palette.textMuted
                                 font.family: studio.monoFont
                                 font.pixelSize: 9
@@ -504,13 +509,11 @@ Rectangle {
                 }
             }
 
-            // Trạng thái trống khác biệt theo từng chế độ + nút nạp đa định dạng
+            // Trạng thái trống siêu gọn (1 dòng + icon, chi tiết ở tooltip)
             Rectangle {
                 visible: studio.referencesList.length === 0
                 Layout.fillWidth: true
-                Layout.fillHeight: true
-                Layout.minimumHeight: 74
-                Layout.maximumHeight: 112
+                height: 62
                 radius: DesignTokens.rMd
                 color: emptyMa.containsMouse ? studio.palette.surfaceHover : studio.palette.surfaceAlt
                 border.width: 1
@@ -521,65 +524,45 @@ Rectangle {
                 Behavior on color { ColorAnimation { duration: DesignTokens.animFast } }
 
                 ColumnLayout {
-                    anchors.fill: parent
-                    anchors.margins: 10
+                    anchors.centerIn: parent
                     spacing: 4
-                    Item { Layout.fillHeight: true }
                     IconGlyph {
                         Layout.alignment: Qt.AlignHCenter
                         name: "upload"; width: 15; height: 15
                         strokeColor: studio.reportMode === "create_from_files" ? studio.palette.accentFg : studio.palette.textMuted
                     }
                     Text {
-                        Layout.fillWidth: true
-                        horizontalAlignment: Text.AlignHCenter
-                        text: studio.modeMeta.sources_empty_text || "Thêm tài liệu, Excel, code, ảnh hoặc .zip"
+                        Layout.alignment: Qt.AlignHCenter
+                        text: studio.reportMode === "create_from_files" ? "Nạp file / .zip" : "Thêm file / .zip"
                         color: studio.reportMode === "create_from_files" ? studio.palette.text : studio.palette.textMuted
                         font.family: studio.sansFont
-                        font.pixelSize: 10
-                        wrapMode: Text.Wrap
-                        lineHeight: 1.25
+                        font.pixelSize: 11
+                        font.weight: studio.reportMode === "create_from_files" ? Font.Medium : Font.Normal
                     }
-                    Item { Layout.fillHeight: true }
                 }
                 MouseArea {
                     id: emptyMa
                     anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     onClicked: dock.requestAddFiles()
                 }
+                ToolTip.visible: emptyMa.containsMouse
+                ToolTip.delay: 350
+                ToolTip.text: (studio.modeMeta.sources_empty_text || "Thêm Excel, Word, PDF, PPTX, Code, Ảnh hoặc .zip")
+                              + "\n" + (studio.corporateZipHint || "")
             }
 
             Item { visible: studio.referencesList.length === 0; Layout.fillHeight: true }
-
-            // Ghi chú hữu ích cho máy công ty chặn đuôi Office
-            Rectangle {
-                Layout.fillWidth: true
-                implicitHeight: zipTipTxt.implicitHeight + 10
-                radius: DesignTokens.rSm
-                color: studio.palette.badgeBg
-                Text {
-                    id: zipTipTxt
-                    anchors.fill: parent
-                    anchors.margins: 5
-                    text: studio.corporateZipHint
-                    color: studio.palette.textSecondary
-                    font.family: studio.sansFont
-                    font.pixelSize: 10
-                    wrapMode: Text.Wrap
-                    lineHeight: 1.2
-                }
-            }
         }
 
-        // Chế độ xem nhanh Theme khi activeTab === 3 (tương thích kiểm thử & chuyển nhanh)
+        // Chế độ xem nhanh Theme khi activeTab === 3 (tương thích kiểm thử)
         ScrollView {
             visible: dock.activeTab === 3
             Layout.fillWidth: true; Layout.fillHeight: true; clip: true
             ScrollBar.vertical: StudioScrollBar {}
             ColumnLayout {
-                width: dock.width - 26; spacing: 8
+                width: dock.width - 24; spacing: 8
                 Text {
-                    text: "THƯ VIỆN THEME"
+                    text: "THEME"
                     color: studio.palette.textMuted
                     font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.DemiBold; font.letterSpacing: 0.9
                 }
@@ -597,26 +580,27 @@ Rectangle {
 
         Rectangle { Layout.fillWidth: true; height: 1; color: studio.palette.borderSubtle }
 
-        // Nút mở nhanh Kỹ năng .md & Style Reference ở chân cột trái
+        // Chân cột trái: Kỹ năng + Theme
         RowLayout {
             Layout.fillWidth: true
             spacing: 6
             StudioButton {
                 Layout.fillWidth: true
-                implicitHeight: 32
+                implicitHeight: 30
                 text: "Kỹ năng (" + studio.skillsList.length + ")"
                 iconName: "skills"
                 variant: "secondary"
                 fontSize: 11
                 iconSize: 13
+                tooltipText: "Quản lý Kỹ năng .md (Agent Skills)"
                 onClicked: dock.requestOpenSettings(0)
             }
             StudioButton {
-                implicitWidth: 32; implicitHeight: 32
+                implicitWidth: 30; implicitHeight: 30
                 iconName: "palette"
                 variant: "secondary"
                 iconSize: 14
-                tooltipText: "Tạo theme từ PPTX & Thư viện Theme"
+                tooltipText: "Thư viện Theme & Tạo từ PPTX"
                 onClicked: dock.requestOpenSettings(1)
             }
         }

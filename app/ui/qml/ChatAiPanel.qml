@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Mục Chat AI riêng (test API trực tiếp): streaming từng phần, token vào/ra, thời lượng, chẩn đoán scrub, Enter gửi / Shift+Enter xuống dòng
+// Chat AI gọn sạch: kiểm thử API streaming, token & thời lượng rút gọn, hướng dẫn trong (?)
 Rectangle {
     id: chatPanel
     objectName: "chatAiPanel"
@@ -34,10 +34,10 @@ Rectangle {
         anchors.margins: 14
         spacing: 10
 
-        // ==================== HEADER CHAT AI ====================
+        // ==================== HEADER CHAT AI GỌN ====================
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: hdrRow.implicitHeight + 16
+            implicitHeight: hdrRow.implicitHeight + 14
             radius: DesignTokens.rMd
             color: studio.palette.surfaceRaised
             border.width: 1
@@ -46,76 +46,68 @@ Rectangle {
             RowLayout {
                 id: hdrRow
                 anchors.fill: parent
-                anchors.margins: 8
-                spacing: 10
+                anchors.margins: 7
+                spacing: 8
 
                 Rectangle {
-                    width: 28; height: 28; radius: 7
+                    width: 26; height: 26; radius: 7
                     color: studio.palette.accentSoft
                     border.width: 1; border.color: studio.palette.accentBorder
                     IconGlyph {
                         anchors.centerIn: parent
-                        name: "chat"; width: 15; height: 15
+                        name: "chat"; width: 14; height: 14
                         strokeColor: studio.palette.accentFg
                     }
                 }
 
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 2
-                    RowLayout {
-                        spacing: 6
-                        Text {
-                            text: "Chat AI (Kiểm thử API)"
-                            color: studio.palette.text
-                            font.family: studio.sansFont
-                            font.pixelSize: 14
-                            font.weight: Font.DemiBold
-                        }
-                        StudioChip {
-                            text: studio.appConfig.model || "qwen3.8-flash"
-                            monospace: true
-                            tone: "accent"
-                            implicitHeight: 19
-                        }
-                        StudioChip {
-                            text: "reasoning: " + (studio.appConfig.reasoning_effort || "medium")
-                            monospace: true
-                            tone: "neutral"
-                            implicitHeight: 19
-                        }
-                    }
-                    Text {
-                        Layout.fillWidth: true
-                        text: "Endpoint: " + (studio.chatEndpointSummary || studio.appConfig.base_url || "") + " · Chỉ gửi tới Base URL đã cấu hình, không telemetry"
-                        color: studio.palette.textMuted
-                        font.family: studio.monoFont
-                        font.pixelSize: 10
-                        elide: Text.ElideMiddle
-                    }
+                Text {
+                    text: "Chat AI"
+                    color: studio.palette.text
+                    font.family: studio.sansFont
+                    font.pixelSize: 14
+                    font.weight: Font.DemiBold
                 }
 
+                StudioChip {
+                    text: studio.appConfig.model || "qwen3.8-flash"
+                    monospace: true
+                    tone: "accent"
+                    implicitHeight: 20
+                    tooltipText: "Model hiện tại · Reasoning: " + (studio.appConfig.reasoning_effort || "medium")
+                }
+
+                StudioHelpTip {
+                    title: "Chat AI"
+                    text: "Endpoint: " + (studio.chatEndpointSummary || studio.appConfig.base_url || "—")
+                          + "\nReasoning: " + (studio.appConfig.reasoning_effort || "medium")
+                          + "\nChỉ gửi tới Base URL đã cấu hình, không telemetry, tự ghi vào Nhật ký AI."
+                }
+
+                Item { Layout.fillWidth: true }
+
                 StudioButton {
-                    text: "Cài đặt API"
+                    text: "API"
                     iconName: "settings"
                     variant: "secondary"
                     implicitHeight: 28; fontSize: 11; iconSize: 12; horizontalPadding: 9
+                    tooltipText: "Cài đặt API & Model"
                     onClicked: chatPanel.requestOpenApiSettings()
                 }
 
                 StudioButton {
                     objectName: "clearChatBtn"
-                    text: "Xóa lịch sử"
+                    text: "Xóa"
                     iconName: "trash"
                     variant: "secondary"
                     implicitHeight: 28; fontSize: 11; iconSize: 12; horizontalPadding: 9
                     enabled: studio.chatMessages.length > 0
+                    tooltipText: "Xóa lịch sử chat"
                     onClicked: studio.clearChatHistory()
                 }
             }
         }
 
-        // ==================== KHUNG LỊCH SỬ HỘI THOẠI STREAMING ====================
+        // ==================== KHUNG HỘI THOẠI STREAMING ====================
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -125,48 +117,39 @@ Rectangle {
             border.color: studio.palette.border
             clip: true
 
-            // Trạng thái trống với gợi ý test nhanh
+            // Trạng thái trống gọn sạch + 3 gợi ý 1-3 từ
             ColumnLayout {
                 visible: studio.chatMessages.length === 0
                 anchors.centerIn: parent
-                width: Math.min(480, parent.width - 48)
+                width: Math.min(420, parent.width - 48)
                 spacing: 10
 
                 IconGlyph {
                     Layout.alignment: Qt.AlignHCenter
-                    name: "chat"; width: 28; height: 28
+                    name: "chat"; width: 24; height: 24
                     strokeColor: studio.palette.accentFg
                 }
                 Text {
                     Layout.alignment: Qt.AlignHCenter
-                    text: "Kiểm thử trực tiếp Gateway & Model AI đã cấu hình"
+                    text: "Kiểm thử API"
                     color: studio.palette.text
                     font.family: studio.sansFont; font.pixelSize: 14; font.weight: Font.DemiBold
                 }
-                Text {
-                    Layout.fillWidth: true
-                    horizontalAlignment: Text.AlignHCenter
-                    text: "Phản hồi hiển thị streaming từng phần, kèm số token vào/ra, token suy luận, thời lượng và tự động ghi vào Nhật ký AI."
-                    color: studio.palette.textMuted
-                    font.family: studio.sansFont; font.pixelSize: 11
-                    wrapMode: Text.Wrap
-                    lineHeight: 1.3
-                }
-                Flow {
+                RowLayout {
                     Layout.alignment: Qt.AlignHCenter
-                    Layout.fillWidth: true
                     spacing: 6
                     Repeater {
                         model: [
-                            "Xin chào, xác nhận model và trả lời ngắn 1 câu.",
-                            "Tóm tắt 3 chỉ số OEE (A, P, Q) cho báo cáo xưởng.",
-                            "Trả về JSON mẫu gồm 2 KPI sản xuất."
+                            { label: "Ping model", prompt: "Xin chào, xác nhận model và trả lời ngắn 1 câu." },
+                            { label: "Công thức OEE", prompt: "Tóm tắt 3 chỉ số OEE (A, P, Q) cho báo cáo xưởng." },
+                            { label: "JSON mẫu", prompt: "Trả về JSON mẫu gồm 2 KPI sản xuất." }
                         ]
                         StudioChip {
-                            text: modelData
+                            text: modelData.label
                             clickable: true
-                            implicitHeight: 24
-                            onClicked: studio.sendChatMessage(modelData)
+                            implicitHeight: 26
+                            tooltipText: modelData.prompt
+                            onClicked: studio.sendChatMessage(modelData.prompt)
                         }
                     }
                 }
@@ -214,12 +197,11 @@ Rectangle {
                             anchors.margins: 9
                             spacing: 6
 
-                            // Nhãn người gửi + thời gian + trạng thái streaming/reasoning
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 6
                                 Text {
-                                    text: isUser ? "Bạn" : (isError ? ("Lỗi API · " + (modelData.error_code || "ERROR")) : (modelData.model || "AI"))
+                                    text: isUser ? "Bạn" : (isError ? (modelData.error_code || "LỖI") : (modelData.model || "AI"))
                                     color: isUser
                                            ? studio.palette.selectedAccent
                                            : (isError ? studio.palette.ragRed : studio.palette.accentFg)
@@ -229,22 +211,23 @@ Rectangle {
                                 }
                                 StudioChip {
                                     visible: Boolean(modelData.is_reasoning)
-                                    text: "Đang suy luận..."
+                                    text: "Suy luận"
                                     tone: "amber"
                                     implicitHeight: 18
                                 }
                                 StudioChip {
                                     visible: Boolean(modelData.is_streaming) && !Boolean(modelData.is_reasoning)
-                                    text: "Đang truyền..."
+                                    text: "Đang trả lời"
                                     tone: "accent"
                                     implicitHeight: 18
                                 }
                                 StudioChip {
                                     visible: Number(modelData.retry_count || 0) > 0
-                                    text: "Thử lại ×" + modelData.retry_count
+                                    text: "×" + modelData.retry_count
                                     monospace: true
                                     tone: "amber"
                                     implicitHeight: 18
+                                    tooltipText: "Tự thử lại " + modelData.retry_count + " lần"
                                 }
                                 Item { Layout.fillWidth: true }
                                 Text {
@@ -255,7 +238,6 @@ Rectangle {
                                 }
                             }
 
-                            // Nội dung tin nhắn (hỗ trợ chọn/sao chép văn bản)
                             TextEdit {
                                 Layout.fillWidth: true
                                 readOnly: true
@@ -264,8 +246,8 @@ Rectangle {
                                 text: {
                                     var c = String(modelData.content || "")
                                     if (c.length > 0) return c
-                                    if (modelData.is_reasoning) return "Mô hình đang suy luận trước khi xuất câu trả lời..."
-                                    if (modelData.is_streaming) return "Đang chờ phản hồi đầu tiên từ mô hình..."
+                                    if (modelData.is_reasoning) return "Đang suy luận..."
+                                    if (modelData.is_streaming) return "Đang chờ phản hồi..."
                                     return ""
                                 }
                                 color: isError ? studio.palette.ragRed : studio.palette.text
@@ -274,43 +256,31 @@ Rectangle {
                                 font.pixelSize: 12
                             }
 
-                            // Metadata token + thời lượng cho tin nhắn AI hoàn tất
                             RowLayout {
                                 visible: !isUser && !isError && !Boolean(modelData.is_streaming) && (Number(modelData.total_tokens || 0) > 0 || Number(modelData.duration_ms || 0) > 0)
                                 Layout.fillWidth: true
                                 spacing: 8
                                 Text {
-                                    text: "Token: " + chatPanel.formatTok(modelData.prompt_tokens) + " vào / " + chatPanel.formatTok(modelData.completion_tokens) + " ra"
-                                          + (Number(modelData.reasoning_tokens || 0) > 0 ? (" (suy luận: " + chatPanel.formatTok(modelData.reasoning_tokens) + ")") : "")
-                                    color: studio.palette.textMuted
-                                    font.family: studio.monoFont; font.pixelSize: 10
-                                }
-                                Text {
-                                    visible: Number(modelData.duration_ms || 0) > 0
-                                    text: "· " + chatPanel.formatDur(modelData.duration_ms)
+                                    text: chatPanel.formatTok(modelData.prompt_tokens) + " → " + chatPanel.formatTok(modelData.completion_tokens) + " tok"
+                                          + (Number(modelData.reasoning_tokens || 0) > 0 ? (" · R:" + chatPanel.formatTok(modelData.reasoning_tokens)) : "")
+                                          + (Number(modelData.duration_ms || 0) > 0 ? (" · " + chatPanel.formatDur(modelData.duration_ms)) : "")
                                     color: studio.palette.textMuted
                                     font.family: studio.monoFont; font.pixelSize: 10
                                 }
                                 Item { Layout.fillWidth: true }
                             }
 
-                            // Chẩn đoán lỗi đã scrub + nút sao chép
                             RowLayout {
                                 visible: isError && String(modelData.diagnostic || "").length > 0
                                 Layout.fillWidth: true
                                 spacing: 6
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: "Đã ẩn toàn bộ API key, mật khẩu proxy và giá trị header phụ."
-                                    color: studio.palette.textMuted
-                                    font.family: studio.sansFont; font.pixelSize: 10
-                                    elide: Text.ElideRight
-                                }
+                                Item { Layout.fillWidth: true }
                                 StudioButton {
-                                    text: "Sao chép chẩn đoán"
+                                    text: "Chẩn đoán"
                                     iconName: "copy"
                                     variant: "secondary"
                                     implicitHeight: 24; fontSize: 10; iconSize: 11; horizontalPadding: 8
+                                    tooltipText: "Sao chép chẩn đoán (đã ẩn API key, mật khẩu proxy & header phụ)"
                                     onClicked: studio.copyChatDiagnostic(String(modelData.diagnostic || ""))
                                 }
                             }
@@ -320,10 +290,10 @@ Rectangle {
             }
         }
 
-        // ==================== KHUNG NHẬP CÂU HỎI (ENTER GỬI / SHIFT+ENTER XUỐNG DÒNG) ====================
+        // ==================== KHUNG NHẬP GỌN ====================
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: Math.min(140, Math.max(54, inputRow.implicitHeight + 14))
+            implicitHeight: Math.min(130, Math.max(50, inputRow.implicitHeight + 12))
             radius: DesignTokens.rLg
             color: studio.palette.surfaceRaised
             border.width: 1
@@ -332,7 +302,7 @@ Rectangle {
             RowLayout {
                 id: inputRow
                 anchors.fill: parent
-                anchors.margins: 7
+                anchors.margins: 6
                 spacing: 8
 
                 ScrollView {
@@ -343,7 +313,7 @@ Rectangle {
                     TextArea {
                         id: chatInputArea
                         objectName: "chatInputArea"
-                        placeholderText: "Nhập câu hỏi kiểm thử API... (Enter để gửi, Shift+Enter xuống dòng)"
+                        placeholderText: "Nhập tin nhắn..."
                         color: studio.palette.text
                         placeholderTextColor: studio.palette.textMuted
                         selectionColor: DesignTokens.withAlpha(studio.palette.accent, 0.3)
@@ -356,7 +326,6 @@ Rectangle {
                         Keys.onPressed: function(event) {
                             if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                                 if (event.modifiers & Qt.ShiftModifier) {
-                                    // Shift+Enter -> chèn xuống dòng bình thường
                                     return
                                 }
                                 event.accepted = true
@@ -373,6 +342,7 @@ Rectangle {
                     iconName: studio.isChatStreaming ? "stop" : "send"
                     variant: studio.isChatStreaming ? "danger" : "primary"
                     implicitHeight: 34; fontSize: 12; iconSize: 13; horizontalPadding: 14
+                    tooltipText: studio.isChatStreaming ? "Dừng stream" : "Gửi (Enter · Shift+Enter xuống dòng)"
                     onClicked: {
                         if (studio.isChatStreaming) studio.stopChat()
                         else chatPanel.submitPrompt()

@@ -1,7 +1,8 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 
-// Thẻ xem trước trực quan từng theme doanh nghiệp/công nghiệp: mini slide thật (KPI + Chart + Table) + nhãn SÁNG/TỐI + gợi ý loại báo cáo phù hợp
+// Thẻ xem trước trực quan từng theme: mini slide thật + tên + 1 dòng phân loại (mô tả chi tiết ở tooltip hover)
 Rectangle {
     id: card
     property var themeData: ({})
@@ -27,7 +28,7 @@ Rectangle {
            : (ma.containsMouse ? studio.palette.surfaceHover : studio.palette.surfaceRaised)
     border.width: selected ? 1.5 : 1
     border.color: selected ? studio.palette.selectedBorder : (ma.containsMouse ? studio.palette.borderStrong : studio.palette.border)
-    implicitHeight: 158
+    implicitHeight: 136
 
     Behavior on border.color { ColorAnimation { duration: DesignTokens.animFast } }
     Behavior on color { ColorAnimation { duration: DesignTokens.animFast } }
@@ -35,19 +36,18 @@ Rectangle {
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 8
-        spacing: 6
+        spacing: 5
 
-        // Miniature slide mockup thực tế: Header tiêu đề + 2 KPI có số thật + Biểu đồ cột + Dải bảng 2 hàng
+        // Miniature slide mockup trực quan
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 88
+            Layout.preferredHeight: 84
             radius: card.tRadius
             color: card.tBg
             border.width: 1
             border.color: card.tBorder
             clip: true
 
-            // Dải nhấn trên cùng giống PPTX
             Rectangle {
                 anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right
                 height: 3; color: card.tAccent
@@ -57,15 +57,14 @@ Rectangle {
                 anchors.fill: parent
                 anchors.topMargin: 7; anchors.bottomMargin: 6
                 anchors.leftMargin: 8; anchors.rightMargin: 8
-                spacing: 5
+                spacing: 4
 
-                // Tiêu đề slide mẫu + badge SÁNG / TỐI
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 4
                     Text {
                         Layout.fillWidth: true
-                        text: "OEE Xưởng A — Quý 4"
+                        text: "OEE Quý 4"
                         color: card.tText
                         font.family: studio.resolvePreviewFont(String(themeData.font_family || "Be Vietnam Pro"))
                         font.pixelSize: 9
@@ -74,7 +73,7 @@ Rectangle {
                     }
                     Rectangle {
                         height: 13; radius: 3
-                        implicitWidth: modeBadgeTxt.implicitWidth + 8
+                        implicitWidth: modeBadgeTxt.implicitWidth + 7
                         color: card.tSurfaceAlt
                         border.width: 1; border.color: card.tBorder
                         Text {
@@ -89,13 +88,11 @@ Rectangle {
                     }
                 }
 
-                // Nội dung 2 cột: Trái = 2 thẻ KPI thật, Phải = Mini biểu đồ cột + 2 dòng bảng
                 RowLayout {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     spacing: 6
 
-                    // 2 thẻ KPI có số & delta thật
                     ColumnLayout {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
@@ -129,7 +126,6 @@ Rectangle {
                         }
                     }
 
-                    // Mini biểu đồ cột 4 màu palette + dải bảng gọn
                     Rectangle {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
@@ -143,7 +139,6 @@ Rectangle {
                             anchors.margins: 4
                             spacing: 3
 
-                            // 4 cột biểu đồ thật theo chart_palette
                             RowLayout {
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
@@ -164,15 +159,14 @@ Rectangle {
                                 }
                             }
 
-                            // Dải bảng mẫu nhỏ phía dưới
                             Rectangle {
-                                Layout.fillWidth: true; height: 7; radius: 1.5
+                                Layout.fillWidth: true; height: 6; radius: 1.5
                                 color: card.tSurfaceAlt
                                 RowLayout {
                                     anchors.fill: parent; anchors.leftMargin: 3; anchors.rightMargin: 3
-                                    Rectangle { width: parent.width * 0.42; height: 2.5; radius: 1; color: card.tMuted }
+                                    Rectangle { width: parent.width * 0.42; height: 2; radius: 1; color: card.tMuted }
                                     Item { Layout.fillWidth: true }
-                                    Rectangle { width: parent.width * 0.22; height: 2.5; radius: 1; color: card.tAccent }
+                                    Rectangle { width: parent.width * 0.22; height: 2; radius: 1; color: card.tAccent }
                                 }
                             }
                         }
@@ -181,7 +175,7 @@ Rectangle {
             }
         }
 
-        // Tên theme + chấm palette 4 màu + dấu chọn
+        // Tên theme + chấm palette + dấu chọn
         RowLayout {
             Layout.fillWidth: true
             spacing: 6
@@ -216,17 +210,14 @@ Rectangle {
             }
         }
 
-        // Ghi rõ hợp loại báo cáo nào ngay trên thẻ
+        // 1 dòng phân loại cực ngắn (mô tả đầy đủ best_for / tagline hiện khi hover)
         Text {
             Layout.fillWidth: true
-            text: "Hợp: " + (themeData.best_for || themeData.tagline || "Báo cáo doanh nghiệp & công nghiệp")
+            text: themeData.category || (card.tLight ? "Nền sáng" : "Nền tối")
             color: studio.palette.textMuted
             font.family: studio.sansFont
             font.pixelSize: 10
-            wrapMode: Text.WordWrap
-            maximumLineCount: 2
             elide: Text.ElideRight
-            lineHeight: 1.2
         }
     }
 
@@ -237,4 +228,9 @@ Rectangle {
         cursorShape: Qt.PointingHandCursor
         onClicked: card.clicked()
     }
+
+    ToolTip.visible: ma.containsMouse && Boolean(themeData.best_for || themeData.tagline)
+    ToolTip.delay: 380
+    ToolTip.text: (themeData.best_for ? ("Hợp: " + themeData.best_for) : "")
+                  + (themeData.tagline ? ("\n" + themeData.tagline) : "")
 }

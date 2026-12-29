@@ -67,6 +67,7 @@ ICON_NAME_ALIASES: dict[str, str] = {
     "refresh": "refresh-cw",
     "send": "send",
     "terminal": "terminal",
+    "help": "circle-help",
 }
 
 _HEX_RE = re.compile(r"^#?[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$")

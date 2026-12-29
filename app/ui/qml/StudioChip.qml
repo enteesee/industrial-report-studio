@@ -1,11 +1,13 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 
-// Custom 2026 Chip / Tag (clickable hoặc badge tĩnh)
+// Custom 2026 Chip / Tag (clickable hoặc badge tĩnh, hỗ trợ tooltipText khi hover)
 Rectangle {
     id: root
     property string text: ""
     property string iconName: ""
+    property string tooltipText: ""
     property bool active: false
     property bool clickable: false
     property bool monospace: false
@@ -68,9 +70,13 @@ Rectangle {
     MouseArea {
         id: chipMa
         anchors.fill: parent
-        enabled: root.clickable
-        hoverEnabled: root.clickable
+        enabled: root.clickable || root.tooltipText.length > 0
+        hoverEnabled: root.clickable || root.tooltipText.length > 0
         cursorShape: root.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor
-        onClicked: root.clicked()
+        onClicked: if (root.clickable) root.clicked()
     }
+
+    ToolTip.visible: root.tooltipText.length > 0 && chipMa.containsMouse
+    ToolTip.delay: 350
+    ToolTip.text: root.tooltipText
 }

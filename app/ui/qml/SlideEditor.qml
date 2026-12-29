@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Trình sửa trực tiếp nội dung slide 2026 (Form + JSON + Undo/Redo + Tách/Gộp + Code QC)
+// Trình sửa trực tiếp nội dung slide gọn sạch (Form + JSON + Undo/Redo + Tách/Gộp + QC)
 Rectangle {
     id: editorRoot
     color: studio.palette.surfaceRaised
@@ -14,17 +14,16 @@ Rectangle {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 12
-        spacing: 9
+        anchors.margins: 10
+        spacing: 8
 
-        // Thanh công cụ editor
         RowLayout {
             Layout.fillWidth: true
             spacing: 6
 
             IconGlyph { name: "edit"; width: 14; height: 14; strokeColor: studio.palette.accent }
             Text {
-                text: "Chỉnh sửa Slide " + (studio.selectedSlideIndex + 1)
+                text: "Slide " + (studio.selectedSlideIndex + 1)
                 color: studio.palette.text
                 font.family: studio.sansFont
                 font.pixelSize: 12
@@ -41,33 +40,33 @@ Rectangle {
             }
 
             StudioButton {
-                iconName: "undo"; variant: "secondary"; implicitHeight: 26; implicitWidth: 28; iconSize: 13
+                iconName: "undo"; variant: "secondary"; implicitHeight: 26; implicitWidth: 26; iconSize: 13
                 enabled: studio.canUndo; tooltipText: "Hoàn tác (Ctrl+Z)"
                 onClicked: studio.undo()
             }
             StudioButton {
-                iconName: "redo"; variant: "secondary"; implicitHeight: 26; implicitWidth: 28; iconSize: 13
+                iconName: "redo"; variant: "secondary"; implicitHeight: 26; implicitWidth: 26; iconSize: 13
                 enabled: studio.canRedo; tooltipText: "Làm lại (Ctrl+Y)"
                 onClicked: studio.redo()
             }
             StudioButton {
-                text: "Tách"; variant: "secondary"; implicitHeight: 26; fontSize: 11; horizontalPadding: 9
-                tooltipText: "Tách slide dài thành 2 slide"
+                text: "Tách"; variant: "secondary"; implicitHeight: 26; fontSize: 11; horizontalPadding: 8
+                tooltipText: "Tách slide thành 2"
                 onClicked: studio.splitCurrentSlide(studio.selectedSlideIndex)
             }
             StudioButton {
-                text: "Gộp"; variant: "secondary"; implicitHeight: 26; fontSize: 11; horizontalPadding: 9
+                text: "Gộp"; variant: "secondary"; implicitHeight: 26; fontSize: 11; horizontalPadding: 8
                 enabled: studio.selectedSlideIndex + 1 < studio.slidesList.length
-                tooltipText: "Gộp với slide kế tiếp"
+                tooltipText: "Gộp với slide sau"
                 onClicked: studio.mergeSlideWithNext(studio.selectedSlideIndex)
             }
             StudioButton {
-                text: "QC Code"; iconName: "shield"; variant: "accentSoft"; implicitHeight: 26; fontSize: 11; iconSize: 12; horizontalPadding: 9
+                text: "QC"; iconName: "shield"; variant: "accentSoft"; implicitHeight: 26; fontSize: 11; iconSize: 12; horizontalPadding: 8
+                tooltipText: "Chạy kiểm định cục bộ"
                 onClicked: studio.runLocalCodeQc()
             }
         }
 
-        // Tab Form trực tiếp
         Flickable {
             visible: !editorRoot.showJsonTab
             Layout.fillWidth: true
@@ -80,16 +79,16 @@ Rectangle {
             ColumnLayout {
                 id: formCol
                 width: parent.width - 8
-                spacing: 8
+                spacing: 7
 
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 10
 
                     ColumnLayout {
-                        Layout.preferredWidth: 185
+                        Layout.preferredWidth: 175
                         spacing: 3
-                        Text { text: "Bố cục (14 mẫu)"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
+                        Text { text: "Bố cục"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
                         StudioDropdown {
                             Layout.fillWidth: true; compact: true
                             model: studio.layoutsList
@@ -110,7 +109,7 @@ Rectangle {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 3
-                        Text { text: "Tiêu đề kết luận (Action Title)"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
+                        Text { text: "Tiêu đề"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
                         StudioTextField {
                             Layout.fillWidth: true; implicitHeight: 30; fontSize: 12
                             text: studio.selectedSlide.title || ""
@@ -121,9 +120,9 @@ Rectangle {
 
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 3
-                    Text { text: "Kết luận điều hành (Conclusion)"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
+                    Text { text: "Kết luận"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
                     StudioTextField {
-                        Layout.fillWidth: true; implicitHeight: 30; fontSize: 11
+                        Layout.fillWidth: true; implicitHeight: 28; fontSize: 11
                         text: studio.selectedSlide.conclusion || ""
                         onEditingFinished: studio.updateCurrentSlideField("conclusion", text)
                     }
@@ -133,9 +132,9 @@ Rectangle {
                     Layout.fillWidth: true; spacing: 10
                     ColumnLayout {
                         Layout.fillWidth: true; spacing: 3
-                        Text { text: "Các ý chính (mỗi dòng 1 bullet)"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
+                        Text { text: "Ý chính"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
                         Rectangle {
-                            Layout.fillWidth: true; Layout.preferredHeight: 68; radius: DesignTokens.rMd
+                            Layout.fillWidth: true; Layout.preferredHeight: 64; radius: DesignTokens.rMd
                             color: studio.palette.surfaceAlt; border.width: 1; border.color: bulletsArea.activeFocus ? studio.palette.accent : studio.palette.border
                             TextArea {
                                 id: bulletsArea; anchors.fill: parent; padding: 7
@@ -147,9 +146,9 @@ Rectangle {
                     }
                     ColumnLayout {
                         Layout.fillWidth: true; spacing: 3
-                        Text { text: "Ghi chú diễn giả (Speaker Notes)"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
+                        Text { text: "Ghi chú"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
                         Rectangle {
-                            Layout.fillWidth: true; Layout.preferredHeight: 68; radius: DesignTokens.rMd
+                            Layout.fillWidth: true; Layout.preferredHeight: 64; radius: DesignTokens.rMd
                             color: studio.palette.surfaceAlt; border.width: 1; border.color: notesArea.activeFocus ? studio.palette.accent : studio.palette.border
                             TextArea {
                                 id: notesArea; anchors.fill: parent; padding: 7
@@ -163,7 +162,7 @@ Rectangle {
 
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 3
-                    Text { text: "Trích dẫn nguồn (Source)"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
+                    Text { text: "Nguồn"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
                     StudioTextField {
                         Layout.fillWidth: true; implicitHeight: 28; fontSize: 11
                         text: studio.selectedSlide.source || ""
@@ -173,7 +172,6 @@ Rectangle {
             }
         }
 
-        // Tab JSON chi tiết
         ColumnLayout {
             visible: editorRoot.showJsonTab
             Layout.fillWidth: true; Layout.fillHeight: true; spacing: 6
@@ -195,7 +193,7 @@ Rectangle {
                 Layout.fillWidth: true
                 Item { Layout.fillWidth: true }
                 StudioButton {
-                    text: "Áp dụng JSON Slide"; iconName: "check"; variant: "primary"
+                    text: "Áp dụng"; iconName: "check"; variant: "primary"
                     implicitHeight: 28; fontSize: 11
                     onClicked: studio.updateCurrentSlideJson(jsonArea.text)
                 }

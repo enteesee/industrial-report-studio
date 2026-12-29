@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Cột phải 2026: Cài đặt custom dropdown + Thẻ tóm tắt cân đối (không còn khoảng rỗng chết!) + Token Meter + Xuất báo cáo
+// Cột phải gọn sạch: Cấu hình cốt lõi + QC/Diff + Token + Xuất file
 Rectangle {
     id: insp
     color: studio.palette.surface
@@ -18,10 +18,10 @@ Rectangle {
     }
 
     function formatSizeDims(sizeKey) {
-        if (sizeKey === "4:3") return "10,0 × 7,5 in"
-        if (sizeKey === "16:10") return "12,8 × 8,0 in"
-        if (sizeKey === "a4_landscape") return "29,7 × 21 cm"
-        if (sizeKey === "a4_portrait") return "21 × 29,7 cm"
+        if (sizeKey === "4:3") return "10 × 7,5 in"
+        if (sizeKey === "16:10") return "12,8 × 8 in"
+        if (sizeKey === "a4_landscape") return "29,7 × 21"
+        if (sizeKey === "a4_portrait") return "21 × 29,7"
         return "13,3 × 7,5 in"
     }
 
@@ -32,11 +32,10 @@ Rectangle {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.leftMargin: 13; anchors.rightMargin: 13
-        anchors.topMargin: 14; anchors.bottomMargin: 12
-        spacing: insp.compactMode ? 9 : 12
+        anchors.leftMargin: 12; anchors.rightMargin: 12
+        anchors.topMargin: 12; anchors.bottomMargin: 12
+        spacing: insp.compactMode ? 8 : 10
 
-        // Vùng cài đặt cuộn mượt nếu chiều cao thấp (900x600 không bao giờ tràn hay cắt chữ)
         Flickable {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -48,10 +47,10 @@ Rectangle {
             ColumnLayout {
                 id: topCol
                 width: parent.width
-                spacing: insp.compactMode ? 8 : 11
+                spacing: insp.compactMode ? 8 : 10
 
                 Text {
-                    text: "CẤU HÌNH BÁO CÁO"
+                    text: "CẤU HÌNH"
                     color: studio.palette.textMuted
                     font.family: studio.sansFont
                     font.pixelSize: 10
@@ -59,7 +58,7 @@ Rectangle {
                     font.letterSpacing: 0.9
                 }
 
-                // 1. Kích thước slide (custom dropdown, không chồng chữ)
+                // 1. Kích thước
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 4
                     Text { text: "Kích thước"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium }
@@ -68,8 +67,8 @@ Rectangle {
                         compact: insp.compactMode
                         model: [
                             { id: "16:9", label: "16:9", dim: "13,3 × 7,5 in" },
-                            { id: "4:3", label: "4:3", dim: "10,0 × 7,5 in" },
-                            { id: "16:10", label: "16:10", dim: "12,8 × 8,0 in" },
+                            { id: "4:3", label: "4:3", dim: "10 × 7,5 in" },
+                            { id: "16:10", label: "16:10", dim: "12,8 × 8 in" },
                             { id: "a4_landscape", label: "A4 ngang", dim: "29,7 × 21 cm" },
                             { id: "a4_portrait", label: "A4 dọc", dim: "21 × 29,7 cm" }
                         ]
@@ -89,24 +88,25 @@ Rectangle {
                     }
                 }
 
-                // 2. Theme (custom dropdown kèm ô màu swatch từng theme + lối tắt Tạo từ PPTX)
+                // 2. Theme
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 4
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: 8
+                        spacing: 6
                         Text { text: "Theme"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium; Layout.fillWidth: true }
                         Text {
-                            text: "+ Từ PPTX"
+                            text: "+ PPTX"
                             color: studio.palette.accentFg
                             font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.DemiBold
-                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: insp.requestOpenSettings(1) }
-                        }
-                        Text {
-                            text: "Thư viện"
-                            color: studio.palette.textMuted
-                            font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium
-                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: insp.requestOpenSettings(1) }
+                            MouseArea {
+                                id: fromPptxMa
+                                anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onClicked: insp.requestOpenSettings(1)
+                            }
+                            ToolTip.visible: fromPptxMa.containsMouse
+                            ToolTip.delay: 350
+                            ToolTip.text: "Tạo theme từ PPTX / Thư viện theme"
                         }
                     }
                     StudioDropdown {
@@ -129,11 +129,11 @@ Rectangle {
                     }
                 }
 
-                // 3. Context-aware: Mức sửa / Dịch sang / Mức sáng tạo
+                // 3. Mức sửa / Dịch sang / Sáng tạo
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 4
                     Text {
-                        text: studio.reportMode === "edit_pptx" ? "Mức sửa" : (studio.reportMode === "translate_pptx" ? "Dịch sang" : "Mức sáng tạo")
+                        text: studio.reportMode === "edit_pptx" ? "Mức sửa" : (studio.reportMode === "translate_pptx" ? "Dịch sang" : "Sáng tạo")
                         color: studio.palette.textSecondary
                         font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium
                     }
@@ -143,9 +143,9 @@ Rectangle {
                         Layout.fillWidth: true
                         compact: insp.compactMode
                         model: [
-                            { id: "text_only", label: "Chỉ sửa chữ" },
-                            { id: "content", label: "Nội dung & Số liệu" },
-                            { id: "layout", label: "Nội dung + bố cục" },
+                            { id: "text_only", label: "Chỉ chữ" },
+                            { id: "content", label: "Nội dung" },
+                            { id: "layout", label: "Bố cục" },
                             { id: "redesign", label: "Thiết kế lại" }
                         ]
                         textRole: "label"
@@ -186,12 +186,11 @@ Rectangle {
                         Layout.fillWidth: true
                         compact: insp.compactMode
                         model: [
-                            { id: "strict", label: "Chặt chẽ", desc: "Temp thấp" },
-                            { id: "balanced", label: "Cân bằng", desc: "Chuẩn" },
-                            { id: "creative", label: "Sáng tạo", desc: "Đa biến thể" }
+                            { id: "strict", label: "Chặt chẽ" },
+                            { id: "balanced", label: "Cân bằng" },
+                            { id: "creative", label: "Sáng tạo" }
                         ]
                         textRole: "label"
-                        subtitleRole: "desc"
                         currentIndex: studio.creativityLevel === "strict" ? 0 : (studio.creativityLevel === "creative" ? 2 : 1)
                         onActivated: function(idx) {
                             var ids = ["strict", "balanced", "creative"]
@@ -200,20 +199,19 @@ Rectangle {
                     }
                 }
 
-                // 4. Định dạng xuất file
+                // 4. Định dạng xuất
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 4
-                    Text { text: "Định dạng xuất"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium }
+                    Text { text: "Xuất file"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium }
                     StudioDropdown {
                         Layout.fillWidth: true
                         compact: insp.compactMode
                         model: [
-                            { id: "zip", label: "ZIP chứa PPTX", sub: "RAM" },
-                            { id: "pptx", label: "PPTX trực tiếp", sub: "Native" },
-                            { id: "both", label: "Cả PPTX + ZIP", sub: "Đủ bộ" }
+                            { id: "zip", label: "ZIP (PPTX)" },
+                            { id: "pptx", label: "PPTX" },
+                            { id: "both", label: "PPTX + ZIP" }
                         ]
                         textRole: "label"
-                        subtitleRole: "sub"
                         currentIndex: {
                             var f = studio.reportSettings.export_format || "pptx"
                             return f === "zip" ? 0 : (f === "both" ? 2 : 1)
@@ -225,97 +223,70 @@ Rectangle {
                     }
                 }
 
-                // Thẻ Tóm tắt Chất lượng & Trạng thái Slide (lấp khoảng trống cột phải bằng thông tin hữu ích)
+                // Kiểm định & Diff thu gọn (không lặp số slide/archetype đã hiện ở sân khấu)
                 Rectangle {
                     visible: !insp.compactMode
                     Layout.fillWidth: true
-                    implicitHeight: sumCol.implicitHeight + 18
+                    implicitHeight: qcCol.implicitHeight + 16
                     radius: DesignTokens.rMd
                     color: studio.palette.surfaceRaised
                     border.width: 1
                     border.color: studio.palette.border
 
                     ColumnLayout {
-                        id: sumCol
+                        id: qcCol
                         anchors.fill: parent
-                        anchors.margins: 10
+                        anchors.margins: 8
                         spacing: 7
 
                         RowLayout {
                             Layout.fillWidth: true
                             Text {
-                                text: "KIỂM ĐỊNH & BỘ SLIDE"
+                                text: "KIỂM ĐỊNH"
                                 color: studio.palette.textMuted
                                 font.family: studio.sansFont; font.pixelSize: 9; font.weight: Font.DemiBold; font.letterSpacing: 0.8
                                 Layout.fillWidth: true
                             }
                             StudioChip {
                                 property int sc: (studio.qaReport && studio.qaReport.score !== undefined) ? studio.qaReport.score : 96
-                                text: "QC " + sc + "/100"
+                                text: "QC " + sc
                                 monospace: true
                                 tone: sc >= 85 ? "green" : (sc >= 70 ? "amber" : "red")
                                 implicitHeight: 19
+                                tooltipText: "Điểm kiểm định cục bộ: " + sc + "/100"
                             }
                         }
 
-                        GridLayout {
-                            Layout.fillWidth: true
-                            columns: 2
-                            columnSpacing: 8
-                            rowSpacing: 4
-
-                            Text { text: "Tổng số slide"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 11 }
-                            Text {
-                                Layout.alignment: Qt.AlignRight
-                                text: studio.slidesList.length + " trang"
-                                color: studio.palette.text; font.family: studio.monoFont; font.pixelSize: 11; font.weight: Font.DemiBold
-                            }
-
-                            Text { text: "Archetype"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 11 }
-                            Text {
-                                Layout.alignment: Qt.AlignRight
-                                text: String(studio.selectedSlide.archetype || studio.selectedSlide.layout || "kpi")
-                                color: studio.palette.textSecondary; font.family: studio.monoFont; font.pixelSize: 10
-                            }
-
-                            Text { text: "Tối ưu token"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 11 }
-                            Text {
-                                Layout.alignment: Qt.AlignRight
-                                text: studio.optimizationMode === "economy" ? "Tiết kiệm" : (studio.optimizationMode === "quality" ? "Chất lượng" : "Cân bằng")
-                                color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium
-                            }
-                        }
-
-                        // Phím thao tác nhanh QC & Diff
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 6
-                            Layout.topMargin: 2
                             StudioButton {
                                 Layout.fillWidth: true
                                 text: "Chạy QC"
                                 iconName: "shield"
                                 variant: "secondary"
                                 implicitHeight: 26; iconSize: 12; fontSize: 11
+                                tooltipText: "Kiểm tra mật độ chữ, tương phản & trích dẫn"
                                 onClicked: studio.runLocalCodeQc()
                             }
                             StudioButton {
                                 Layout.fillWidth: true
-                                text: "Diff / Lưu"
+                                text: "Diff"
                                 iconName: "diff"
                                 variant: "secondary"
                                 implicitHeight: 26; iconSize: 12; fontSize: 11
+                                tooltipText: "Duyệt Diff & Glossary"
                                 onClicked: insp.requestOpenSettings(3)
                             }
                         }
                     }
                 }
 
-                // Mục mở rộng Tùy chọn nâng cao (collapsible)
+                // Tùy chọn nâng cao (collapsible)
                 StudioButton {
                     Layout.fillWidth: true
-                    implicitHeight: 28
-                    text: insp.showAdvanced ? "Thu gọn nâng cao" : "Tùy chọn nâng cao"
+                    implicitHeight: 26
+                    text: insp.showAdvanced ? "Thu gọn" : "Nâng cao"
                     iconName: insp.showAdvanced ? "minus" : "plus"
                     variant: "ghost"
                     fontSize: 11
@@ -323,13 +294,11 @@ Rectangle {
                     onClicked: insp.showAdvanced = !insp.showAdvanced
                 }
 
-                // Khối Nâng cao thu gọn
                 ColumnLayout {
                     visible: insp.showAdvanced || studio.awaitingOutlineApproval
                     Layout.fillWidth: true
                     spacing: 7
 
-                    // Duyệt dàn ý trước viết
                     Rectangle {
                         visible: studio.awaitingOutlineApproval
                         Layout.fillWidth: true; implicitHeight: 124; radius: DesignTokens.rMd
@@ -346,20 +315,19 @@ Rectangle {
                                 }
                             }
                             StudioButton {
-                                Layout.fillWidth: true; implicitHeight: 26; text: "Tiếp tục dựng slide"
+                                Layout.fillWidth: true; implicitHeight: 26; text: "Tiếp tục"
                                 variant: "primary"; fontSize: 11
                                 onClicked: studio.approveOutlineAndContinue(outlineTxt.text)
                             }
                         }
                     }
 
-                    // Phạm vi slide cho Patch / Dịch
                     StudioTextField {
                         visible: insp.showAdvanced && (studio.reportMode === "edit_pptx" || studio.reportMode === "translate_pptx")
-                        Layout.fillWidth: true; implicitHeight: 30
+                        Layout.fillWidth: true; implicitHeight: 28
                         monospace: true; fontSize: 11
                         text: (studio.currentProject.report_meta && studio.currentProject.report_meta.slide_scope_expr) || ""
-                        placeholderText: "Phạm vi slide (vd: 1,3-5 | all)"
+                        placeholderText: "Slide: 1,3-5 | all"
                         onEditingFinished: studio.updateReportMetaField("slide_scope_expr", text)
                     }
 
@@ -367,13 +335,15 @@ Rectangle {
                         visible: insp.showAdvanced
                         Layout.fillWidth: true; spacing: 6
                         StudioButton {
-                            Layout.fillWidth: true; implicitHeight: 28; text: "API & Model"
-                            variant: "secondary"; fontSize: 11
+                            Layout.fillWidth: true; implicitHeight: 28; text: "API"
+                            iconName: "settings"
+                            variant: "secondary"; fontSize: 11; iconSize: 12
                             onClicked: insp.requestOpenSettings(2)
                         }
                         StudioButton {
                             Layout.fillWidth: true; implicitHeight: 28; text: "Glossary"
-                            variant: "secondary"; fontSize: 11
+                            iconName: "translate"
+                            variant: "secondary"; fontSize: 11; iconSize: 12
                             onClicked: insp.requestOpenSettings(3)
                         }
                     }
@@ -383,10 +353,10 @@ Rectangle {
 
         Rectangle { Layout.fillWidth: true; height: 1; color: studio.palette.borderSubtle }
 
-        // ==================== THANH NGÂN SÁCH TOKEN TINH TẾ ====================
+        // ==================== NGÂN SÁCH TOKEN GỌN ====================
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: tokCol.implicitHeight + 16
+            implicitHeight: tokCol.implicitHeight + 14
             radius: DesignTokens.rMd
             color: studio.palette.surfaceRaised
             border.width: 1
@@ -401,34 +371,33 @@ Rectangle {
             ColumnLayout {
                 id: tokCol
                 anchors.fill: parent
-                anchors.margins: 9
-                spacing: 6
+                anchors.margins: 8
+                spacing: 5
 
                 RowLayout {
                     Layout.fillWidth: true
                     ColumnLayout {
                         spacing: 1
-                        Text { text: "TOKEN VÀO"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 9; font.weight: Font.DemiBold; font.letterSpacing: 0.7 }
-                        Text { text: insp.formatNumber(parent.parent.parent.parent.tokIn); color: studio.palette.text; font.family: studio.monoFont; font.pixelSize: 15; font.weight: Font.Bold }
+                        Text { text: "VÀO"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 9; font.weight: Font.DemiBold; font.letterSpacing: 0.7 }
+                        Text { text: insp.formatNumber(parent.parent.parent.parent.tokIn); color: studio.palette.text; font.family: studio.monoFont; font.pixelSize: 14; font.weight: Font.Bold }
                     }
                     Item { Layout.fillWidth: true }
                     ColumnLayout {
                         spacing: 1
-                        Text { Layout.alignment: Qt.AlignRight; text: "TOKEN RA"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 9; font.weight: Font.DemiBold; font.letterSpacing: 0.7 }
-                        Text { Layout.alignment: Qt.AlignRight; text: insp.formatNumber(parent.parent.parent.parent.tokOut); color: studio.palette.text; font.family: studio.monoFont; font.pixelSize: 15; font.weight: Font.Bold }
+                        Text { Layout.alignment: Qt.AlignRight; text: "RA"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 9; font.weight: Font.DemiBold; font.letterSpacing: 0.7 }
+                        Text { Layout.alignment: Qt.AlignRight; text: insp.formatNumber(parent.parent.parent.parent.tokOut); color: studio.palette.text; font.family: studio.monoFont; font.pixelSize: 14; font.weight: Font.Bold }
                     }
                 }
 
-                // Thanh tiến độ ngân sách mượt
                 Rectangle {
                     Layout.fillWidth: true
-                    height: 5
-                    radius: 2.5
+                    height: 4
+                    radius: 2
                     color: studio.palette.surfaceHover
                     Rectangle {
                         width: Math.max(4, parent.width * parent.parent.parent.tokRatio)
                         height: parent.height
-                        radius: 2.5
+                        radius: 2
                         color: studio.tokenEstimate.exceeds_budget ? studio.palette.ragRed : studio.palette.accent
                         Behavior on width { NumberAnimation { duration: DesignTokens.animNormal; easing.type: Easing.OutCubic } }
                     }
@@ -439,7 +408,6 @@ Rectangle {
                     Text {
                         Layout.fillWidth: true
                         text: insp.formatNumber(parent.parent.parent.tokTotal) + " / " + insp.formatNumber(parent.parent.parent.tokBudget)
-                              + ((studio.liveUsage.total_tokens || 0) === 0 ? " (ước tính)" : "")
                         color: studio.tokenEstimate.exceeds_budget ? studio.palette.ragRed : studio.palette.textMuted
                         font.family: studio.monoFont
                         font.pixelSize: 10
@@ -454,17 +422,29 @@ Rectangle {
                     }
                 }
             }
+
+            MouseArea {
+                id: tokMa
+                anchors.fill: parent
+                hoverEnabled: true
+            }
+            ToolTip.visible: tokMa.containsMouse
+            ToolTip.delay: 350
+            ToolTip.text: (studio.liveUsage.total_tokens || 0) === 0
+                          ? "Ngân sách token ước tính trước khi chạy"
+                          : "Tổng token đã sử dụng trong phiên"
         }
 
-        // ==================== NÚT XUẤT BÁO CÁO CHÍNH ====================
+        // ==================== NÚT XUẤT CHÍNH ====================
         StudioButton {
             Layout.fillWidth: true
-            implicitHeight: insp.compactMode ? 36 : 40
+            implicitHeight: insp.compactMode ? 36 : 38
             text: "Xuất báo cáo"
             iconName: "export"
             variant: "primary"
             fontSize: 13
             iconSize: 15
+            tooltipText: "Xuất tệp " + String(studio.reportSettings.export_format || "pptx").toUpperCase()
             onClicked: insp.requestExport()
         }
     }

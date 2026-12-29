@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Panel Nhật ký AI — theo dõi trực tiếp AI đang làm gì, đến bước nào, lịch sử gọi theo từng chức năng (lưu local đã scrub bí mật)
+// Nhật ký AI gọn sạch: tiến trình trực tiếp, bộ lọc chức năng, cột bảng rút gọn
 Rectangle {
     id: logPanel
     objectName: "aiLogPanel"
@@ -34,9 +34,9 @@ Rectangle {
     function statusLabel(st) {
         var s = String(st || "ok").toLowerCase()
         if (s === "error") return "LỖI"
-        if (s === "retry") return "THỬ LẠI"
-        if (s === "running") return "ĐANG CHẠY"
-        if (s === "cancelled") return "ĐÃ DỪNG"
+        if (s === "retry") return "LẠI"
+        if (s === "running") return "CHẠY"
+        if (s === "cancelled") return "DỪNG"
         return "OK"
     }
 
@@ -45,76 +45,64 @@ Rectangle {
         anchors.margins: 14
         spacing: 10
 
-        // ==================== HEADER NHẬT KÝ AI ====================
+        // ==================== HEADER NHẬT KÝ GỌN ====================
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
 
             Rectangle {
-                width: 28; height: 28; radius: 7
+                width: 26; height: 26; radius: 7
                 color: studio.isAnyAiRunning ? studio.palette.accentSoft : studio.palette.surfaceRaised
                 border.width: 1
                 border.color: studio.isAnyAiRunning ? studio.palette.accentBorder : studio.palette.border
                 IconGlyph {
                     anchors.centerIn: parent
                     name: "history"
-                    width: 15; height: 15
+                    width: 14; height: 14
                     strokeColor: studio.isAnyAiRunning ? studio.palette.accentFg : studio.palette.textSecondary
                 }
             }
 
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 1
-                RowLayout {
-                    spacing: 6
-                    Text {
-                        text: "Nhật ký AI"
-                        color: studio.palette.text
-                        font.family: studio.sansFont
-                        font.pixelSize: 15
-                        font.weight: Font.DemiBold
-                    }
-                    StudioChip {
-                        text: String(studio.aiLogTotalCount) + " dòng"
-                        monospace: true
-                        tone: "neutral"
-                        implicitHeight: 19
-                    }
-                    StudioChip {
-                        visible: studio.isAnyAiRunning
-                        text: "ĐANG XỬ LÝ"
-                        monospace: true
-                        tone: "accent"
-                        implicitHeight: 19
-                    }
-                }
-                Text {
-                    Layout.fillWidth: true
-                    text: "Chỉ lưu metadata & tóm tắt đã ẩn bí mật cục bộ (tự giữ sau khi mở lại app)"
-                    color: studio.palette.textMuted
-                    font.family: studio.sansFont
-                    font.pixelSize: 11
-                    elide: Text.ElideRight
-                }
+            Text {
+                text: "Nhật ký AI"
+                color: studio.palette.text
+                font.family: studio.sansFont
+                font.pixelSize: 15
+                font.weight: Font.DemiBold
             }
+
+            StudioChip {
+                text: String(studio.aiLogTotalCount)
+                monospace: true
+                tone: "neutral"
+                implicitHeight: 19
+                tooltipText: "Tổng số dòng nhật ký đã lưu"
+            }
+
+            StudioHelpTip {
+                title: "Nhật ký AI"
+                text: "Chỉ lưu metadata & tóm tắt đã ẩn bí mật cục bộ (tự giữ sau khi mở lại app)."
+            }
+
+            Item { Layout.fillWidth: true }
 
             StudioButton {
                 objectName: "refreshAiLogBtn"
-                text: "Làm mới"
                 iconName: "refresh"
                 variant: "secondary"
-                implicitHeight: 28; fontSize: 11; iconSize: 12; horizontalPadding: 9
+                implicitWidth: 28; implicitHeight: 28; iconSize: 13
+                tooltipText: "Làm mới nhật ký"
                 onClicked: studio.refreshAiLog()
             }
 
             StudioButton {
                 objectName: "clearAiLogBtn"
-                text: "Xóa log"
+                text: "Xóa"
                 iconName: "trash"
                 variant: "secondary"
                 implicitHeight: 28; fontSize: 11; iconSize: 12; horizontalPadding: 9
                 enabled: studio.aiLogTotalCount > 0
+                tooltipText: "Xóa toàn bộ nhật ký AI"
                 onClicked: studio.clearAiLog()
             }
 
@@ -127,13 +115,13 @@ Rectangle {
             }
         }
 
-        // ==================== BANNER ĐANG CHẠY TRỰC TIẾP (SPINNER/PULSE + NÚT DỪNG) ====================
+        // ==================== BANNER ĐANG CHẠY GỌN ====================
         Rectangle {
             id: runningBanner
             objectName: "aiLogRunningBanner"
             visible: studio.isAnyAiRunning
             Layout.fillWidth: true
-            implicitHeight: runRow.implicitHeight + 18
+            implicitHeight: runRow.implicitHeight + 14
             radius: DesignTokens.rMd
             color: studio.palette.accentSoft
             border.width: 1.5
@@ -142,16 +130,15 @@ Rectangle {
             RowLayout {
                 id: runRow
                 anchors.fill: parent
-                anchors.margins: 9
-                spacing: 10
+                anchors.margins: 7
+                spacing: 9
 
-                // Hiệu ứng pulse / spinner đang xử lý (tôn trọng reduceMotion)
                 Item {
-                    width: 22; height: 22
+                    width: 20; height: 20
                     Rectangle {
                         id: pulseOuter
                         anchors.centerIn: parent
-                        width: 20; height: 20; radius: 10
+                        width: 18; height: 18; radius: 9
                         color: "transparent"
                         border.width: 2
                         border.color: studio.palette.accent
@@ -165,45 +152,34 @@ Rectangle {
                     }
                     Rectangle {
                         anchors.centerIn: parent
-                        width: 9; height: 9; radius: 4.5
+                        width: 8; height: 8; radius: 4
                         color: studio.palette.accent
                     }
                 }
 
-                ColumnLayout {
+                StudioChip {
+                    text: studio.activeAiFeatureLabel || "AI"
+                    tone: "accent"
+                    implicitHeight: 20
+                }
+
+                Text {
+                    visible: studio.currentProcessingSlide >= 0
+                    text: "Slide " + (studio.currentProcessingSlide + 1)
+                    color: studio.palette.accentFg
+                    font.family: studio.monoFont
+                    font.pixelSize: 11
+                    font.weight: Font.DemiBold
+                }
+
+                Text {
                     Layout.fillWidth: true
-                    spacing: 2
-                    RowLayout {
-                        spacing: 6
-                        StudioChip {
-                            text: studio.activeAiFeatureLabel || "AI"
-                            tone: "accent"
-                            implicitHeight: 19
-                        }
-                        Text {
-                            text: "Đang xử lý trực tiếp..."
-                            color: studio.palette.accentFg
-                            font.family: studio.sansFont
-                            font.pixelSize: 11
-                            font.weight: Font.Bold
-                        }
-                        Text {
-                            visible: studio.currentProcessingSlide >= 0
-                            text: "· Slide " + (studio.currentProcessingSlide + 1)
-                            color: studio.palette.textSecondary
-                            font.family: studio.monoFont
-                            font.pixelSize: 11
-                        }
-                    }
-                    Text {
-                        Layout.fillWidth: true
-                        text: studio.activeAiStepLabel || studio.currentStep || "Đang gọi mô hình AI..."
-                        color: studio.palette.text
-                        font.family: studio.sansFont
-                        font.pixelSize: 12
-                        font.weight: Font.Medium
-                        wrapMode: Text.WordWrap
-                    }
+                    text: studio.activeAiStepLabel || studio.currentStep || "Đang xử lý..."
+                    color: studio.palette.text
+                    font.family: studio.sansFont
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
+                    elide: Text.ElideRight
                 }
 
                 StudioButton {
@@ -211,7 +187,7 @@ Rectangle {
                     text: "Dừng"
                     iconName: "stop"
                     variant: "danger"
-                    implicitHeight: 30; fontSize: 11; iconSize: 12; horizontalPadding: 12
+                    implicitHeight: 28; fontSize: 11; iconSize: 12; horizontalPadding: 11
                     onClicked: studio.stopAllAi()
                 }
             }
@@ -220,7 +196,7 @@ Rectangle {
         // ==================== BỘ LỌC THEO CHỨC NĂNG ====================
         Flow {
             Layout.fillWidth: true
-            spacing: 6
+            spacing: 5
             Repeater {
                 model: studio.aiLogFeatures
                 StudioChip {
@@ -233,7 +209,7 @@ Rectangle {
             }
         }
 
-        // ==================== DANH SÁCH DÒNG NHẬT KÝ AI ====================
+        // ==================== BẢNG NHẬT KÝ GỌN ====================
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -247,27 +223,26 @@ Rectangle {
                 anchors.fill: parent
                 spacing: 0
 
-                // Header cột bảng log
                 Rectangle {
                     Layout.fillWidth: true
-                    height: 30
+                    height: 28
                     color: studio.palette.surfaceAlt
                     RowLayout {
                         anchors.fill: parent
                         anchors.leftMargin: 10; anchors.rightMargin: 10
                         spacing: 8
-                        Text { Layout.preferredWidth: 62; text: "THỜI GIAN"; color: studio.palette.textMuted; font.family: studio.monoFont; font.pixelSize: 9; font.weight: Font.Bold }
-                        Text { Layout.preferredWidth: 86; text: "CHỨC NĂNG"; color: studio.palette.textMuted; font.family: studio.monoFont; font.pixelSize: 9; font.weight: Font.Bold }
-                        Text { Layout.preferredWidth: 124; text: "BƯỚC / MODEL"; color: studio.palette.textMuted; font.family: studio.monoFont; font.pixelSize: 9; font.weight: Font.Bold }
-                        Text { Layout.preferredWidth: 118; text: "TOKEN VÀO/RA"; color: studio.palette.textMuted; font.family: studio.monoFont; font.pixelSize: 9; font.weight: Font.Bold }
-                        Text { Layout.preferredWidth: 58; text: "THỜI LƯỢNG"; color: studio.palette.textMuted; font.family: studio.monoFont; font.pixelSize: 9; font.weight: Font.Bold }
-                        Text { Layout.fillWidth: true; text: "KẾT QUẢ / LỖI (ĐÃ ẨN BÍ MẬT)"; color: studio.palette.textMuted; font.family: studio.monoFont; font.pixelSize: 9; font.weight: Font.Bold }
-                        Text { Layout.preferredWidth: 66; horizontalAlignment: Text.AlignRight; text: "TRẠNG THÁI"; color: studio.palette.textMuted; font.family: studio.monoFont; font.pixelSize: 9; font.weight: Font.Bold }
+                        Text { Layout.preferredWidth: 58; Layout.minimumWidth: 58; Layout.maximumWidth: 58; text: "GIỜ"; color: studio.palette.textMuted; font.family: studio.monoFont; font.pixelSize: 9; font.weight: Font.Bold }
+                        Text { Layout.preferredWidth: 88; Layout.minimumWidth: 88; Layout.maximumWidth: 88; text: "MỤC"; color: studio.palette.textMuted; font.family: studio.monoFont; font.pixelSize: 9; font.weight: Font.Bold }
+                        Text { Layout.preferredWidth: 120; Layout.minimumWidth: 120; Layout.maximumWidth: 120; text: "BƯỚC"; color: studio.palette.textMuted; font.family: studio.monoFont; font.pixelSize: 9; font.weight: Font.Bold }
+                        Text { Layout.preferredWidth: 102; Layout.minimumWidth: 102; Layout.maximumWidth: 102; text: "TOKEN"; color: studio.palette.textMuted; font.family: studio.monoFont; font.pixelSize: 9; font.weight: Font.Bold }
+                        Text { Layout.preferredWidth: 48; Layout.minimumWidth: 48; Layout.maximumWidth: 48; text: "TG"; color: studio.palette.textMuted; font.family: studio.monoFont; font.pixelSize: 9; font.weight: Font.Bold }
+                        Text { Layout.fillWidth: true; text: "CHI TIẾT"; color: studio.palette.textMuted; font.family: studio.monoFont; font.pixelSize: 9; font.weight: Font.Bold }
+                        Text { Layout.preferredWidth: 48; Layout.minimumWidth: 48; Layout.maximumWidth: 48; horizontalAlignment: Text.AlignRight; text: "TT"; color: studio.palette.textMuted; font.family: studio.monoFont; font.pixelSize: 9; font.weight: Font.Bold }
                     }
                 }
                 Rectangle { Layout.fillWidth: true; height: 1; color: studio.palette.border }
 
-                // Trạng thái trống
+                // Trạng thái trống 1 dòng
                 Item {
                     visible: studio.aiLogEntries.length === 0
                     Layout.fillWidth: true
@@ -277,25 +252,18 @@ Rectangle {
                         spacing: 6
                         IconGlyph {
                             Layout.alignment: Qt.AlignHCenter
-                            name: "history"; width: 24; height: 24
+                            name: "history"; width: 22; height: 22
                             strokeColor: studio.palette.textMuted
                         }
                         Text {
                             Layout.alignment: Qt.AlignHCenter
-                            text: "Chưa có dòng Nhật ký AI nào cho bộ lọc hiện tại."
-                            color: studio.palette.textSecondary
-                            font.family: studio.sansFont; font.pixelSize: 12; font.weight: Font.Medium
-                        }
-                        Text {
-                            Layout.alignment: Qt.AlignHCenter
-                            text: "Mọi thao tác gọi AI (Tạo báo cáo, Sửa slide, Dịch, Style, Theme, Chat, Kết nối) sẽ hiện trực tiếp tại đây."
+                            text: "Chưa có nhật ký"
                             color: studio.palette.textMuted
-                            font.family: studio.sansFont; font.pixelSize: 11
+                            font.family: studio.sansFont; font.pixelSize: 12; font.weight: Font.Medium
                         }
                     }
                 }
 
-                // Danh sách log
                 ListView {
                     id: logListView
                     objectName: "aiLogListView"
@@ -309,7 +277,7 @@ Rectangle {
 
                     delegate: Rectangle {
                         width: ListView.view.width
-                        implicitHeight: Math.max(46, rowContent.implicitHeight + 12)
+                        implicitHeight: Math.max(42, rowContent.implicitHeight + 10)
                         color: index % 2 === 0 ? studio.palette.surfaceRaised : studio.palette.surface
 
                         Rectangle {
@@ -324,29 +292,26 @@ Rectangle {
                             anchors.leftMargin: 10; anchors.rightMargin: 10
                             spacing: 8
 
-                            // Thời gian
                             Text {
-                                Layout.preferredWidth: 62
+                                Layout.preferredWidth: 58; Layout.minimumWidth: 58; Layout.maximumWidth: 58
                                 text: modelData.time_display || "—"
                                 color: studio.palette.textMuted
                                 font.family: studio.monoFont; font.pixelSize: 10
                             }
 
-                            // Chức năng
                             Item {
-                                Layout.preferredWidth: 86
+                                Layout.preferredWidth: 88; Layout.minimumWidth: 88; Layout.maximumWidth: 88
                                 implicitHeight: 20
                                 StudioChip {
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: modelData.feature_label || modelData.feature || "AI"
                                     tone: modelData.status === "error" ? "red" : (modelData.status === "retry" ? "amber" : "accent")
-                                    implicitHeight: 20
+                                    implicitHeight: 19
                                 }
                             }
 
-                            // Bước & Model
                             ColumnLayout {
-                                Layout.preferredWidth: 124
+                                Layout.preferredWidth: 120; Layout.minimumWidth: 120; Layout.maximumWidth: 120
                                 spacing: 1
                                 Text {
                                     Layout.fillWidth: true
@@ -364,9 +329,8 @@ Rectangle {
                                 }
                             }
 
-                            // Token vào / ra (+ reasoning nếu có)
                             ColumnLayout {
-                                Layout.preferredWidth: 118
+                                Layout.preferredWidth: 102; Layout.minimumWidth: 102; Layout.maximumWidth: 102
                                 spacing: 1
                                 Text {
                                     Layout.fillWidth: true
@@ -380,35 +344,32 @@ Rectangle {
                                 Text {
                                     visible: Number(modelData.reasoning_tokens || 0) > 0
                                     Layout.fillWidth: true
-                                    text: "suy luận: " + logPanel.formatTok(modelData.reasoning_tokens)
+                                    text: "R: " + logPanel.formatTok(modelData.reasoning_tokens)
                                     color: studio.palette.accentFg
                                     font.family: studio.monoFont; font.pixelSize: 9
                                     elide: Text.ElideRight
                                 }
                             }
 
-                            // Thời lượng
                             Text {
-                                Layout.preferredWidth: 58
+                                Layout.preferredWidth: 48; Layout.minimumWidth: 48; Layout.maximumWidth: 48
                                 text: logPanel.formatDur(modelData.duration_ms)
                                 color: studio.palette.textSecondary
                                 font.family: studio.monoFont; font.pixelSize: 10
                             }
 
-                            // Kết quả / Lỗi đã scrub
                             Text {
                                 Layout.fillWidth: true
                                 text: modelData.summary || "—"
                                 color: modelData.status === "error" ? studio.palette.ragRed : studio.palette.textSecondary
                                 font.family: studio.sansFont; font.pixelSize: 11
                                 wrapMode: Text.Wrap
-                                maximumLineCount: 3
+                                maximumLineCount: 2
                                 elide: Text.ElideRight
                             }
 
-                            // Trạng thái
                             Item {
-                                Layout.preferredWidth: 66
+                                Layout.preferredWidth: 48; Layout.minimumWidth: 48; Layout.maximumWidth: 48
                                 implicitHeight: 20
                                 StudioChip {
                                     anchors.right: parent.right
@@ -416,7 +377,7 @@ Rectangle {
                                     text: logPanel.statusLabel(modelData.status)
                                     monospace: true
                                     tone: logPanel.statusTone(modelData.status)
-                                    implicitHeight: 20
+                                    implicitHeight: 19
                                 }
                             }
                         }

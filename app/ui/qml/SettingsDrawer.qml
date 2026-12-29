@@ -3,26 +3,26 @@ import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
 
-// Hộp thoại Cài đặt 2026: Kỹ năng .md (Agent Skills) | Style & Theme | API & Token | Dịch, Diff & Phiên bản
+// Hộp thoại Cài đặt gọn sạch: Kỹ năng | Theme | API | Dịch / Diff (giải thích chi tiết chuyển vào ? / tooltip)
 Dialog {
     id: dlg
     objectName: "settingsDrawer"
     title: ""
     modal: true
-    width: Math.min(1040, parent ? parent.width - 36 : 1040)
-    height: Math.min(736, parent ? parent.height - 36 : 736)
+    width: Math.min(1020, parent ? parent.width - 36 : 1020)
+    height: Math.min(720, parent ? parent.height - 36 : 720)
     anchors.centerIn: parent
     padding: 0
 
-    property int activeSection: 0 // 0=Skills, 1=Style/Theme, 2=API/Budget, 3=Translate/Diff
+    property int activeSection: 0 // 0=Skills, 1=Theme, 2=API, 3=Diff/Glossary
     property string editingSkillId: ""
     property string similarityMode: "strict"
     property string selectedPptxPath: ""
     property string selectedPptxName: ""
-    property int previewSlideIdx: 0 // 0=KPI, 1=Chart, 2=Table
+    property int previewSlideIdx: 0
     property bool showBeforeTheme: false
     property string exportThemeTargetId: ""
-    property bool showExtractionDetails: true
+    property bool showExtractionDetails: false
     property string lastSyncedBaseUrl: ""
     property string lastSyncedModel: ""
     property string lastSyncedContextWindow: "250000"
@@ -212,7 +212,7 @@ Dialog {
 
     FileDialog {
         id: importSkillDlg
-        title: "Import Skill Markdown (.md) chuẩn Agent Skills"
+        title: "Nhập Skill (.md)"
         fileMode: FileDialog.OpenFiles
         nameFilters: ["Markdown Skills (*.md)"]
         onAccepted: studio.importSkillPaths(selectedFiles)
@@ -229,7 +229,7 @@ Dialog {
 
     FileDialog {
         id: pptxThemeFileDlg
-        title: "Chọn file PowerPoint (.pptx) hoặc .zip chứa 1 PPTX để tạo theme"
+        title: "Chọn .pptx hoặc .zip chứa PPTX"
         fileMode: FileDialog.OpenFile
         nameFilters: studio.pptxOrZipFileFilters
         onAccepted: {
@@ -241,7 +241,7 @@ Dialog {
 
     FileDialog {
         id: styleRefFilesDlg
-        title: "Chọn ảnh mẫu, PPTX hoặc gói .zip mẫu phong cách (Pillow / Vision)"
+        title: "Chọn ảnh mẫu, PPTX hoặc .zip"
         fileMode: FileDialog.OpenFiles
         nameFilters: studio.styleRefFileFilters
         onAccepted: studio.analyzeStyleReferenceFiles(selectedFiles, "inspired")
@@ -266,7 +266,7 @@ Dialog {
 
     FileDialog {
         id: caBundleFileDlg
-        title: "Chọn file chứng chỉ CA nội bộ (.pem / .crt)"
+        title: "Chọn chứng chỉ CA (.pem / .crt)"
         fileMode: FileDialog.OpenFile
         nameFilters: ["Chứng chỉ CA (*.pem *.crt *.cer)", "Tất cả tệp (*)"]
         onAccepted: {
@@ -284,11 +284,10 @@ Dialog {
         // ==================== HEADER HỘP THOẠI ====================
         Rectangle {
             Layout.fillWidth: true
-            height: 54
+            height: 50
             color: studio.palette.surfaceRaised
             radius: DesignTokens.rXl
 
-            // Vuông góc phần đáy header
             Rectangle {
                 anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
                 height: 12; color: parent.color
@@ -297,29 +296,28 @@ Dialog {
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 16; anchors.rightMargin: 12
-                spacing: 12
+                spacing: 10
 
                 Rectangle {
-                    width: 28; height: 28; radius: 7
+                    width: 26; height: 26; radius: 7
                     color: studio.palette.accentSoft
                     border.width: 1; border.color: studio.palette.accentBorder
-                    IconGlyph { anchors.centerIn: parent; name: "settings"; width: 15; height: 15; strokeColor: studio.palette.accentFg }
+                    IconGlyph { anchors.centerIn: parent; name: "settings"; width: 14; height: 14; strokeColor: studio.palette.accentFg }
                 }
 
                 Text {
-                    text: "Cài đặt & Nâng cao"
+                    text: "Cài đặt"
                     color: studio.palette.text
                     font.family: studio.sansFont
                     font.pixelSize: 14
                     font.weight: Font.DemiBold
-                    font.letterSpacing: -0.2
                 }
 
                 Item { Layout.fillWidth: true }
 
                 StudioSegmented {
                     compact: true
-                    items: ["Kỹ năng .md", "Style & Theme", "API & Token", "Dịch / Diff"]
+                    items: ["Kỹ năng", "Theme", "API", "Dịch / Diff"]
                     currentIndex: dlg.activeSection
                     onActivated: function(idx) { dlg.activeSection = idx }
                 }
@@ -328,30 +326,33 @@ Dialog {
                     iconName: "x"
                     variant: "ghost"
                     implicitWidth: 28; implicitHeight: 28; iconSize: 15
+                    tooltipText: "Đóng"
                     onClicked: dlg.close()
                 }
             }
         }
         Rectangle { Layout.fillWidth: true; height: 1; color: studio.palette.border }
 
-        // ==================== TAB 0: AGENT SKILLS .MD MANAGER (SPEC 20) ====================
+        // ==================== TAB 0: KỸ NĂNG .MD ====================
         RowLayout {
             visible: dlg.activeSection === 0
             Layout.fillWidth: true; Layout.fillHeight: true
             Layout.margins: 14; spacing: 14
 
             ColumnLayout {
-                Layout.preferredWidth: 325; Layout.fillHeight: true; spacing: 10
+                Layout.preferredWidth: 310; Layout.fillHeight: true; spacing: 8
 
                 RowLayout {
                     Layout.fillWidth: true
-                    ColumnLayout {
-                        Layout.fillWidth: true; spacing: 2
-                        Text { text: "Kỹ năng .md (Agent Skills)"; color: studio.palette.text; font.family: studio.sansFont; font.pixelSize: 13; font.weight: Font.DemiBold }
-                        Text { text: "Chỉ dẫn văn bản · Progressive disclosure"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 11 }
+                    spacing: 6
+                    Text { text: "Kỹ năng .md"; color: studio.palette.text; font.family: studio.sansFont; font.pixelSize: 13; font.weight: Font.DemiBold }
+                    StudioHelpTip {
+                        title: "Agent Skills (.md)"
+                        text: "Chỉ dẫn văn bản chuẩn Agent Skills (progressive disclosure). Bật/tắt để nạp đúng kỹ năng theo bước."
                     }
+                    Item { Layout.fillWidth: true }
                     StudioButton {
-                        text: "Import .md"
+                        text: "Nhập .md"
                         iconName: "plus"
                         variant: "primary"
                         implicitHeight: 28; fontSize: 11; iconSize: 12; horizontalPadding: 10
@@ -366,7 +367,7 @@ Dialog {
 
                     delegate: Rectangle {
                         width: ListView.view.width
-                        height: 68
+                        height: 62
                         radius: DesignTokens.rMd
                         property bool sel: dlg.editingSkillId === modelData.id
                         color: sel
@@ -415,13 +416,7 @@ Dialog {
                                         tone: sel ? "accent" : "neutral"
                                         implicitHeight: 18
                                     }
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: modelData.source_label || ""
-                                        color: modelData.source === "user" ? studio.palette.accentFg : studio.palette.textMuted
-                                        font.family: studio.sansFont; font.pixelSize: 10
-                                        elide: Text.ElideRight
-                                    }
+                                    Item { Layout.fillWidth: true }
                                     Text {
                                         visible: (modelData.errors && modelData.errors.length > 0) || (modelData.warnings && modelData.warnings.length > 0)
                                         text: (modelData.errors && modelData.errors.length > 0) ? "LỖI" : "CẢNH BÁO"
@@ -461,7 +456,7 @@ Dialog {
                     Layout.fillWidth: true; spacing: 6
                     Text {
                         Layout.fillWidth: true
-                        text: dlg.editingSkillId ? dlg.editingSkillId : "Chọn 1 skill để xem / sửa"
+                        text: dlg.editingSkillId ? dlg.editingSkillId : "Chọn skill"
                         color: studio.palette.text
                         font.family: studio.monoFont; font.pixelSize: 12; font.weight: Font.DemiBold
                         elide: Text.ElideRight
@@ -474,8 +469,9 @@ Dialog {
                     }
                     StudioButton {
                         enabled: dlg.editingSkillId.length > 0
-                        text: "Xuất .md"; iconName: "export"; variant: "secondary"
+                        text: "Xuất"; iconName: "export"; variant: "secondary"
                         implicitHeight: 28; fontSize: 11; iconSize: 12; horizontalPadding: 9
+                        tooltipText: "Xuất tệp .md"
                         onClicked: exportSkillDlg.open()
                     }
                     StudioButton {
@@ -518,7 +514,7 @@ Dialog {
             }
         }
 
-        // ==================== TAB 1: TẠO THEME TỪ PPTX & THƯ VIỆN THEME (SPEC 16) ====================
+        // ==================== TAB 1: THEME & BỐ CỤC ====================
         Flickable {
             visible: dlg.activeSection === 1
             Layout.fillWidth: true; Layout.fillHeight: true
@@ -529,10 +525,10 @@ Dialog {
                 id: stCol
                 width: parent.width - 28; x: 14; y: 14; spacing: 14
 
-                // -------- KHỐI 1: STUDIO TẠO THEME TỪ FILE PPTX + PROMPT TÙY CHỌN --------
+                // -------- KHỐI 1: TẠO THEME TỪ PPTX --------
                 Rectangle {
                     Layout.fillWidth: true
-                    implicitHeight: pptxStudioCol.implicitHeight + 24
+                    implicitHeight: pptxStudioCol.implicitHeight + 22
                     radius: DesignTokens.rLg
                     color: studio.palette.surfaceRaised
                     border.width: 1
@@ -541,57 +537,50 @@ Dialog {
                     ColumnLayout {
                         id: pptxStudioCol
                         anchors.fill: parent
-                        anchors.margins: 12
-                        spacing: 11
+                        anchors.margins: 11
+                        spacing: 9
 
-                        // Header + hành động phụ (Ảnh mẫu, Nhập/Xuất JSON)
                         RowLayout {
                             Layout.fillWidth: true
-                            spacing: 8
+                            spacing: 7
 
-                            Rectangle {
-                                width: 28; height: 28; radius: 7
-                                color: studio.palette.accentSoft
-                                border.width: 1; border.color: studio.palette.accentBorder
-                                IconGlyph { anchors.centerIn: parent; name: "palette"; width: 15; height: 15; strokeColor: studio.palette.accentFg }
+                            IconGlyph { name: "palette"; width: 15; height: 15; strokeColor: studio.palette.accentFg }
+
+                            Text {
+                                text: "Tạo từ PPTX"
+                                color: studio.palette.text
+                                font.family: studio.sansFont; font.pixelSize: 13; font.weight: Font.DemiBold
                             }
 
-                            ColumnLayout {
-                                Layout.fillWidth: true; spacing: 1
-                                Text {
-                                    text: "Tạo theme từ PPTX"
-                                    color: studio.palette.text
-                                    font.family: studio.sansFont; font.pixelSize: 13; font.weight: Font.DemiBold
-                                }
-                                Text {
-                                    text: "Prompt trống = trích nguyên bản 0 token · Hỗ trợ .pptx hoặc .zip chứa PPTX (" + studio.corporateZipHint + ")"
-                                    color: studio.palette.textMuted
-                                    font.family: studio.sansFont; font.pixelSize: 11
-                                    elide: Text.ElideRight
-                                    Layout.fillWidth: true
-                                }
+                            StudioHelpTip {
+                                title: "Tạo theme từ PPTX / ZIP"
+                                text: "Prompt trống = trích nguyên bản 0 token. Nhập prompt nếu muốn AI tinh chỉnh màu/font/bo góc.\n" + (studio.corporateZipHint || "")
                             }
+
+                            Item { Layout.fillWidth: true }
 
                             StudioButton {
                                 text: "Ảnh mẫu"
                                 iconName: "image"
                                 variant: "ghost"
-                                implicitHeight: 28; fontSize: 11; iconSize: 12; horizontalPadding: 9
-                                tooltipText: "Trích bảng màu từ ảnh mẫu (Pillow / Vision)"
+                                implicitHeight: 26; fontSize: 11; iconSize: 12; horizontalPadding: 8
+                                tooltipText: "Trích bảng màu từ ảnh mẫu"
                                 onClicked: styleRefFilesDlg.open()
                             }
                             StudioButton {
-                                text: "Nhập JSON"
+                                text: "Nhập"
                                 iconName: "import"
                                 variant: "secondary"
-                                implicitHeight: 28; fontSize: 11; iconSize: 12; horizontalPadding: 9
+                                implicitHeight: 26; fontSize: 11; iconSize: 12; horizontalPadding: 8
+                                tooltipText: "Nhập theme.json"
                                 onClicked: importThemeJsonDlg.open()
                             }
                             StudioButton {
-                                text: "Xuất JSON"
+                                text: "Xuất"
                                 iconName: "export"
                                 variant: "secondary"
-                                implicitHeight: 28; fontSize: 11; iconSize: 12; horizontalPadding: 9
+                                implicitHeight: 26; fontSize: 11; iconSize: 12; horizontalPadding: 8
+                                tooltipText: "Xuất theme.json"
                                 onClicked: {
                                     dlg.exportThemeTargetId = (studio.extractedStyle && studio.extractedStyle.theme) ? "__extracted__" : ""
                                     exportThemeJsonDlg.open()
@@ -599,28 +588,27 @@ Dialog {
                             }
                         }
 
-                        // Thanh nhập: Chọn file .pptx + Ô prompt tùy chọn + Mức giống + Nút Phân tích
                         RowLayout {
                             Layout.fillWidth: true
-                            spacing: 8
+                            spacing: 7
 
                             StudioButton {
-                                text: dlg.selectedPptxName.length > 0 ? dlg.selectedPptxName : "Chọn .pptx / .zip"
+                                text: dlg.selectedPptxName.length > 0 ? dlg.selectedPptxName : "Chọn PPTX"
                                 iconName: "slide"
                                 variant: dlg.selectedPptxName.length > 0 ? "accentSoft" : "secondary"
-                                implicitHeight: 34
-                                Layout.preferredWidth: Math.min(204, Math.max(140, implicitWidth))
+                                implicitHeight: 32
+                                Layout.preferredWidth: Math.min(196, Math.max(120, implicitWidth))
                                 fontSize: 11; iconSize: 13; horizontalPadding: 10
-                                tooltipText: dlg.selectedPptxPath || "Chọn file PowerPoint (.pptx) hoặc .zip chứa 1 PPTX để trích hệ thiết kế"
+                                tooltipText: dlg.selectedPptxPath || "Chọn tệp .pptx hoặc .zip chứa 1 PPTX"
                                 onClicked: pptxThemeFileDlg.open()
                             }
 
                             StudioTextField {
                                 id: themePromptInput
                                 Layout.fillWidth: true
-                                implicitHeight: 34
+                                implicitHeight: 32
                                 fontSize: 11
-                                placeholderText: "Prompt tùy chọn (trống = giữ nguyên bản; vd: đổi accent xanh lam, nền sáng, bo góc 8px)..."
+                                placeholderText: "Prompt tinh chỉnh (trống = giữ gốc)..."
                                 onAccepted: {
                                     if (dlg.selectedPptxPath.length > 0 && !studio.isAnalyzingStyle) {
                                         dlg.showBeforeTheme = false
@@ -630,11 +618,11 @@ Dialog {
                             }
 
                             StudioDropdown {
-                                implicitWidth: 124; compact: true
+                                implicitWidth: 116; compact: true
                                 model: [
                                     { v: "strict", label: "Giống chặt" },
                                     { v: "inspired", label: "Cảm hứng" },
-                                    { v: "colors_only", label: "Chỉ lấy màu" }
+                                    { v: "colors_only", label: "Chỉ màu" }
                                 ]
                                 textRole: "label"
                                 currentIndex: dlg.similarityMode === "strict" ? 0 : (dlg.similarityMode === "colors_only" ? 2 : 1)
@@ -645,11 +633,11 @@ Dialog {
                             }
 
                             StudioButton {
-                                text: studio.isAnalyzingStyle ? "Đang phân tích..." : "Phân tích"
+                                text: studio.isAnalyzingStyle ? "Đang chạy..." : "Phân tích"
                                 iconName: studio.isAnalyzingStyle ? "refresh" : "play"
                                 variant: "primary"
                                 enabled: dlg.selectedPptxPath.length > 0 && !studio.isAnalyzingStyle
-                                implicitHeight: 34; fontSize: 11; iconSize: 12; horizontalPadding: 14
+                                implicitHeight: 32; fontSize: 11; iconSize: 12; horizontalPadding: 12
                                 onClicked: {
                                     dlg.showBeforeTheme = false
                                     studio.analyzeThemeFromPptx(dlg.selectedPptxPath, themePromptInput.text, dlg.similarityMode)
@@ -657,7 +645,7 @@ Dialog {
                             }
                         }
 
-                        // -------- KHỐI PREVIEW SLIDE THẬT (KPI / CHART / TABLE) + CHỈNH TOKEN CƠ BẢN --------
+                        // Preview slide thật + chỉnh token
                         Rectangle {
                             visible: Boolean(studio.extractedStyle && studio.extractedStyle.theme)
                             Layout.fillWidth: true
@@ -673,13 +661,11 @@ Dialog {
                                 anchors.margins: 10
                                 spacing: 14
 
-                                // CỘT TRÁI: Xem trước trên slide mẫu thật KPI / Chart / Table + So sánh trước/sau + Báo cáo trích xuất
                                 ColumnLayout {
                                     Layout.fillWidth: true
                                     Layout.preferredWidth: 55
                                     spacing: 8
 
-                                    // Thanh công cụ preview: KPI | Biểu đồ | Bảng + (Sau AI | Gốc PPTX) + WCAG badge
                                     RowLayout {
                                         Layout.fillWidth: true
                                         spacing: 6
@@ -694,7 +680,7 @@ Dialog {
                                         StudioSegmented {
                                             visible: Boolean(studio.extractedStyle && studio.extractedStyle.ai_refined)
                                             compact: true
-                                            items: ["Sau AI", "Gốc PPTX"]
+                                            items: ["Sau AI", "Gốc"]
                                             currentIndex: dlg.showBeforeTheme ? 1 : 0
                                             onActivated: function(idx) { dlg.showBeforeTheme = (idx === 1) }
                                         }
@@ -704,22 +690,20 @@ Dialog {
                                         StudioChip {
                                             property var wcag: (studio.extractedStyle && studio.extractedStyle.wcag_summary) || ({})
                                             property bool ok: Boolean(wcag.passed)
-                                            text: ok
-                                                  ? ("WCAG AA · " + Number(wcag.text_ratio || 4.5).toFixed(1) + ":1")
-                                                  : ("Sửa WCAG · " + Number(wcag.text_ratio || 0).toFixed(1) + ":1")
+                                            text: (ok ? "AA " : "Sửa ") + Number(wcag.text_ratio || 4.5).toFixed(1) + ":1"
                                             tone: ok ? "green" : "amber"
                                             monospace: true
                                             clickable: !ok
                                             implicitHeight: 22
+                                            tooltipText: ok ? "Đạt tương phản WCAG AA" : "Bấm để tự sửa tương phản WCAG AA"
                                             onClicked: studio.autoFixExtractedContrast()
                                         }
                                     }
 
-                                    // Sân khấu SlidePreview thật render ở độ phân giải chuẩn 820×461 rồi scale mượt (0 cắt chữ, 100% khớp stage)
                                     Rectangle {
                                         id: previewStageBox
                                         Layout.fillWidth: true
-                                        implicitHeight: 260
+                                        implicitHeight: 256
                                         radius: DesignTokens.rMd
                                         color: studio.palette.stageBg
                                         border.width: 1
@@ -740,139 +724,55 @@ Dialog {
                                         }
                                     }
 
-                                    // Thông báo ngắn + Diff trước/sau + Báo cáo trích được / không trích được
-                                    Rectangle {
+                                    RowLayout {
+                                        Layout.fillWidth: true; spacing: 6
+                                        StudioChip {
+                                            text: (studio.extractedStyle && studio.extractedStyle.usage && studio.extractedStyle.usage.total_tokens > 0)
+                                                  ? (String(studio.extractedStyle.usage.total_tokens) + " tok")
+                                                  : "0 tok"
+                                            monospace: true
+                                            tone: (studio.extractedStyle && studio.extractedStyle.usage && studio.extractedStyle.usage.total_tokens > 0) ? "accent" : "green"
+                                            implicitHeight: 20
+                                        }
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: studio.extractedStyle.vision_notice || "Đã trích xuất."
+                                            color: studio.palette.textSecondary
+                                            font.family: studio.sansFont; font.pixelSize: 10
+                                            elide: Text.ElideRight
+                                        }
+                                        StudioHelpTip {
+                                            title: "Chi tiết trích xuất"
+                                            text: {
+                                                var rep = (studio.extractedStyle && studio.extractedStyle.extraction_report) || ({})
+                                                var ex = (rep.extracted || []).join("\n• ")
+                                                var ms = (rep.missing || []).join("\n• ")
+                                                var out = ""
+                                                if (ex.length > 0) out += "Trích được:\n• " + ex
+                                                if (ms.length > 0) out += (out.length > 0 ? "\n\n" : "") + "Mặc định:\n• " + ms
+                                                return out.length > 0 ? out : (studio.extractedStyle.vision_notice || "Đã trích xuất theme.")
+                                            }
+                                            popupWidth: 320
+                                        }
+                                    }
+
+                                    Flow {
+                                        visible: Boolean(studio.extractedStyle && studio.extractedStyle.token_diff && studio.extractedStyle.token_diff.length > 0)
                                         Layout.fillWidth: true
-                                        implicitHeight: reportCol.implicitHeight + 16
-                                        radius: DesignTokens.rSm
-                                        color: studio.palette.surfaceAlt
-                                        border.width: 1
-                                        border.color: studio.palette.border
-
-                                        ColumnLayout {
-                                            id: reportCol
-                                            anchors.left: parent.left
-                                            anchors.right: parent.right
-                                            anchors.top: parent.top
-                                            anchors.margins: 8
-                                            spacing: 5
-
-                                            RowLayout {
-                                                Layout.fillWidth: true; spacing: 6
-                                                Text {
-                                                    Layout.fillWidth: true
-                                                    Layout.preferredWidth: 1
-                                                    text: studio.extractedStyle.vision_notice || "Đã trích xuất theme."
-                                                    color: studio.palette.textSecondary
-                                                    font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium
-                                                    wrapMode: Text.Wrap
-                                                    lineHeight: 1.2
-                                                }
-                                                StudioChip {
-                                                    Layout.alignment: Qt.AlignTop
-                                                    visible: Boolean(studio.extractedStyle && studio.extractedStyle.usage && studio.extractedStyle.usage.total_tokens > 0)
-                                                    text: String((studio.extractedStyle.usage && studio.extractedStyle.usage.total_tokens) || 0) + " tok"
-                                                    monospace: true; tone: "accent"; implicitHeight: 18
-                                                }
-                                                StudioChip {
-                                                    Layout.alignment: Qt.AlignTop
-                                                    visible: Boolean(studio.extractedStyle && (!studio.extractedStyle.usage || studio.extractedStyle.usage.total_tokens === 0))
-                                                    text: "0 token"
-                                                    monospace: true; tone: "green"; implicitHeight: 18
-                                                }
-                                            }
-
-                                            // Diff token trước / sau gọn (tối đa 4 chip chính + badge tổng số thay đổi)
-                                            Flow {
-                                                visible: Boolean(studio.extractedStyle && studio.extractedStyle.token_diff && studio.extractedStyle.token_diff.length > 0)
-                                                Layout.fillWidth: true
-                                                spacing: 5
-                                                Repeater {
-                                                    model: (studio.extractedStyle && studio.extractedStyle.token_diff) ? studio.extractedStyle.token_diff.slice(0, 4) : []
-                                                    StudioChip {
-                                                        text: (modelData.label || modelData.field) + ": " + String(modelData.before) + " → " + String(modelData.after)
-                                                        monospace: true
-                                                        tone: "accent"
-                                                        implicitHeight: 19
-                                                    }
-                                                }
-                                                StudioChip {
-                                                    visible: Boolean(studio.extractedStyle && studio.extractedStyle.token_diff && studio.extractedStyle.token_diff.length > 4)
-                                                    text: "+" + String((studio.extractedStyle.token_diff ? studio.extractedStyle.token_diff.length : 0) - 4) + " token"
-                                                    monospace: true
-                                                    tone: "neutral"
-                                                    implicitHeight: 19
-                                                }
-                                            }
-
-                                            // Tóm tắt phần trích được / không trích được
-                                            RowLayout {
-                                                visible: Boolean(
-                                                    studio.extractedStyle && studio.extractedStyle.extraction_report
-                                                    && ((studio.extractedStyle.extraction_report.extracted && studio.extractedStyle.extraction_report.extracted.length > 0)
-                                                        || (studio.extractedStyle.extraction_report.missing && studio.extractedStyle.extraction_report.missing.length > 0))
-                                                )
-                                                Layout.fillWidth: true
-                                                spacing: 12
-
-                                                ColumnLayout {
-                                                    Layout.fillWidth: true
-                                                    Layout.preferredWidth: 55
-                                                    Layout.alignment: Qt.AlignTop
-                                                    spacing: 3
-                                                    Text {
-                                                        Layout.fillWidth: true
-                                                        text: "TRÍCH ĐƯỢC"
-                                                        color: studio.palette.ragGreen
-                                                        font.family: studio.sansFont; font.pixelSize: 9; font.weight: Font.Bold; font.letterSpacing: 0.6
-                                                        wrapMode: Text.Wrap
-                                                    }
-                                                    Repeater {
-                                                        model: (studio.extractedStyle && studio.extractedStyle.extraction_report && studio.extractedStyle.extraction_report.extracted)
-                                                               ? studio.extractedStyle.extraction_report.extracted.slice(0, 3) : []
-                                                        Text {
-                                                            Layout.fillWidth: true
-                                                            text: "· " + String(modelData)
-                                                            color: studio.palette.textSecondary
-                                                            font.family: studio.sansFont; font.pixelSize: 10
-                                                            wrapMode: Text.Wrap
-                                                            lineHeight: 1.2
-                                                        }
-                                                    }
-                                                }
-
-                                                ColumnLayout {
-                                                    Layout.fillWidth: true
-                                                    Layout.preferredWidth: 45
-                                                    Layout.alignment: Qt.AlignTop
-                                                    spacing: 3
-                                                    visible: Boolean(studio.extractedStyle && studio.extractedStyle.extraction_report && studio.extractedStyle.extraction_report.missing && studio.extractedStyle.extraction_report.missing.length > 0)
-                                                    Text {
-                                                        Layout.fillWidth: true
-                                                        text: "KHÔNG TRÍCH ĐƯỢC / MẶC ĐỊNH"
-                                                        color: studio.palette.textMuted
-                                                        font.family: studio.sansFont; font.pixelSize: 9; font.weight: Font.Bold; font.letterSpacing: 0.6
-                                                        wrapMode: Text.Wrap
-                                                    }
-                                                    Repeater {
-                                                        model: (studio.extractedStyle && studio.extractedStyle.extraction_report && studio.extractedStyle.extraction_report.missing)
-                                                               ? studio.extractedStyle.extraction_report.missing.slice(0, 3) : []
-                                                        Text {
-                                                            Layout.fillWidth: true
-                                                            text: "· " + String(modelData)
-                                                            color: studio.palette.textMuted
-                                                            font.family: studio.sansFont; font.pixelSize: 10
-                                                            wrapMode: Text.Wrap
-                                                            lineHeight: 1.2
-                                                        }
-                                                    }
-                                                }
+                                        spacing: 5
+                                        Repeater {
+                                            model: (studio.extractedStyle && studio.extractedStyle.token_diff) ? studio.extractedStyle.token_diff.slice(0, 4) : []
+                                            StudioChip {
+                                                text: (modelData.label || modelData.field) + ": " + String(modelData.before) + " → " + String(modelData.after)
+                                                monospace: true
+                                                tone: "accent"
+                                                implicitHeight: 19
                                             }
                                         }
                                     }
                                 }
 
-                                // CỘT PHẢI: Đặt tên, chỉnh token cơ bản (Nền, Bề mặt, Chữ, Accent, Font, Bo góc) & Lưu / Áp dụng
+                                // CỘT PHẢI: Chỉnh token gọn
                                 ColumnLayout {
                                     Layout.fillWidth: true
                                     Layout.preferredWidth: 45
@@ -880,27 +780,25 @@ Dialog {
 
                                     ColumnLayout {
                                         Layout.fillWidth: true; spacing: 3
-                                        Text { text: "Tên theme"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.DemiBold }
+                                        Text { text: "Tên"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.DemiBold }
                                         StudioTextField {
                                             id: themeNameField
                                             Layout.fillWidth: true; implicitHeight: 30; fontSize: 12
                                             text: (studio.extractedStyle.theme && studio.extractedStyle.theme.name) || ""
-                                            placeholderText: "Đặt tên theme tùy chỉnh..."
+                                            placeholderText: "Tên theme..."
                                             onEditingFinished: studio.updateExtractedStyleField("name", text)
                                         }
                                     }
 
-                                    // 4 màu cốt lõi (kèm ô màu swatch sống)
                                     GridLayout {
                                         Layout.fillWidth: true
                                         columns: 2
                                         columnSpacing: 8
-                                        rowSpacing: 7
+                                        rowSpacing: 6
 
-                                        // Màu nền
                                         ColumnLayout {
-                                            Layout.fillWidth: true; spacing: 3
-                                            Text { text: "Màu nền"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
+                                            Layout.fillWidth: true; spacing: 2
+                                            Text { text: "Nền"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
                                             RowLayout {
                                                 Layout.fillWidth: true; spacing: 5
                                                 Rectangle {
@@ -917,10 +815,9 @@ Dialog {
                                             }
                                         }
 
-                                        // Màu bề mặt
                                         ColumnLayout {
-                                            Layout.fillWidth: true; spacing: 3
-                                            Text { text: "Màu bề mặt"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
+                                            Layout.fillWidth: true; spacing: 2
+                                            Text { text: "Bề mặt"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
                                             RowLayout {
                                                 Layout.fillWidth: true; spacing: 5
                                                 Rectangle {
@@ -937,10 +834,9 @@ Dialog {
                                             }
                                         }
 
-                                        // Màu chữ chính
                                         ColumnLayout {
-                                            Layout.fillWidth: true; spacing: 3
-                                            Text { text: "Màu chữ"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
+                                            Layout.fillWidth: true; spacing: 2
+                                            Text { text: "Chữ"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
                                             RowLayout {
                                                 Layout.fillWidth: true; spacing: 5
                                                 Rectangle {
@@ -957,10 +853,9 @@ Dialog {
                                             }
                                         }
 
-                                        // Màu nhấn Accent
                                         ColumnLayout {
-                                            Layout.fillWidth: true; spacing: 3
-                                            Text { text: "Màu nhấn"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
+                                            Layout.fillWidth: true; spacing: 2
+                                            Text { text: "Nhấn"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
                                             RowLayout {
                                                 Layout.fillWidth: true; spacing: 5
                                                 Rectangle {
@@ -978,12 +873,11 @@ Dialog {
                                         }
                                     }
 
-                                    // Font & Cỡ chữ
                                     RowLayout {
                                         Layout.fillWidth: true; spacing: 8
                                         ColumnLayout {
-                                            Layout.fillWidth: true; spacing: 3
-                                            Text { text: "Font chính"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
+                                            Layout.fillWidth: true; spacing: 2
+                                            Text { text: "Font"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
                                             StudioTextField {
                                                 Layout.fillWidth: true; implicitHeight: 28; fontSize: 11
                                                 text: (studio.extractedStyle.theme && studio.extractedStyle.theme.font_family) || ""
@@ -992,8 +886,8 @@ Dialog {
                                             }
                                         }
                                         ColumnLayout {
-                                            Layout.preferredWidth: 74; spacing: 3
-                                            Text { text: "Cỡ chữ"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
+                                            Layout.preferredWidth: 68; spacing: 2
+                                            Text { text: "Cỡ"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
                                             StudioTextField {
                                                 Layout.fillWidth: true; implicitHeight: 28; monospace: true; fontSize: 11
                                                 text: String((studio.extractedStyle.theme && studio.extractedStyle.theme.base_font_size) || 13)
@@ -1003,18 +897,9 @@ Dialog {
                                         }
                                     }
 
-                                    // Bo góc (px) dạng chọn nhanh gọn
                                     ColumnLayout {
                                         Layout.fillWidth: true; spacing: 3
-                                        RowLayout {
-                                            Layout.fillWidth: true
-                                            Text { text: "Bo góc thẻ"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium; Layout.fillWidth: true }
-                                            Text {
-                                                text: String((studio.extractedStyle.theme && studio.extractedStyle.theme.corner_radius !== undefined) ? studio.extractedStyle.theme.corner_radius : 6) + " px"
-                                                color: studio.palette.textMuted
-                                                font.family: studio.monoFont; font.pixelSize: 10
-                                            }
-                                        }
+                                        Text { text: "Bo góc"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.Medium }
                                         RowLayout {
                                             Layout.fillWidth: true; spacing: 4
                                             Repeater {
@@ -1022,8 +907,8 @@ Dialog {
                                                 StudioChip {
                                                     Layout.fillWidth: true
                                                     property int curR: (studio.extractedStyle.theme && studio.extractedStyle.theme.corner_radius !== undefined) ? Number(studio.extractedStyle.theme.corner_radius) : 6
-                                                    text: modelData === 0 ? "Vuông" : (modelData + "px")
-                                                    monospace: modelData > 0
+                                                    text: modelData === 0 ? "0" : (modelData + "px")
+                                                    monospace: true
                                                     clickable: true
                                                     active: curR === modelData
                                                     implicitHeight: 24
@@ -1033,10 +918,8 @@ Dialog {
                                         }
                                     }
 
-                                    // Palette biểu đồ rút gọn
                                     RowLayout {
                                         Layout.fillWidth: true; spacing: 6
-                                        Text { text: "Palette biểu đồ"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 10 }
                                         Row {
                                             spacing: 4
                                             Repeater {
@@ -1050,33 +933,33 @@ Dialog {
                                         }
                                         Item { Layout.fillWidth: true }
                                         StudioButton {
-                                            text: "Tự sửa WCAG"
+                                            text: "WCAG"
                                             iconName: "shield"
                                             variant: "ghost"
                                             implicitHeight: 24; fontSize: 10; iconSize: 11; horizontalPadding: 7
+                                            tooltipText: "Tự chỉnh tương phản đạt WCAG AA"
                                             onClicked: studio.autoFixExtractedContrast()
                                         }
                                     }
 
                                     Item { Layout.fillHeight: true }
 
-                                    // Nút hành động chính: Lưu vào thư viện + Áp dụng ngay
                                     RowLayout {
                                         Layout.fillWidth: true; spacing: 6
                                         StudioButton {
                                             Layout.fillWidth: true
-                                            text: "Lưu thư viện"
+                                            text: "Lưu"
                                             iconName: "save"
                                             variant: "primary"
-                                            implicitHeight: 32; fontSize: 11; iconSize: 13
+                                            implicitHeight: 30; fontSize: 11; iconSize: 13
                                             onClicked: studio.saveExtractedStyleAsTheme(themeNameField.text)
                                         }
                                         StudioButton {
                                             Layout.fillWidth: true
-                                            text: "Áp dụng ngay"
+                                            text: "Áp dụng"
                                             iconName: "check"
                                             variant: "accentSoft"
-                                            implicitHeight: 32; fontSize: 11; iconSize: 13
+                                            implicitHeight: 30; fontSize: 11; iconSize: 13
                                             onClicked: {
                                                 studio.updateExtractedStyleField("name", themeNameField.text)
                                                 studio.applyExtractedStyle()
@@ -1089,27 +972,17 @@ Dialog {
                     }
                 }
 
-                // -------- KHỐI 2: THƯ VIỆN THEME TÙY CHỈNH (Lưu ngoài repo, CRUD + Xuất/Nhập JSON) --------
+                // -------- KHỐI 2: THEME TÙY CHỈNH --------
                 ColumnLayout {
+                    visible: studio.customThemesList.length > 0
                     Layout.fillWidth: true; spacing: 8
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Text {
-                            text: "THƯ VIỆN THEME TÙY CHỈNH (" + studio.customThemesList.length + ")"
-                            color: studio.palette.textMuted
-                            font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.DemiBold; font.letterSpacing: 0.9
-                            Layout.fillWidth: true
-                        }
-                        Text {
-                            visible: studio.customThemesList.length === 0
-                            text: "Lưu theme từ PPTX hoặc nhập theme.json để dùng cho mọi chế độ"
-                            color: studio.palette.textMuted
-                            font.family: studio.sansFont; font.pixelSize: 10
-                        }
+                    Text {
+                        text: "TÙY CHỈNH (" + studio.customThemesList.length + ")"
+                        color: studio.palette.textMuted
+                        font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.DemiBold; font.letterSpacing: 0.9
                     }
 
                     Flow {
-                        visible: studio.customThemesList.length > 0
                         Layout.fillWidth: true
                         spacing: 10
                         Repeater {
@@ -1137,21 +1010,21 @@ Dialog {
                                         iconName: "copy"
                                         variant: "secondary"
                                         implicitWidth: 26; implicitHeight: 24; iconSize: 11
-                                        tooltipText: "Nhân bản theme"
+                                        tooltipText: "Nhân bản"
                                         onClicked: studio.duplicateThemeById(modelData.id)
                                     }
                                     StudioButton {
                                         iconName: "export"
                                         variant: "secondary"
                                         implicitWidth: 26; implicitHeight: 24; iconSize: 11
-                                        tooltipText: "Xuất theme.json"
+                                        tooltipText: "Xuất JSON"
                                         onClicked: { dlg.exportThemeTargetId = modelData.id; exportThemeJsonDlg.open() }
                                     }
                                     StudioButton {
                                         iconName: "trash"
                                         variant: "danger"
                                         implicitWidth: 26; implicitHeight: 24; iconSize: 11
-                                        tooltipText: "Xóa theme tùy chỉnh"
+                                        tooltipText: "Xóa"
                                         onClicked: studio.deleteCustomThemeById(modelData.id)
                                     }
                                 }
@@ -1160,15 +1033,18 @@ Dialog {
                     }
                 }
 
-                Rectangle { Layout.fillWidth: true; height: 1; color: studio.palette.borderSubtle }
-
-                // -------- KHỐI 3: 6 THEME DOANH NGHIỆP & CÔNG NGHIỆP CHUẨN WCAG AA --------
+                // -------- KHỐI 3: 6 THEME MẶC ĐỊNH --------
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 8
                     RowLayout {
                         Layout.fillWidth: true
-                        Text { text: "6 THEME DOANH NGHIỆP & CÔNG NGHIỆP CHUẨN WCAG AA"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.DemiBold; font.letterSpacing: 0.9; Layout.fillWidth: true }
-                        Text { text: "5 nền sáng in/chiếu + 1 tối phòng họp · Bấm để áp dụng"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 10 }
+                        spacing: 6
+                        Text { text: "THEME MẶC ĐỊNH"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.DemiBold; font.letterSpacing: 0.9 }
+                        StudioHelpTip {
+                            title: "6 Theme chuẩn WCAG AA"
+                            text: "5 theme nền sáng tối ưu in/chiếu + 1 theme tối phòng họp. Rê chuột lên thẻ để xem loại báo cáo phù hợp, bấm để áp dụng."
+                        }
+                        Item { Layout.fillWidth: true }
                     }
                     GridLayout {
                         Layout.fillWidth: true; columns: 3; columnSpacing: 10; rowSpacing: 10
@@ -1200,15 +1076,24 @@ Dialog {
 
                 Rectangle { Layout.fillWidth: true; height: 1; color: studio.palette.borderSubtle }
 
+                // -------- KHỐI 4: 14 BỐ CỤC SLIDE --------
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 6
-                    Text { text: "14 ARCHETYPE BỐ CỤC (BẤM ĐỂ THÊM SLIDE MẪU)"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.DemiBold; font.letterSpacing: 0.9 }
+                    RowLayout {
+                        Layout.fillWidth: true; spacing: 6
+                        Text { text: "BỐ CỤC SLIDE (14)"; color: studio.palette.textMuted; font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.DemiBold; font.letterSpacing: 0.9 }
+                        StudioHelpTip {
+                            title: "Thêm slide mẫu"
+                            text: "Bấm vào một bố cục để thêm slide mới vào bộ báo cáo."
+                        }
+                        Item { Layout.fillWidth: true }
+                    }
                     GridLayout {
                         Layout.fillWidth: true; columns: 4; columnSpacing: 7; rowSpacing: 7
                         Repeater {
                             model: studio.archetypesList
                             Rectangle {
-                                Layout.fillWidth: true; implicitHeight: 48; radius: DesignTokens.rMd
+                                Layout.fillWidth: true; implicitHeight: 36; radius: DesignTokens.rMd
                                 property bool isCurrent: studio.selectedSlide.layout === modelData.layout
                                 color: isCurrent
                                        ? (archMa.containsMouse ? studio.palette.selectedHoverBg : studio.palette.selectedBg)
@@ -1216,18 +1101,10 @@ Dialog {
                                 border.width: 1; border.color: isCurrent ? studio.palette.selectedBorder : studio.palette.border
                                 Behavior on color { ColorAnimation { duration: DesignTokens.animFast } }
 
-                                ColumnLayout {
-                                    anchors.fill: parent; anchors.margins: 8; spacing: 3
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        Text { text: modelData.label || ""; color: studio.palette.text; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.DemiBold; Layout.fillWidth: true; elide: Text.ElideRight }
-                                        Text { text: modelData.layout || ""; color: studio.palette.accentFg; font.family: studio.monoFont; font.pixelSize: 9; font.weight: Font.DemiBold }
-                                    }
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: (modelData.variants || []).join(" · ")
-                                        color: studio.palette.textMuted; font.family: studio.monoFont; font.pixelSize: 9; elide: Text.ElideRight
-                                    }
+                                RowLayout {
+                                    anchors.fill: parent; anchors.leftMargin: 9; anchors.rightMargin: 8; spacing: 5
+                                    Text { text: modelData.label || ""; color: studio.palette.text; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium; Layout.fillWidth: true; elide: Text.ElideRight }
+                                    Text { text: modelData.layout || ""; color: studio.palette.textMuted; font.family: studio.monoFont; font.pixelSize: 9 }
                                 }
                                 MouseArea {
                                     id: archMa
@@ -1237,6 +1114,9 @@ Dialog {
                                         dlg.close()
                                     }
                                 }
+                                ToolTip.visible: archMa.containsMouse
+                                ToolTip.delay: 380
+                                ToolTip.text: (modelData.label || "") + " (" + (modelData.variants || []).join(" · ") + ")"
                             }
                         }
                     }
@@ -1244,62 +1124,46 @@ Dialog {
             }
         }
 
-        // ==================== TAB 2: API, PRESET REGION, CHẨN ĐOÁN & NGÂN SÁCH ====================
+        // ==================== TAB 2: API, MẠNG & NGÂN SÁCH (GỌN SẠCH) ====================
         Flickable {
             visible: dlg.activeSection === 2
             Layout.fillWidth: true; Layout.fillHeight: true
-            contentWidth: width; contentHeight: apiCol.implicitHeight + 28; clip: true
+            contentWidth: width; contentHeight: apiCol.implicitHeight + 26; clip: true
             ScrollBar.vertical: StudioScrollBar {}
 
             ColumnLayout {
                 id: apiCol; width: parent.width - 28; x: 14; y: 12; spacing: 10
 
-                // Banner cam kết riêng tư cục bộ (không telemetry, chỉ gọi Base URL người dùng nhập)
+                // Dải riêng tư 1 dòng gọn (chi tiết & đường dẫn config nằm trong ?)
                 Rectangle {
                     Layout.fillWidth: true
-                    implicitHeight: privacyRow.implicitHeight + 16
+                    height: 32
                     radius: DesignTokens.rMd
                     color: studio.palette.ragGreenSoft
                     border.width: 1
                     border.color: DesignTokens.withAlpha(studio.palette.ragGreen, 0.45)
 
                     RowLayout {
-                        id: privacyRow
                         anchors.fill: parent
-                        anchors.margins: 8
-                        spacing: 9
-
-                        IconGlyph {
-                            Layout.alignment: Qt.AlignTop
-                            Layout.topMargin: 2
-                            name: "shield"
-                            width: 16; height: 16
-                            strokeColor: studio.palette.ragGreen
-                        }
-
-                        ColumnLayout {
+                        anchors.leftMargin: 10; anchors.rightMargin: 8
+                        spacing: 7
+                        IconGlyph { name: "shield"; width: 14; height: 14; strokeColor: studio.palette.ragGreen }
+                        Text {
                             Layout.fillWidth: true
-                            spacing: 2
-                            Text {
-                                Layout.fillWidth: true
-                                text: studio.privacyNotice
-                                color: studio.palette.text
-                                font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.DemiBold
-                                wrapMode: Text.Wrap
-                                lineHeight: 1.25
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                text: "API key, mật khẩu proxy & header phụ chỉ lưu cục bộ ngoài repo (chmod 600): " + (studio.appConfig.config_path || "~/.industrial-report-studio/config.json")
-                                color: studio.palette.textSecondary
-                                font.family: studio.monoFont; font.pixelSize: 10
-                                elide: Text.ElideMiddle
-                            }
+                            text: "Lưu cục bộ (chmod 600) · Không telemetry"
+                            color: studio.palette.text
+                            font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium
+                            elide: Text.ElideRight
+                        }
+                        StudioHelpTip {
+                            title: "Quyền riêng tư"
+                            text: studio.privacyNotice + "\n\nTệp cấu hình: " + (studio.appConfig.config_path || "~/.industrial-report-studio/config.json")
+                            popupWidth: 320
                         }
                     }
                 }
 
-                // Khối kết nối OpenAI-Compatible kiểu Cline (Preset Region + Base URL + API Key + Tải model ngay)
+                // Khối Kết nối API
                 Rectangle {
                     Layout.fillWidth: true
                     implicitHeight: apiConnCol.implicitHeight + 20
@@ -1316,13 +1180,18 @@ Dialog {
 
                         RowLayout {
                             Layout.fillWidth: true
-                            spacing: 8
+                            spacing: 7
                             Text {
-                                text: "Kết nối API OpenAI-Compatible & Chọn Region"
+                                text: "Kết nối API"
                                 color: studio.palette.text
                                 font.family: studio.sansFont; font.pixelSize: 13; font.weight: Font.DemiBold
-                                Layout.fillWidth: true
                             }
+                            StudioHelpTip {
+                                title: "OpenAI-Compatible & Region"
+                                text: "Chọn nhà cung cấp để điền nhanh Base URL (không ghi đè API key hay Model).\n• Gateway nội bộ: chọn 'Tùy chỉnh' rồi dán Base URL nội bộ (vd https://ai-gateway.corp.local/v1).\n• DashScope công cộng: API key gắn cố định theo region (Bắc Kinh / Singapore / Mỹ / Hồng Kông)."
+                                popupWidth: 320
+                            }
+                            Item { Layout.fillWidth: true }
                             StudioChip {
                                 text: studio.connectionStatus
                                 monospace: true
@@ -1336,60 +1205,31 @@ Dialog {
                             }
                         }
 
-                        // Chọn nhanh nhà cung cấp / Region
+                        // Nhà cung cấp
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 4
-
                             Text {
-                                text: "Nhà cung cấp / Region (chọn nhanh Base URL — không ghi đè API key hay Model)"
+                                text: "Nhà cung cấp"
                                 color: studio.palette.textSecondary
                                 font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium
                             }
-
-                            RowLayout {
+                            StudioDropdown {
+                                id: providerPresetDropdown
+                                objectName: "apiProviderPresetDropdown"
                                 Layout.fillWidth: true
-                                spacing: 8
-
-                                StudioDropdown {
-                                    id: providerPresetDropdown
-                                    objectName: "apiProviderPresetDropdown"
-                                    Layout.fillWidth: true
-                                    Layout.preferredWidth: 420
-                                    popupMinWidth: 420
-                                    model: studio.apiProviderPresets
-                                    textRole: "label"
-                                    subtitleRole: "region"
-                                    currentIndex: dlg.findPresetIndex(baseUrlIn.text)
-                                    onActivated: function(idx) {
-                                        var presets = studio.apiProviderPresets || []
-                                        var picked = presets[idx]
-                                        if (picked && picked.base_url && picked.base_url.length > 0) {
-                                            baseUrlIn.text = picked.base_url
-                                        }
+                                popupMinWidth: 420
+                                model: studio.apiProviderPresets
+                                textRole: "label"
+                                subtitleRole: "region"
+                                currentIndex: dlg.findPresetIndex(baseUrlIn.text)
+                                onActivated: function(idx) {
+                                    var presets = studio.apiProviderPresets || []
+                                    var picked = presets[idx]
+                                    if (picked && picked.base_url && picked.base_url.length > 0) {
+                                        baseUrlIn.text = picked.base_url
                                     }
                                 }
-
-                                StudioChip {
-                                    text: {
-                                        var presets = studio.apiProviderPresets || []
-                                        var p = presets[dlg.findPresetIndex(baseUrlIn.text)]
-                                        return (p && p.region) ? ("Region: " + p.region) : "Region: Custom"
-                                    }
-                                    tone: "accent"
-                                    monospace: true
-                                    implicitHeight: 28
-                                }
-                            }
-
-                            // Lưu ý Gateway nội bộ & Region DashScope rõ ràng
-                            Text {
-                                Layout.fillWidth: true
-                                text: "Gateway nội bộ công ty: chọn 'Tùy chỉnh (Gateway nội bộ / Tự host)' rồi dán Base URL nội bộ (vd https://ai-gateway.corp.local/v1). Với Qwen DashScope công cộng: API key gắn cố định theo region (Bắc Kinh / Singapore / Mỹ / Hồng Kông)."
-                                color: studio.palette.textMuted
-                                font.family: studio.sansFont; font.pixelSize: 10
-                                wrapMode: Text.Wrap
-                                lineHeight: 1.3
                             }
                         }
 
@@ -1398,15 +1238,23 @@ Dialog {
                             Layout.fillWidth: true
                             columns: 2
                             columnSpacing: 12
-                            rowSpacing: 6
+                            rowSpacing: 5
 
-                            Text { text: "Base URL (tự chuẩn hóa /v1, tự cắt /chat/completions nếu dán nhầm)"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium }
+                            RowLayout {
+                                spacing: 4
+                                Text { text: "Base URL"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium }
+                                StudioHelpTip {
+                                    text: "Tự chuẩn hóa /v1 và tự cắt /chat/completions nếu dán nhầm."
+                                    iconSize: 12
+                                }
+                            }
                             RowLayout {
                                 Layout.fillWidth: true
+                                spacing: 6
                                 Text { text: "API Key"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium; Layout.fillWidth: true }
                                 Text {
                                     visible: Boolean(studio.appConfig.has_api_key)
-                                    text: "Đã lưu (" + (studio.appConfig.api_key_source === "env" ? "biến môi trường" : "cục bộ") + ")"
+                                    text: studio.appConfig.api_key_source === "env" ? "Đã lưu (env)" : "Đã lưu"
                                     color: studio.palette.ragGreen
                                     font.family: studio.monoFont; font.pixelSize: 10
                                 }
@@ -1430,77 +1278,75 @@ Dialog {
                                     Layout.fillWidth: true
                                     fontSize: 11
                                     echoMode: TextInput.Password
-                                    placeholderText: studio.appConfig.has_api_key ? (studio.appConfig.api_key_masked + " (để trống = dùng key đã lưu)") : "sk-..."
+                                    placeholderText: studio.appConfig.has_api_key ? studio.appConfig.api_key_masked : "sk-..."
                                 }
                                 StudioButton {
                                     visible: Boolean(studio.appConfig.has_api_key)
-                                    text: "Xóa key"
+                                    text: "Xóa"
                                     variant: "ghost"
                                     implicitHeight: 34; fontSize: 10; horizontalPadding: 8
+                                    tooltipText: "Xóa API key đã lưu"
                                     onClicked: { keyIn.text = ""; studio.clearApiKey() }
                                 }
                             }
                         }
 
-                        // Thanh hành động kiểu Cline: Tải danh sách model / Test kết nối ngay từ field đang gõ (tự lưu khi thành công)
+                        // Thanh hành động
                         RowLayout {
                             Layout.fillWidth: true
-                            spacing: 8
+                            spacing: 7
                             Layout.topMargin: 2
 
                             StudioButton {
                                 objectName: "fetchModelsBtn"
-                                text: studio.isApiBusy ? "Đang tải..." : "Tải danh sách model"
+                                text: studio.isApiBusy ? "Đang tải..." : "Tải model"
                                 iconName: "refresh"
                                 variant: "primary"
                                 enabled: !studio.isApiBusy
-                                implicitHeight: 32; fontSize: 11; iconSize: 12; horizontalPadding: 12
+                                implicitHeight: 30; fontSize: 11; iconSize: 12; horizontalPadding: 11
+                                tooltipText: "Tải danh sách model từ cấu hình đang nhập & tự lưu khi thành công"
                                 onClicked: studio.fetchModelsWithConfig(dlg.buildApiPayloadJson())
                             }
                             StudioButton {
                                 objectName: "testApiConnectionBtn"
-                                text: "Test kết nối"
+                                text: "Kiểm tra"
                                 iconName: "ok"
                                 variant: "secondary"
                                 enabled: !studio.isApiBusy
-                                implicitHeight: 32; fontSize: 11; iconSize: 12; horizontalPadding: 11
+                                implicitHeight: 30; fontSize: 11; iconSize: 12; horizontalPadding: 10
+                                tooltipText: "Test kết nối ngay bằng cấu hình đang nhập"
                                 onClicked: studio.testApiConnectionWithConfig(dlg.buildApiPayloadJson())
                             }
                             StudioButton {
                                 objectName: "saveApiConfigBtn"
-                                text: "Lưu cấu hình"
+                                text: "Lưu"
                                 iconName: "save"
                                 variant: "secondary"
                                 enabled: !studio.isApiBusy
-                                implicitHeight: 32; fontSize: 11; iconSize: 12; horizontalPadding: 11
+                                implicitHeight: 30; fontSize: 11; iconSize: 12; horizontalPadding: 10
                                 onClicked: studio.saveFullApiConfig(dlg.buildApiPayloadJson())
                             }
                             Item { Layout.fillWidth: true }
-                            Text {
-                                text: "Tự áp Proxy / CA / Header đang gõ & tự lưu khi kết nối thành công"
-                                color: studio.palette.textMuted
-                                font.family: studio.sansFont; font.pixelSize: 10
-                            }
                         }
 
                         Rectangle { Layout.fillWidth: true; height: 1; color: studio.palette.borderSubtle }
 
-                        // Chọn Model từ danh sách vừa tải + nhập tay + Model phụ giá rẻ
+                        // Model chính, Model phụ, Context Window, Reasoning
                         GridLayout {
                             Layout.fillWidth: true
                             columns: 2
                             columnSpacing: 12
-                            rowSpacing: 6
+                            rowSpacing: 5
 
                             Text {
-                                text: "Model chính (" + (studio.availableModels ? studio.availableModels.length : 0) + " model trong danh sách)"
+                                text: "Model chính (" + (studio.availableModels ? studio.availableModels.length : 0) + ")"
                                 color: studio.palette.textSecondary
                                 font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium
                             }
-                            Text {
-                                text: "Model phụ giá rẻ (tùy chọn — routing)"
-                                color: studio.palette.textSecondary
-                                font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium
+                            RowLayout {
+                                spacing: 4
+                                Text { text: "Model phụ"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium }
+                                StudioHelpTip { text: "Model giá rẻ tùy chọn cho tác vụ nhẹ (để trống = dùng model chính)."; iconSize: 12 }
                             }
 
                             RowLayout {
@@ -1509,9 +1355,9 @@ Dialog {
                                 StudioDropdown {
                                     id: loadedModelsDropdown
                                     objectName: "apiLoadedModelsDropdown"
-                                    Layout.preferredWidth: 210
+                                    Layout.preferredWidth: 205
                                     compact: true
-                                    popupMinWidth: 260
+                                    popupMinWidth: 250
                                     model: studio.availableModels
                                     currentIndex: Math.max(0, dlg.findModelIndex(modelIn.text))
                                     onActivated: function(idx) {
@@ -1529,7 +1375,7 @@ Dialog {
                                     implicitHeight: 30
                                     monospace: true; fontSize: 11
                                     text: studio.appConfig.model || "qwen3.8-flash"
-                                    placeholderText: "VD: qwen3.8-flash"
+                                    placeholderText: "qwen3.8-flash"
                                 }
                             }
 
@@ -1539,18 +1385,18 @@ Dialog {
                                 implicitHeight: 30
                                 monospace: true; fontSize: 11
                                 text: studio.appConfig.cheap_model || ""
-                                placeholderText: "VD: qwen-turbo (trống = dùng model chính)"
+                                placeholderText: "qwen-turbo (tùy chọn)"
                             }
 
-                            Text {
-                                text: "Context Window (token · mặc định 250000 — ngưỡng cảnh báo cục bộ)"
-                                color: studio.palette.textSecondary
-                                font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium
+                            RowLayout {
+                                spacing: 4
+                                Text { text: "Context Window"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium }
+                                StudioHelpTip { text: "Ngưỡng token cảnh báo cục bộ (mặc định 250.000)."; iconSize: 12 }
                             }
-                            Text {
-                                text: "Reasoning Effort (mặc định medium — tự bỏ nếu provider không hỗ trợ)"
-                                color: studio.palette.textSecondary
-                                font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium
+                            RowLayout {
+                                spacing: 4
+                                Text { text: "Reasoning Effort"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium }
+                                StudioHelpTip { text: "Mức suy luận (low/medium/high). Tự bỏ qua nếu provider không hỗ trợ."; iconSize: 12 }
                             }
 
                             StudioTextField {
@@ -1578,7 +1424,7 @@ Dialog {
                     }
                 }
 
-                // Khối Mạng công ty: Proxy hệ thống/thủ công/tắt, Chứng chỉ CA nội bộ, SSL & Header phụ
+                // Khối Mạng & Bảo mật
                 Rectangle {
                     id: apiNetworkCard
                     objectName: "apiNetworkCard"
@@ -1593,52 +1439,53 @@ Dialog {
                         id: apiNetCol
                         anchors.fill: parent
                         anchors.margins: 10
-                        spacing: 9
+                        spacing: 8
 
                         RowLayout {
                             Layout.fillWidth: true
-                            spacing: 8
+                            spacing: 7
 
-                            IconGlyph {
-                                name: "globe"
-                                width: 15; height: 15
-                                strokeColor: studio.palette.accentFg
-                            }
+                            IconGlyph { name: "globe"; width: 15; height: 15; strokeColor: studio.palette.accentFg }
                             Text {
-                                text: "Mạng công ty — Proxy, Chứng chỉ CA nội bộ & Header phụ"
+                                text: "Mạng & Bảo mật"
                                 color: studio.palette.text
                                 font.family: studio.sansFont; font.pixelSize: 13; font.weight: Font.DemiBold
-                                Layout.fillWidth: true
                             }
+                            StudioHelpTip {
+                                title: "Mạng công ty"
+                                text: "Hỗ trợ Proxy hệ thống / thủ công / tắt, NO_PROXY, chứng chỉ Root CA nội bộ (.pem/.crt) và Header phụ dạng JSON (lưu chmod 600, không lộ trong log)."
+                                popupWidth: 320
+                            }
+                            Item { Layout.fillWidth: true }
                             StudioChip {
                                 text: dlg.proxyModeSelected === "system"
                                       ? "Proxy: Hệ thống"
-                                      : (dlg.proxyModeSelected === "manual" ? "Proxy: Thủ công" : "Proxy: Đi thẳng")
+                                      : (dlg.proxyModeSelected === "manual" ? "Proxy: Thủ công" : "Proxy: Tắt")
                                 monospace: true
                                 tone: dlg.proxyModeSelected === "off" ? "neutral" : "accent"
-                                implicitHeight: 22
+                                implicitHeight: 20
                             }
                             StudioChip {
                                 text: !dlg.verifySslEnabled
-                                      ? "SSL: TẮT XÁC MINH"
-                                      : (caBundleIn.text.trim().length > 0 ? "SSL: CA nội bộ" : "SSL: Mặc định")
+                                      ? "SSL: TẮT"
+                                      : (caBundleIn.text.trim().length > 0 ? "SSL: CA" : "SSL: Bật")
                                 monospace: true
                                 tone: !dlg.verifySslEnabled ? "red" : (caBundleIn.text.trim().length > 0 ? "green" : "neutral")
-                                implicitHeight: 22
+                                implicitHeight: 20
                             }
                         }
 
-                        // 1. Chế độ Proxy + URL Proxy thủ công + NO_PROXY
+                        // Proxy & NO_PROXY
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 6
 
                             RowLayout {
                                 Layout.fillWidth: true
-                                spacing: 10
+                                spacing: 8
 
                                 Text {
-                                    text: "Chế độ Proxy"
+                                    text: "Proxy"
                                     color: studio.palette.textSecondary
                                     font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium
                                 }
@@ -1647,24 +1494,19 @@ Dialog {
                                     id: proxyModeSegmented
                                     objectName: "apiProxyModeSegmented"
                                     compact: true
-                                    items: ["Hệ thống (tự động)", "Thủ công", "Tắt (đi thẳng)"]
+                                    items: ["Hệ thống", "Thủ công", "Tắt"]
                                     currentIndex: dlg.proxyModeToIndex(dlg.proxyModeSelected)
                                     onActivated: function(idx) {
                                         dlg.proxyModeSelected = dlg.indexToProxyMode(idx)
                                     }
                                 }
 
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: dlg.proxyModeSelected === "system"
-                                          ? "Đọc proxy Windows Registry / macOS scutil / biến môi trường Linux; tôn trọng NO_PROXY."
-                                          : (dlg.proxyModeSelected === "manual"
-                                             ? "Chỉ dùng proxy cho Base URL bạn nhập; tôn trọng NO_PROXY."
-                                             : "Kết nối trực tiếp tới Base URL, bỏ qua mọi proxy hệ thống/môi trường.")
-                                    color: studio.palette.textMuted
-                                    font.family: studio.sansFont; font.pixelSize: 10
-                                    elide: Text.ElideRight
+                                StudioHelpTip {
+                                    text: "Hệ thống: tự đọc Windows/macOS/env proxy.\nThủ công: dùng URL proxy riêng.\nTắt: kết nối thẳng, bỏ qua mọi proxy."
+                                    iconSize: 12
                                 }
+
+                                Item { Layout.fillWidth: true }
                             }
 
                             GridLayout {
@@ -1678,7 +1520,7 @@ Dialog {
                                     visible: dlg.proxyModeSelected === "manual"
                                     Layout.fillWidth: true
                                     Text {
-                                        text: "URL Proxy thủ công (có thể kèm user:pass)"
+                                        text: "Proxy URL"
                                         color: studio.palette.textSecondary
                                         font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium
                                         Layout.fillWidth: true
@@ -1691,10 +1533,10 @@ Dialog {
                                     }
                                 }
 
-                                Text {
-                                    text: "NO_PROXY bổ sung (bỏ qua proxy cho host nội bộ, hỗ trợ *.domain, hậu tố domain)"
-                                    color: studio.palette.textSecondary
-                                    font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium
+                                RowLayout {
+                                    spacing: 4
+                                    Text { text: "NO_PROXY"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium }
+                                    StudioHelpTip { text: "Danh sách host bỏ qua proxy (hỗ trợ *.domain, hậu tố domain)."; iconSize: 12 }
                                 }
 
                                 StudioTextField {
@@ -1705,7 +1547,7 @@ Dialog {
                                     implicitHeight: 30
                                     monospace: true; fontSize: 11
                                     text: studio.appConfig.proxy_url || ""
-                                    placeholderText: "http://proxy.corp.local:8080 hoặc http://user:pass@proxy.corp.local:8080"
+                                    placeholderText: "http://proxy.corp.local:8080"
                                 }
 
                                 StudioTextField {
@@ -1715,22 +1557,22 @@ Dialog {
                                     implicitHeight: 30
                                     monospace: true; fontSize: 11
                                     text: studio.appConfig.no_proxy || ""
-                                    placeholderText: "VD: localhost,127.0.0.1,*.corp.local,ai-gateway.internal"
+                                    placeholderText: "localhost,127.0.0.1,*.corp.local"
                                 }
                             }
                         }
 
                         Rectangle { Layout.fillWidth: true; height: 1; color: studio.palette.borderSubtle }
 
-                        // 2. Chứng chỉ CA nội bộ & Tùy chọn tắt xác minh SSL (kèm cảnh báo đỏ)
+                        // Chứng chỉ CA & SSL
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 6
 
-                            Text {
-                                text: "Chứng chỉ CA nội bộ (.pem / .crt — dùng khi gateway/proxy công ty ký bằng Root CA riêng)"
-                                color: studio.palette.textSecondary
-                                font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium
+                            RowLayout {
+                                spacing: 4
+                                Text { text: "Chứng chỉ CA"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium }
+                                StudioHelpTip { text: "File .pem / .crt khi gateway/proxy công ty ký bằng Root CA riêng (trống = kho chứng chỉ mặc định)."; iconSize: 12 }
                             }
 
                             RowLayout {
@@ -1744,11 +1586,11 @@ Dialog {
                                     implicitHeight: 30
                                     monospace: true; fontSize: 11
                                     text: studio.appConfig.ca_bundle_path || ""
-                                    placeholderText: "Trống = dùng kho chứng chỉ mặc định của httpx (vd: C:\\certs\\corp-root-ca.pem)"
+                                    placeholderText: "C:\\certs\\corp-root-ca.pem (tùy chọn)"
                                 }
                                 StudioButton {
                                     objectName: "browseCaBundleBtn"
-                                    text: "Chọn file CA"
+                                    text: "Chọn CA"
                                     iconName: "folder"
                                     variant: "secondary"
                                     implicitHeight: 30; fontSize: 11; iconSize: 12; horizontalPadding: 10
@@ -1765,8 +1607,7 @@ Dialog {
 
                             RowLayout {
                                 Layout.fillWidth: true
-                                spacing: 8
-                                Layout.topMargin: 2
+                                spacing: 7
 
                                 StudioSwitch {
                                     id: disableSslSwitch
@@ -1777,22 +1618,21 @@ Dialog {
                                     }
                                 }
                                 Text {
-                                    Layout.fillWidth: true
-                                    text: "Tắt xác minh chứng chỉ SSL (mặc định BẬT xác minh — chỉ bật tùy chọn này khi thật sự cần chẩn đoán)"
+                                    text: "Tắt xác minh SSL"
                                     color: !dlg.verifySslEnabled ? studio.palette.ragRed : studio.palette.textSecondary
                                     font.family: studio.sansFont; font.pixelSize: 11
                                     font.weight: !dlg.verifySslEnabled ? Font.DemiBold : Font.Normal
-                                    wrapMode: Text.Wrap
                                 }
+                                StudioHelpTip { text: "Mặc định BẬT xác minh TLS. Chỉ tắt tạm khi chẩn đoán; khuyến nghị dùng file CA nội bộ."; iconSize: 12 }
+                                Item { Layout.fillWidth: true }
                             }
 
-                            // Cảnh báo đỏ rõ rủi ro khi user chủ động tắt xác minh SSL
                             Rectangle {
                                 id: sslDangerWarningBox
                                 objectName: "apiSslDangerWarning"
                                 visible: !dlg.verifySslEnabled
                                 Layout.fillWidth: true
-                                implicitHeight: sslWarnText.implicitHeight + 14
+                                implicitHeight: sslWarnText.implicitHeight + 12
                                 radius: DesignTokens.rSm
                                 color: studio.palette.ragRedSoft
                                 border.width: 1
@@ -1801,19 +1641,18 @@ Dialog {
                                 Text {
                                     id: sslWarnText
                                     anchors.fill: parent
-                                    anchors.margins: 7
-                                    text: "CẢNH BÁO RỦI RO BẢO MẬT: Đang tắt xác minh SSL (verify_ssl = false). Mọi kết nối tới Base URL sẽ bỏ qua kiểm tra chứng chỉ TLS và có nguy cơ bị chặn nghe lén (MITM). Khuyến nghị tắt tùy chọn này và chọn file Chứng chỉ CA nội bộ (.pem/.crt) ở trên."
+                                    anchors.margins: 6
+                                    text: "Cảnh báo bảo mật: Bỏ qua xác minh TLS (rủi ro MITM). Khuyến nghị chọn file CA nội bộ."
                                     color: studio.palette.ragRed
                                     font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.DemiBold
                                     wrapMode: Text.Wrap
-                                    lineHeight: 1.25
                                 }
                             }
                         }
 
                         Rectangle { Layout.fillWidth: true; height: 1; color: studio.palette.borderSubtle }
 
-                        // 3. Header phụ nhà cung cấp / Gateway (JSON object string -> string)
+                        // Header phụ
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 5
@@ -1822,21 +1661,24 @@ Dialog {
                                 Layout.fillWidth: true
                                 spacing: 6
                                 Text {
-                                    text: "Header phụ gửi kèm mọi request (JSON tùy chọn — cấm ghi đè Authorization / Host / Content-Length)"
+                                    text: "Header phụ (JSON)"
                                     color: studio.palette.textSecondary
                                     font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium
-                                    Layout.fillWidth: true
-                                    elide: Text.ElideRight
                                 }
+                                StudioHelpTip {
+                                    text: "Gửi kèm mọi request (cấm ghi đè Authorization / Host / Content-Length). Giá trị lưu cục bộ chmod 600, không lộ trong log. Nhập {} để xóa."
+                                    iconSize: 12
+                                }
+                                Item { Layout.fillWidth: true }
                                 Text {
                                     visible: Boolean(studio.appConfig.has_extra_headers)
-                                    text: "Đã lưu " + (studio.appConfig.extra_headers_count || 0) + " header: " + ((studio.appConfig.extra_header_keys || []).join(", "))
+                                    text: (studio.appConfig.extra_headers_count || 0) + " header: " + ((studio.appConfig.extra_header_keys || []).join(", "))
                                     color: studio.palette.ragGreen
                                     font.family: studio.monoFont; font.pixelSize: 10
                                 }
                                 StudioButton {
                                     visible: Boolean(studio.appConfig.has_extra_headers)
-                                    text: "Xóa headers"
+                                    text: "Xóa"
                                     variant: "ghost"
                                     implicitHeight: 24; fontSize: 10; horizontalPadding: 7
                                     onClicked: { extraHeadersIn.text = ""; studio.clearExtraHeaders() }
@@ -1850,28 +1692,20 @@ Dialog {
                                 implicitHeight: 30
                                 monospace: true; fontSize: 11
                                 placeholderText: studio.appConfig.has_extra_headers
-                                                 ? "Đã lưu header phụ (để trống = giữ nguyên; nhập {} để xóa; nhập JSON mới để thay thế)"
-                                                 : 'VD: {"X-Api-Version": "2024-10", "X-Tenant-Id": "factory-01"}'
-                            }
-
-                            Text {
-                                Layout.fillWidth: true
-                                text: "Giá trị header phụ được coi là thông tin nhạy cảm: lưu cục bộ chmod 600 và không bao giờ hiện trong chẩn đoán hay log."
-                                color: studio.palette.textMuted
-                                font.family: studio.sansFont; font.pixelSize: 10
-                                wrapMode: Text.Wrap
+                                                 ? "Đã lưu (trống = giữ nguyên, {} = xóa)"
+                                                 : '{"X-Api-Version": "2024-10"}'
                             }
                         }
                     }
                 }
 
-                // Khối Chẩn đoán lỗi API chi tiết (chỉ hiện khi có lỗi, đã scrub sạch API key)
+                // Khối Chẩn đoán lỗi (chỉ hiện khi có lỗi)
                 Rectangle {
                     id: apiDiagCard
                     objectName: "apiDiagnosticCard"
                     visible: studio.apiDiagnostic.length > 0
                     Layout.fillWidth: true
-                    implicitHeight: diagCol.implicitHeight + 20
+                    implicitHeight: diagCol.implicitHeight + 18
                     radius: DesignTokens.rLg
                     color: studio.palette.ragRedSoft
                     border.width: 1
@@ -1880,12 +1714,12 @@ Dialog {
                     ColumnLayout {
                         id: diagCol
                         anchors.fill: parent
-                        anchors.margins: 10
-                        spacing: 8
+                        anchors.margins: 9
+                        spacing: 7
 
                         RowLayout {
                             Layout.fillWidth: true
-                            spacing: 8
+                            spacing: 7
 
                             StudioChip {
                                 text: (studio.apiLastError && studio.apiLastError.code) ? String(studio.apiLastError.code) : "API_ERROR"
@@ -1897,8 +1731,8 @@ Dialog {
                             Text {
                                 Layout.fillWidth: true
                                 text: (studio.apiLastError && studio.apiLastError.url)
-                                      ? ("URL gọi: " + String(studio.apiLastError.url))
-                                      : "Chẩn đoán lỗi kết nối API (đã ẩn API key)"
+                                      ? String(studio.apiLastError.url)
+                                      : "Chẩn đoán lỗi API"
                                 color: studio.palette.text
                                 font.family: studio.monoFont; font.pixelSize: 10; font.weight: Font.Medium
                                 elide: Text.ElideMiddle
@@ -1906,10 +1740,10 @@ Dialog {
 
                             StudioButton {
                                 objectName: "copyApiDiagnosticBtn"
-                                text: "Sao chép chẩn đoán"
+                                text: "Sao chép"
                                 iconName: "copy"
                                 variant: "secondary"
-                                tooltipText: "Đã ẩn toàn bộ API key, mật khẩu proxy và giá trị header phụ"
+                                tooltipText: "Sao chép chẩn đoán (đã ẩn toàn bộ bí mật)"
                                 implicitHeight: 26; fontSize: 10; iconSize: 12; horizontalPadding: 9
                                 onClicked: studio.copyApiDiagnostic()
                             }
@@ -1943,22 +1777,20 @@ Dialog {
                             color: studio.palette.text
                             font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.DemiBold
                             wrapMode: Text.Wrap
-                            lineHeight: 1.25
                         }
 
                         Text {
                             visible: Boolean(studio.apiLastError && studio.apiLastError.hint)
                             Layout.fillWidth: true
-                            text: "Gợi ý: " + String((studio.apiLastError && studio.apiLastError.hint) || "")
+                            text: String((studio.apiLastError && studio.apiLastError.hint) || "")
                             color: studio.palette.textSecondary
                             font.family: studio.sansFont; font.pixelSize: 11
                             wrapMode: Text.Wrap
-                            lineHeight: 1.3
                         }
 
                         Rectangle {
                             Layout.fillWidth: true
-                            implicitHeight: Math.max(76, diagTextArea.implicitHeight + 6)
+                            implicitHeight: Math.max(72, diagTextArea.implicitHeight + 6)
                             radius: DesignTokens.rSm
                             color: studio.palette.bg
                             border.width: 1
@@ -1977,42 +1809,55 @@ Dialog {
                                 font.family: studio.monoFont
                                 font.pixelSize: 10
                                 wrapMode: TextArea.Wrap
-                                topPadding: 6
-                                bottomPadding: 8
-                                leftPadding: 8
-                                rightPadding: 8
+                                padding: 6
                                 background: Item {}
                             }
                         }
                     }
                 }
 
-                Rectangle { Layout.fillWidth: true; height: 1; color: studio.palette.borderSubtle }
+                // Ngân sách Token
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: budCol.implicitHeight + 18
+                    radius: DesignTokens.rLg
+                    color: studio.palette.surfaceRaised
+                    border.width: 1
+                    border.color: studio.palette.border
 
-                // Ngân sách Token & Trần Max Output Tokens
-                ColumnLayout {
-                    Layout.fillWidth: true; spacing: 8
-                    Text { text: "Ngân sách Token & Trần đầu ra (Max Tokens)"; color: studio.palette.text; font.family: studio.sansFont; font.pixelSize: 13; font.weight: Font.DemiBold }
-                    RowLayout {
-                        Layout.fillWidth: true; spacing: 8
-                        StudioTextField {
-                            id: maxTokensIn
-                            objectName: "apiMaxTokensField"
-                            Layout.preferredWidth: 180; monospace: true; fontSize: 11
-                            text: String(studio.appConfig.max_tokens || 8192)
-                            placeholderText: "Max output tokens (8192)"
+                    ColumnLayout {
+                        id: budCol
+                        anchors.fill: parent
+                        anchors.margins: 9
+                        spacing: 7
+
+                        RowLayout {
+                            spacing: 6
+                            Text { text: "Ngân sách Token"; color: studio.palette.text; font.family: studio.sansFont; font.pixelSize: 13; font.weight: Font.DemiBold }
+                            StudioHelpTip { text: "Max output: trần token mỗi lần gọi (mặc định 8192).\nTrần tổng: giới hạn dự án (0 = không giới hạn)."; iconSize: 12 }
                         }
-                        StudioTextField {
-                            id: budgetCapIn; Layout.fillWidth: true; monospace: true; fontSize: 11
-                            text: String(studio.budgetConfig.total_budget_tokens || 0)
-                            placeholderText: "Trần tổng token (0 = không giới hạn)"
-                        }
-                        StudioButton {
-                            text: "Lưu ngân sách"; variant: "secondary"; implicitHeight: 34; fontSize: 11
-                            onClicked: {
-                                var mt = parseInt(maxTokensIn.text) || studio.appConfig.max_tokens || 8192
-                                studio.saveFullApiConfig(dlg.buildApiPayloadJson())
-                                studio.saveBudgetConfig(JSON.stringify({ total_budget_tokens: parseInt(budgetCapIn.text) || 0, max_output_tokens: mt }))
+
+                        RowLayout {
+                            Layout.fillWidth: true; spacing: 8
+                            StudioTextField {
+                                id: maxTokensIn
+                                objectName: "apiMaxTokensField"
+                                Layout.preferredWidth: 165; monospace: true; fontSize: 11
+                                text: String(studio.appConfig.max_tokens || 8192)
+                                placeholderText: "Max output (8192)"
+                            }
+                            StudioTextField {
+                                id: budgetCapIn; Layout.fillWidth: true; monospace: true; fontSize: 11
+                                text: String(studio.budgetConfig.total_budget_tokens || 0)
+                                placeholderText: "Trần tổng (0 = không giới hạn)"
+                            }
+                            StudioButton {
+                                text: "Lưu"; iconName: "save"; variant: "secondary"; implicitHeight: 34; fontSize: 11; iconSize: 12
+                                onClicked: {
+                                    var mt = parseInt(maxTokensIn.text) || studio.appConfig.max_tokens || 8192
+                                    studio.saveFullApiConfig(dlg.buildApiPayloadJson())
+                                    studio.saveBudgetConfig(JSON.stringify({ total_budget_tokens: parseInt(budgetCapIn.text) || 0, max_output_tokens: mt }))
+                                }
                             }
                         }
                     }
@@ -2020,7 +1865,7 @@ Dialog {
             }
         }
 
-        // ==================== TAB 3: GLOSSARY, DIFF ACCEPT/REJECT ====================
+        // ==================== TAB 3: DỊCH & DIFF ====================
         RowLayout {
             visible: dlg.activeSection === 3
             Layout.fillWidth: true; Layout.fillHeight: true
@@ -2028,29 +1873,41 @@ Dialog {
 
             ColumnLayout {
                 Layout.fillWidth: true; Layout.fillHeight: true; spacing: 8
-                Text { text: "Ngôn ngữ nguồn / đích (VD: auto, vi, en, ja, zh)"; color: studio.palette.text; font.family: studio.sansFont; font.pixelSize: 12; font.weight: Font.DemiBold }
+                RowLayout {
+                    spacing: 5
+                    Text { text: "Ngôn ngữ"; color: studio.palette.text; font.family: studio.sansFont; font.pixelSize: 12; font.weight: Font.DemiBold }
+                    StudioHelpTip { text: "Mã ngôn ngữ nguồn / đích (vd: auto, vi, en, ja, zh, ko)."; iconSize: 12 }
+                }
                 RowLayout {
                     Layout.fillWidth: true; spacing: 6
-                    StudioTextField { id: srcLangIn; Layout.fillWidth: true; implicitHeight: 30; monospace: true; fontSize: 11; text: (studio.currentProject.report_meta && studio.currentProject.report_meta.translate_source_lang) || "auto"; placeholderText: "auto / vi" }
-                    StudioTextField { id: tgtLangIn; Layout.fillWidth: true; implicitHeight: 30; monospace: true; fontSize: 11; text: (studio.currentProject.report_meta && studio.currentProject.report_meta.translate_target_lang) || "en"; placeholderText: "en / vi / ja" }
+                    StudioTextField { id: srcLangIn; Layout.fillWidth: true; implicitHeight: 30; monospace: true; fontSize: 11; text: (studio.currentProject.report_meta && studio.currentProject.report_meta.translate_source_lang) || "auto"; placeholderText: "Nguồn (auto)" }
+                    StudioTextField { id: tgtLangIn; Layout.fillWidth: true; implicitHeight: 30; monospace: true; fontSize: 11; text: (studio.currentProject.report_meta && studio.currentProject.report_meta.translate_target_lang) || "en"; placeholderText: "Đích (en)" }
                     StudioButton { text: "Áp mã"; variant: "secondary"; implicitHeight: 30; fontSize: 11; onClicked: studio.setTranslateLanguages(srcLangIn.text, tgtLangIn.text) }
                 }
 
-                Text { text: "Glossary Dịch (mỗi dòng: Thuật ngữ gốc = Bản dịch)"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium }
+                RowLayout {
+                    spacing: 5
+                    Text { text: "Glossary"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium }
+                    StudioHelpTip { text: "Mỗi dòng 1 cặp: Thuật ngữ gốc = Bản dịch"; iconSize: 12 }
+                }
                 Rectangle {
-                    Layout.fillWidth: true; Layout.preferredHeight: 115; radius: DesignTokens.rMd
+                    Layout.fillWidth: true; Layout.preferredHeight: 120; radius: DesignTokens.rMd
                     color: studio.palette.bg; border.width: 1; border.color: studio.palette.border
                     TextArea {
                         id: glossaryArea; anchors.fill: parent; padding: 8
-                        placeholderText: "Phế phẩm = Scrap\nDừng máy ngoài kế hoạch = Unplanned Downtime"
+                        placeholderText: "Phế phẩm = Scrap\nDừng máy = Downtime"
                         color: studio.palette.text; placeholderTextColor: studio.palette.textMuted
                         font.family: studio.monoFont; font.pixelSize: 11; wrapMode: TextArea.Wrap; background: Item {}
                     }
                 }
 
-                Text { text: "Danh sách KHÔNG DỊCH (mỗi dòng 1 cụm)"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium }
+                RowLayout {
+                    spacing: 5
+                    Text { text: "Không dịch"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium }
+                    StudioHelpTip { text: "Mỗi dòng 1 mã hoặc thuật ngữ giữ nguyên khi dịch."; iconSize: 12 }
+                }
                 Rectangle {
-                    Layout.fillWidth: true; Layout.preferredHeight: 84; radius: DesignTokens.rMd
+                    Layout.fillWidth: true; Layout.preferredHeight: 88; radius: DesignTokens.rMd
                     color: studio.palette.bg; border.width: 1; border.color: studio.palette.border
                     TextArea {
                         id: dntArea; anchors.fill: parent; padding: 8
@@ -2061,8 +1918,8 @@ Dialog {
                 }
 
                 StudioButton {
-                    text: "Lưu Glossary & Không dịch"; iconName: "save"; variant: "primary"
-                    implicitHeight: 32; fontSize: 11
+                    text: "Lưu"; iconName: "save"; variant: "primary"
+                    implicitHeight: 30; fontSize: 11
                     onClicked: studio.saveGlossaryConfig(glossaryArea.text, dntArea.text, true)
                 }
                 Item { Layout.fillHeight: true }
@@ -2074,9 +1931,9 @@ Dialog {
                 Layout.fillWidth: true; Layout.fillHeight: true; spacing: 8
                 RowLayout {
                     Layout.fillWidth: true; spacing: 6
-                    Text { text: "Diff từng slide (Accept / Reject)"; color: studio.palette.text; font.family: studio.sansFont; font.pixelSize: 12; font.weight: Font.DemiBold; Layout.fillWidth: true }
-                    StudioButton { text: "Chấp nhận hết"; variant: "success"; implicitHeight: 26; fontSize: 10; horizontalPadding: 8; onClicked: studio.decideAllSlideDiffs("accept") }
-                    StudioButton { text: "Giữ bản cũ"; variant: "secondary"; implicitHeight: 26; fontSize: 10; horizontalPadding: 8; onClicked: studio.decideAllSlideDiffs("reject") }
+                    Text { text: "Diff slide"; color: studio.palette.text; font.family: studio.sansFont; font.pixelSize: 12; font.weight: Font.DemiBold; Layout.fillWidth: true }
+                    StudioButton { text: "Duyệt hết"; variant: "success"; implicitHeight: 26; fontSize: 10; horizontalPadding: 8; onClicked: studio.decideAllSlideDiffs("accept") }
+                    StudioButton { text: "Giữ cũ"; variant: "secondary"; implicitHeight: 26; fontSize: 10; horizontalPadding: 8; onClicked: studio.decideAllSlideDiffs("reject") }
                 }
 
                 ListView {
