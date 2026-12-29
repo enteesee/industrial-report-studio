@@ -154,3 +154,9 @@ Trả về **DUY NHẤT một đối tượng JSON hợp lệ**:
 - Cổng nghiệm thu: app >=85/100, slide >=90/100 mới xuất; dưới cổng sửa slide fail, không xuất nửa vời.
 - Checklist trạng thái: empty / error / running đều có thông điệp rõ, không màn hình trống, không `None`/`NaN`.
 - Screenshot QA: sáng/tối × 900x600, 1366x768, 1920x1080; tương phản chữ >=4.5:1 mọi trạng thái.
+
+
+## Bổ sung: QC đồ họa + hiệu ứng + WYSIWYG
+- Slide `graphic`: kiểm tra chọn đúng kind, nhãn nối không đè chữ, số đánh dấu khớp chú thích, tương phản ≥4.5:1, không hình đặc che chữ, không chữ tràn hộp.
+- Hiệu ứng: transition/entrance phải tiết chế (fade/push/wipe/morph; fade/fly_in/wipe/zoom), stagger ≤150ms; hiệu ứng lòe loẹt là lỗi medium.
+- WYSIWYG: live view và PPTX cùng một scene; nếu phát hiện mô tả đồ họa mơ hồ khiến hai phía có thể lệch, yêu cầu Designer dùng `graphic_spec` thay vì primitive tự do.

@@ -310,6 +310,9 @@ industrial-report-studio/
 
 ---
 
+### Đồ họa nâng cao + WYSIWYG + hiệu ứng
+Slide `layout:"graphic"` + `graphic_spec` (cover_art / system_diagram / process_flow / donut_infographic / bar_infographic / cross_section / timeline_graphic) hoặc `graphics` primitive tự do được biên dịch thành một scene duy nhất (canvas 1600x900). Live view QML, renderer kiểm chứng và PPTX native cùng đọc scene đó: tọa độ/màu/font/cỡ chữ/lớp y hệt, hình khối sửa được trong PowerPoint. Hiệu ứng tiết chế: chuyển slide fade/push/wipe/morph, xuất hiện fade/fly_in/wipe/zoom, bật/tắt bằng `animation.enabled`, live view ghi rõ hiệu ứng sẽ chạy. Ảnh đối chiếu live view ↔ file PPTX render lại: `docs/images/graphic-live-*.png` và `docs/images/graphic-pptx-*.png`.
+
 ## 8. Nguồn tham khảo & Giấy phép mã nguồn mở
 
 Mã nguồn của dự án này phát hành theo giấy phép **MIT** (xem [LICENSE](LICENSE)). Dự án học hỏi kiến trúc và quy trình (không sao chép mã nguồn) từ:

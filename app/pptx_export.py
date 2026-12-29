@@ -20,6 +20,7 @@ from pptx.oxml.xmlchemy import OxmlElement
 from pptx.util import Inches, Pt
 
 from app.code_context import format_code_block_for_slide
+from app.graphics import compile_scene, render_scene_pptx
 from app.design_system import Grid12
 from app.settings import ReportSettings
 from app.source_registry import build_source_manifest_entries
@@ -1353,6 +1354,12 @@ def _render_slide_content(
     settings: ReportSettings,
 ) -> None:
     """Vẽ đầy đủ nội dung 1 slide theo 14 archetype × 6 ngôn ngữ thiết kế riêng biệt."""
+    # WYSIWYG: slide đồ họa dựng từ đúng scene mà live view hiển thị.
+    scene = compile_scene(slide_data, theme, number=slide_number, total=total_slides)
+    if scene is not None:
+        _set_slide_background(slide, _hex_to_rgb(scene["background"]))
+        render_scene_pptx(slide, scene, slide_w, slide_h)
+        return
     lang = _theme_lang(theme)
     bg_rgb = _hex_to_rgb(theme["bg_color"])
     surface_rgb = _hex_to_rgb(theme["surface_color"])

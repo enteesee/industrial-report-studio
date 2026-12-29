@@ -169,3 +169,7 @@ Mỗi slide trong dàn ý phải chọn đúng archetype và cam kết đạt **
 - Sửa slide = patch ops có phạm vi (replace_text / update_kpi / swap_layout / add_insight) trên slide đích, không tái tạo cả deck.
 - Output đúng schema JSON, không kèm CSS/XML/tọa độ; trường thiếu dữ liệu để `null` + `assumption_tag`.
 - Validate bằng code trước khi render; chỉ sửa slide fail QC, tối đa 1–2 vòng.
+
+
+## Bổ sung: phân bổ đồ họa nâng cao trong dàn ý
+Khi lập dàn ý, chỉ định sẵn slide nào dùng `layout:"graphic"` + `kind` (cover_art/system_diagram/process_flow/donut_infographic/bar_infographic/cross_section/timeline_graphic). Ít nhất bìa + 1 slide sơ đồ/quy trình/mặt cắt trong deck kỹ thuật. Ghi rõ hiệu ứng chuyển slide dự kiến (fade/push/wipe/morph) theo mạch kể, tiết chế chuyên nghiệp.

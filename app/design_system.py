@@ -158,6 +158,14 @@ ARCHETYPE_MAP: dict[str, dict[str, Any]] = {
         "default_variant": "fmea_table",
         "limits": {"title_chars": 75, "conclusion_chars": 145, "max_items": 6},
     },
+    "graphic_art": {
+        "layout": "graphic",
+        "label": "Đồ họa nâng cao vẽ cấu trúc",
+        "category": "technical",
+        "variants": ("cover_art", "system_diagram", "process_flow", "donut_infographic", "bar_infographic", "cross_section", "timeline_graphic"),
+        "default_variant": "system_diagram",
+        "limits": {"title_chars": 75, "conclusion_chars": 145, "max_primitives": 220},
+    },
     "tech_conclusion": {
         "layout": "tech-conclusion",
         "label": "Kết luận kỹ thuật & Giới hạn áp dụng",
@@ -192,6 +200,7 @@ TECHNICAL_ARCHETYPE_IDS: tuple[str, ...] = (
     "tolerance_table",
     "fmea_risk",
     "tech_conclusion",
+    "graphic_art",
 )
 
 LAYOUT_TO_ARCHETYPE: dict[str, str] = {

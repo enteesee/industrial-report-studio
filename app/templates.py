@@ -30,7 +30,7 @@ TECH_LAYOUTS = (
     "tech-conclusion",
 )
 
-ALL_LAYOUTS = VALID_LAYOUTS + ("code",) + TECH_LAYOUTS
+ALL_LAYOUTS = VALID_LAYOUTS + ("code", "graphic") + TECH_LAYOUTS
 
 LAYOUT_CATALOG: list[dict[str, str]] = [
     {"id": "cover", "name": "Bìa báo cáo", "desc": "Tiêu đề, phụ đề, phạm vi kỳ báo cáo & thông tin phát hành"},
@@ -52,6 +52,7 @@ LAYOUT_CATALOG: list[dict[str, str]] = [
     {"id": "measurement", "name": "Kết quả đo & Biểu đồ dung sai", "desc": "So sánh giá trị đo thực vs LSL/USL, trạng thái ĐẠT/KHÔNG ĐẠT & thanh dung sai"},
     {"id": "tolerance-table", "name": "Bảng đặc tính & Dung sai", "desc": "Bảng danh định, LSL/USL, đo thực, độ lệch & kết luận đạt/không đạt"},
     {"id": "fmea", "name": "Rủi ro kỹ thuật (FMEA-lite)", "desc": "Bảng dạng lỗi, nguyên nhân gốc, mức độ/RPN & biện pháp khắc phục"},
+    {"id": "graphic", "name": "Đồ họa nâng cao (Graphic)", "desc": "AI vẽ sơ đồ/infographic/mặt cắt bằng hình khối thật, live view khớp PPTX, có hiệu ứng tiết chế"},
     {"id": "tech-conclusion", "name": "Kết luận kỹ thuật", "desc": "Trạng thái nghiệm thu đạt chuẩn, khuyến nghị kỹ thuật & giới hạn áp dụng"},
 ]
 

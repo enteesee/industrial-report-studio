@@ -48,6 +48,7 @@ from app.config import (
     scrub_url,
     validate_extra_headers,
 )
+from app.graphics import compile_scene
 from app.design_system import (
     ARCHETYPE_MAP,
     CREATIVITY_LEVELS,
@@ -914,7 +915,15 @@ class StudioBridge(QObject):
     def slidesList(self) -> list[dict[str, Any]]:
         plan = self._project.get("slide_plan")
         if isinstance(plan, dict) and isinstance(plan.get("slides"), list):
-            return list(plan["slides"])
+            slides = [dict(s) if isinstance(s, dict) else s for s in plan["slides"]]
+            # WYSIWYG: live view nhận đúng scene sẽ xuất PPTX.
+            theme = self.activeSlideTheme
+            for i, s in enumerate(slides):
+                if isinstance(s, dict):
+                    scene = compile_scene(s, theme, number=i + 1, total=len(slides))
+                    if scene is not None:
+                        s["scene"] = scene
+            return slides
         return []
 
     @Property(int, notify=selectedSlideChanged)

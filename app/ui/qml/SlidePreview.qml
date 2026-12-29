@@ -3221,4 +3221,146 @@ Item {
             }
         }
     }
+    // ===== WYSIWYG: slide đồ họa vẽ từ đúng scene sẽ xuất PPTX =====
+    Rectangle {
+        id: sceneOverlay
+        visible: !!(slideData && slideData.scene && slideData.scene.primitives)
+        width: slideFrame.width; height: slideFrame.height
+        anchors.centerIn: parent
+        color: visible ? slideData.scene.background : "transparent"
+        radius: slideFrame.radius
+        clip: true
+        z: 50
+        Canvas {
+            id: sceneCanvas
+            anchors.fill: parent
+            property var scene: (slideData && slideData.scene) ? slideData.scene : null
+            onSceneChanged: requestPaint()
+            onWidthChanged: requestPaint()
+            onHeightChanged: requestPaint()
+            onPaint: {
+                var ctx = getContext("2d"); ctx.reset()
+                if (!scene || !scene.primitives) return
+                var sx = width / 1600.0, sy = height / 900.0
+                function col(hex, alpha) {
+                    if (!hex) return "transparent"
+                    var c = Qt.color(hex); return Qt.rgba(c.r, c.g, c.b, alpha === undefined ? 1 : alpha)
+                }
+                function pathPts(pts, close) {
+                    ctx.beginPath()
+                    for (var i = 0; i < pts.length; i++) {
+                        if (i === 0) ctx.moveTo(pts[i][0] * sx, pts[i][1] * sy)
+                        else ctx.lineTo(pts[i][0] * sx, pts[i][1] * sy)
+                    }
+                    if (close) ctx.closePath()
+                }
+                function arrow(tip, prev, color, lw) {
+                    var ang = Math.atan2((tip[1] - prev[1]) * sy, (tip[0] - prev[0]) * sx)
+                    ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.beginPath()
+                    for (var k = 0; k < 2; k++) {
+                        var da = k === 0 ? 2.65 : -2.65
+                        ctx.moveTo(tip[0] * sx, tip[1] * sy)
+                        ctx.lineTo(tip[0] * sx + 20 * sx * Math.cos(ang + da), tip[1] * sy + 20 * sy * Math.sin(ang + da))
+                    }
+                    ctx.stroke()
+                }
+                var prims = scene.primitives
+                for (var n = 0; n < prims.length; n++) {
+                    var p = prims[n]
+                    ctx.save()
+                    if (p.rotation) {
+                        ctx.translate((p.x + p.w / 2) * sx, (p.y + p.h / 2) * sy)
+                        ctx.rotate(p.rotation * Math.PI / 180)
+                        ctx.translate(-(p.x + p.w / 2) * sx, -(p.y + p.h / 2) * sy)
+                    }
+                    var fill = col(p.fill, p.alpha), line = col(p.line, p.alpha)
+                    var lw = Math.max(1, (p.line_width || 1) * 1.6667 * sx)
+                    ctx.fillStyle = fill; ctx.strokeStyle = line; ctx.lineWidth = lw
+                    ctx.setLineDash(p.dash === "dash" ? [8 * sx, 6 * sx] : (p.dash === "dot" ? [2 * sx, 5 * sx] : []))
+                    var x = p.x * sx, y = p.y * sy, w = p.w * sx, h = p.h * sy
+                    if (p.type === "rect") { if (p.fill) ctx.fillRect(x, y, w, h); if (p.line) ctx.strokeRect(x, y, w, h) }
+                    else if (p.type === "round_rect") {
+                        ctx.beginPath(); ctx.roundedRect(x, y, w, h, (p.radius || 14) * sx, (p.radius || 14) * sy)
+                        if (p.fill) ctx.fill(); if (p.line) ctx.stroke()
+                    } else if (p.type === "ellipse") {
+                        ctx.beginPath(); ctx.ellipse(x, y, w, h)
+                        if (p.fill) ctx.fill(); if (p.line) ctx.stroke()
+                    } else if (p.type === "pie" || p.type === "donut") {
+                        var cx = x + w / 2, cy = y + h / 2
+                        ctx.beginPath(); ctx.moveTo(cx, cy)
+                        ctx.arc(cx, cy, w / 2, p.start_angle * Math.PI / 180, (p.start_angle + p.sweep_angle) * Math.PI / 180)
+                        ctx.closePath(); if (p.fill) ctx.fill()
+                        if (p.type === "donut") {
+                            ctx.fillStyle = scene.background; ctx.beginPath()
+                            ctx.ellipse(cx - w * p.hole_ratio / 2, cy - h * p.hole_ratio / 2, w * p.hole_ratio, h * p.hole_ratio)
+                            ctx.fill()
+                        }
+                    } else if (p.type === "polygon") { pathPts(p.points, true); if (p.fill) ctx.fill(); if (p.line) ctx.stroke() }
+                    else if (p.type === "line" || p.type === "connector" || p.type === "polyline") {
+                        pathPts(p.points, false); ctx.stroke()
+                        if (p.arrow_end) arrow(p.points[p.points.length - 1], p.points[p.points.length - 2], line, lw)
+                        if (p.arrow_start) arrow(p.points[0], p.points[1], line, lw)
+                    } else if (p.type === "icon") {
+                        var sc = Math.min(p.w, p.h) / 24.0
+                        var ox = p.x + (p.w - 24 * sc) / 2, oy = p.y + (p.h - 24 * sc) / 2
+                        if (p.name === "clock") { ctx.beginPath(); ctx.ellipse(x, y, w, h); ctx.stroke() }
+                        var paths = p.paths || []
+                        for (var pi = 0; pi < paths.length; pi++) {
+                            ctx.beginPath()
+                            for (var qi = 0; qi < paths[pi].length; qi++) {
+                                var px = (ox + paths[pi][qi][0] * sc) * sx, py = (oy + paths[pi][qi][1] * sc) * sy
+                                if (qi === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py)
+                            }
+                            ctx.stroke()
+                        }
+                    } else if (["triangle","diamond","hexagon","pentagon","chevron","arrow"].indexOf(p.type) >= 0) {
+                        var shapes = {
+                            triangle: [[p.x+p.w/2,p.y],[p.x+p.w,p.y+p.h],[p.x,p.y+p.h]],
+                            diamond: [[p.x+p.w/2,p.y],[p.x+p.w,p.y+p.h/2],[p.x+p.w/2,p.y+p.h],[p.x,p.y+p.h/2]],
+                            hexagon: [[p.x+p.w*.25,p.y],[p.x+p.w*.75,p.y],[p.x+p.w,p.y+p.h/2],[p.x+p.w*.75,p.y+p.h],[p.x+p.w*.25,p.y+p.h],[p.x,p.y+p.h/2]],
+                            pentagon: [[p.x+p.w/2,p.y],[p.x+p.w,p.y+p.h*.38],[p.x+p.w*.81,p.y+p.h],[p.x+p.w*.19,p.y+p.h],[p.x,p.y+p.h*.38]],
+                            chevron: [[p.x,p.y],[p.x+p.w-p.h/2,p.y],[p.x+p.w,p.y+p.h/2],[p.x+p.w-p.h/2,p.y+p.h],[p.x,p.y+p.h],[p.x+p.h/2,p.y+p.h/2]],
+                            arrow: [[p.x,p.y+p.h*.3],[p.x+p.w*.62,p.y+p.h*.3],[p.x+p.w*.62,p.y],[p.x+p.w,p.y+p.h/2],[p.x+p.w*.62,p.y+p.h],[p.x+p.w*.62,p.y+p.h*.7],[p.x,p.y+p.h*.7]]
+                        }
+                        pathPts(shapes[p.type], true); if (p.fill) ctx.fill(); if (p.line) ctx.stroke()
+                    }
+                    if (p.text) {
+                        var fontPx = p.font_size * 1.6667 * sx
+                        ctx.font = (p.italic ? "italic " : "") + (p.bold ? "700 " : "400 ") + fontPx + "px '" + p.font + "'"
+                        ctx.fillStyle = col(p.color, 1)
+                        ctx.textBaseline = "top"
+                        var lines = p._lines || [p.text]
+                        var lineH = fontPx * (p.line_spacing || 1.12)
+                        var ty = y + 2 * sy
+                        if (p.valign === "middle") ty = y + (h - lineH * lines.length) / 2
+                        else if (p.valign === "bottom") ty = y + h - lineH * lines.length
+                        for (var li = 0; li < lines.length; li++) {
+                            var tw = ctx.measureText(lines[li]).width
+                            var tx = x + 4 * sx
+                            if (p.align === "center") tx = x + (w - tw) / 2
+                            else if (p.align === "right") tx = x + w - tw - 4 * sx
+                            ctx.fillText(lines[li], tx, ty)
+                            ty += lineH
+                        }
+                    }
+                    ctx.restore()
+                }
+            }
+        }
+        Rectangle {
+            visible: !!(slideData.scene && slideData.scene.animation && slideData.scene.animation.enabled)
+            anchors.right: parent.right; anchors.bottom: parent.bottom
+            anchors.rightMargin: 10; anchors.bottomMargin: 10
+            width: animLabel.implicitWidth + 20; height: 26; radius: 13
+            color: Qt.rgba(0, 0, 0, 0.55)
+            Text {
+                id: animLabel
+                anchors.centerIn: parent
+                color: "#FFFFFF"; font.pixelSize: 11; font.weight: Font.Bold
+                text: visible && slideData.scene.animation
+                      ? ("Hiệu ứng: " + slideData.scene.animation.transition + " · " + slideData.scene.animation.entrance)
+                      : ""
+            }
+        }
+    }
 }

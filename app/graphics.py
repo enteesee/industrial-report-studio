@@ -1,0 +1,1069 @@
+"""Bộ máy đồ họa nâng cao + WYSIWYG một nguồn dựng duy nhất.
+
+Luật cứng (user chốt 29/12/2026): live view thế nào, xuất PPTX y hệt.
+Cách thực thi: mọi slide đồ họa được biên dịch thành MỘT "scene" duy nhất —
+danh sách primitive (hình khối / đường nối / chữ / biểu tượng) với tọa độ,
+màu, font, cỡ chữ và thứ tự lớp cố định trên canvas chuẩn 1600x900.
+Live view QML, renderer PNG kiểm chứng và renderer PPTX native đều đọc
+đúng scene này, không nơi nào tự vẽ lại theo cách riêng.
+
+AI (Designer) có 2 cách ra đồ họa:
+1. `graphic_spec`: {kind, ...dữ liệu} — generator tất định dựng scene đẹp
+   (cover_art / system_diagram / process_flow / donut_infographic /
+   bar_infographic / cross_section / timeline_graphic).
+2. `graphics`: danh sách primitive tự do AI tự vẽ (schema validate chặt).
+
+Font: chỉ dùng font đóng gói trong app (Be Vietnam Pro / Inter /
+JetBrains Mono). Font theme ngoài danh sách đóng gói bị thay bằng
+Be Vietnam Pro ở CẢ preview lẫn PPTX và ghi rõ `font_substituted`,
+để hai phía không bao giờ lệch mặt chữ.
+"""
+
+from __future__ import annotations
+
+import copy
+import io
+import math
+import re
+from pathlib import Path
+from typing import Any, Optional
+
+CANVAS_W = 1600.0
+CANVAS_H = 900.0
+# Canvas chuẩn ứng với slide 13.333 x 7.5 inch -> 120 px/inch.
+PX_PER_INCH = 120.0
+PT_TO_PX = CANVAS_W / (13.333 * 72.0)  # ~1.6667
+
+BUNDLED_FONTS = ("Be Vietnam Pro", "Inter", "JetBrains Mono")
+DEFAULT_FONT = "Be Vietnam Pro"
+
+PRIMITIVE_TYPES = (
+    "rect", "round_rect", "ellipse", "triangle", "diamond", "hexagon",
+    "pentagon", "chevron", "arrow", "donut", "pie", "line", "connector",
+    "polyline", "polygon", "text", "icon",
+)
+
+GRAPHIC_KINDS = (
+    "cover_art", "system_diagram", "process_flow", "donut_infographic",
+    "bar_infographic", "cross_section", "timeline_graphic",
+)
+
+# Biểu tượng vector nét đơn sắc, viewBox 0..24, mỗi icon là list polyline.
+ICON_PATHS: dict[str, list[list[tuple[float, float]]]] = {
+    "gauge": [[(4, 18), (4, 12), (12, 4), (20, 12), (20, 18)], [(12, 14), (16, 8)]],
+    "gear": [[(12, 3), (14, 6), (18, 5), (19, 9), (22, 11), (20, 14), (21, 18), (17, 19), (15, 22), (12, 20), (9, 22), (7, 19), (3, 18), (4, 14), (2, 11), (5, 9), (6, 5), (10, 6), (12, 3)]],
+    "factory": [[(3, 21), (3, 10), (9, 14), (9, 10), (15, 14), (15, 6), (19, 6), (19, 21), (3, 21)]],
+    "bolt": [[(13, 2), (5, 13), (11, 13), (9, 22), (19, 10), (13, 10), (13, 2)]],
+    "shield": [[(12, 3), (19, 5), (19, 11), (12, 21), (5, 11), (5, 5), (12, 3)], [(9, 11), (11, 14), (15, 8)]],
+    "check": [[(4, 13), (10, 19), (20, 5)]],
+    "warning": [[(12, 3), (22, 20), (2, 20), (12, 3)], [(12, 10), (12, 15)]],
+    "chart": [[(4, 20), (20, 20)], [(7, 20), (7, 12)], [(12, 20), (12, 6)], [(17, 20), (17, 9)]],
+    "wrench": [[(14, 4), (17, 7), (14, 10), (7, 17), (4, 20), (7, 17), (14, 10)], [(14, 4), (20, 4), (20, 10)]],
+    "sensor": [[(12, 12), (12, 21)], [(7, 8), (12, 4), (17, 8)], [(4, 12), (12, 6), (20, 12)]],
+    "motor": [[(4, 8), (16, 8), (16, 18), (4, 18), (4, 8)], [(16, 11), (21, 11), (21, 15), (16, 15)], [(7, 18), (7, 21)], [(13, 18), (13, 21)]],
+    "valve": [[(4, 7), (12, 13), (4, 19), (4, 7)], [(20, 7), (12, 13), (20, 19), (20, 7)], [(12, 13), (12, 5)], [(8, 5), (16, 5)]],
+    "thermo": [[(10, 4), (14, 4), (14, 14), (16, 17), (12, 21), (8, 17), (10, 14), (10, 4)]],
+    "press": [[(5, 3), (19, 3), (19, 7), (5, 7), (5, 3)], [(12, 7), (12, 13)], [(7, 13), (17, 13), (17, 16), (7, 16), (7, 13)], [(4, 20), (20, 20)]],
+    "drop": [[(12, 3), (18, 12), (16, 18), (12, 20), (8, 18), (6, 12), (12, 3)]],
+    "clock": [[(12, 4), (12, 12), (17, 15)]],
+}
+
+_HEX_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+
+
+def _num(v: Any, default: float = 0.0) -> float:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def _color(v: Any, theme: dict[str, Any], default: str = "#000000") -> str:
+    """Màu hex hoặc token theme dạng $accent/$text/$surface/$bg/$muted/$border/$accent2."""
+    s = str(v or "").strip()
+    tokens = {
+        "$bg": theme.get("bg_color"), "$surface": theme.get("surface_color"),
+        "$surface_alt": theme.get("surface_alt_color"), "$text": theme.get("text_color"),
+        "$muted": theme.get("muted_color"), "$accent": theme.get("accent_color"),
+        "$accent2": theme.get("accent_secondary") or theme.get("accent_color"),
+        "$border": theme.get("border_color"),
+    }
+    if s in tokens and tokens[s]:
+        s = str(tokens[s])
+    if s.lower() == "none" or s == "":
+        return ""
+    return s.upper() if _HEX_RE.match(s) else default
+
+
+def _font(v: Any) -> tuple[str, bool]:
+    name = str(v or DEFAULT_FONT).strip()
+    if name in BUNDLED_FONTS:
+        return name, False
+    return DEFAULT_FONT, True
+
+
+def normalize_primitive(raw: Any, theme: dict[str, Any], idx: int) -> Optional[dict[str, Any]]:
+    if not isinstance(raw, dict):
+        return None
+    ptype = str(raw.get("type") or "").strip().lower()
+    if ptype not in PRIMITIVE_TYPES:
+        return None
+    p: dict[str, Any] = {
+        "id": str(raw.get("id") or f"g{idx}"),
+        "type": ptype,
+        "x": _num(raw.get("x")), "y": _num(raw.get("y")),
+        "w": max(1.0, _num(raw.get("w"), 100.0)), "h": max(1.0, _num(raw.get("h"), 60.0)),
+        "fill": _color(raw.get("fill"), theme, ""),
+        "line": _color(raw.get("line"), theme, ""),
+        "line_width": max(0.0, min(12.0, _num(raw.get("line_width"), 1.0))),
+        "alpha": max(0.05, min(1.0, _num(raw.get("alpha"), 1.0))),
+        "rotation": _num(raw.get("rotation")) % 360.0,
+        "z": int(_num(raw.get("z"), idx)),
+        "dash": str(raw.get("dash") or "solid").lower() if str(raw.get("dash") or "solid").lower() in ("solid", "dash", "dot") else "solid",
+    }
+    if ptype == "round_rect":
+        p["radius"] = max(0.0, min(80.0, _num(raw.get("radius"), 14.0)))
+    if ptype in ("line", "connector", "polyline", "polygon"):
+        pts = []
+        for pt in raw.get("points") or []:
+            if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                pts.append([_num(pt[0]), _num(pt[1])])
+            elif isinstance(pt, dict):
+                pts.append([_num(pt.get("x")), _num(pt.get("y"))])
+        if ptype == "line" and len(pts) < 2:
+            pts = [[p["x"], p["y"]], [p["x"] + p["w"], p["y"] + p["h"]]]
+        if len(pts) < 2:
+            return None
+        p["points"] = pts
+        xs = [q[0] for q in pts]; ys = [q[1] for q in pts]
+        p["x"], p["y"] = min(xs), min(ys)
+        p["w"], p["h"] = max(1.0, max(xs) - min(xs)), max(1.0, max(ys) - min(ys))
+        p["arrow_start"] = bool(raw.get("arrow_start"))
+        p["arrow_end"] = bool(raw.get("arrow_end", ptype == "connector"))
+        if not p["line"]:
+            p["line"] = _color("$accent", theme)
+    if ptype in ("pie", "donut"):
+        p["start_angle"] = _num(raw.get("start_angle"), -90.0)
+        p["sweep_angle"] = max(1.0, min(360.0, _num(raw.get("sweep_angle"), 90.0)))
+        if ptype == "donut":
+            p["hole_ratio"] = max(0.2, min(0.85, _num(raw.get("hole_ratio"), 0.58)))
+    if ptype == "icon":
+        name = str(raw.get("name") or "gauge").strip().lower()
+        p["name"] = name if name in ICON_PATHS else "gauge"
+        p["paths"] = [[list(pt) for pt in path] for path in ICON_PATHS[p["name"]]]
+        if not p["line"]:
+            p["line"] = _color("$accent", theme)
+    if ptype == "text" or str(raw.get("text") or "").strip():
+        font, substituted = _font(raw.get("font") or theme.get("font_family"))
+        p["text"] = str(raw.get("text") or "")
+        p["font"] = font
+        p["font_substituted"] = substituted
+        p["font_size"] = max(7.0, min(96.0, _num(raw.get("font_size"), 16.0)))
+        p["bold"] = bool(raw.get("bold"))
+        p["italic"] = bool(raw.get("italic"))
+        p["color"] = _color(raw.get("color"), theme, str(theme.get("text_color") or "#111111"))
+        p["align"] = str(raw.get("align") or "left").lower() if str(raw.get("align") or "left").lower() in ("left", "center", "right") else "left"
+        p["valign"] = str(raw.get("valign") or "top").lower() if str(raw.get("valign") or "top").lower() in ("top", "middle", "bottom") else "top"
+        p["line_spacing"] = max(0.9, min(1.8, _num(raw.get("line_spacing"), 1.12)))
+    return p
+
+
+def validate_graphics(raw: Any, theme: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
+    issues: list[str] = []
+    prims: list[dict[str, Any]] = []
+    if not isinstance(raw, list):
+        return [], ["graphics phải là mảng primitive"]
+    if len(raw) > 220:
+        issues.append(f"graphics có {len(raw)} primitive, cắt còn 220")
+        raw = raw[:220]
+    for i, item in enumerate(raw):
+        p = normalize_primitive(item, theme, i)
+        if p is None:
+            issues.append(f"primitive #{i} không hợp lệ, đã bỏ")
+        else:
+            prims.append(p)
+    prims.sort(key=lambda q: q["z"])
+    return prims, issues
+
+
+# ---------------------------------------------------------------- QC đồ họa
+_FONT_FILES = {
+    ("Be Vietnam Pro", False): "BeVietnamPro-Regular.ttf",
+    ("Be Vietnam Pro", True): "BeVietnamPro-Bold.ttf",
+    ("Inter", False): "Inter-Regular.ttf",
+    ("Inter", True): "Inter-Bold.ttf",
+    ("JetBrains Mono", False): "JetBrainsMono-Regular.ttf",
+    ("JetBrains Mono", True): "JetBrainsMono-Bold.ttf",
+}
+_font_cache: dict[tuple[str, bool, int], Any] = {}
+
+
+def _pil_font(font: str, bold: bool, size_px: float):
+    from PIL import ImageFont
+    key = (font, bold, max(6, int(round(size_px))))
+    if key not in _font_cache:
+        fname = _FONT_FILES.get((font, bold)) or _FONT_FILES[(DEFAULT_FONT, bold)]
+        path = Path(__file__).parent / "ui" / "assets" / "fonts" / fname
+        try:
+            _font_cache[key] = ImageFont.truetype(str(path), key[2])
+        except Exception:
+            _font_cache[key] = ImageFont.load_default()
+    return _font_cache[key]
+
+
+def wrap_text_lines(text: str, font: str, bold: bool, font_size_pt: float, width_px: float) -> list[str]:
+    """Ngắt dòng bằng đúng font đóng gói — dùng chung cho QC, PNG và QML (qua scene)."""
+    f = _pil_font(font, bold, font_size_pt * PT_TO_PX)
+    lines: list[str] = []
+    for para in str(text or "").split("\n"):
+        words = para.split()
+        if not words:
+            lines.append("")
+            continue
+        cur = words[0]
+        for w in words[1:]:
+            trial = f"{cur} {w}"
+            if f.getlength(trial) <= width_px:
+                cur = trial
+            else:
+                lines.append(cur)
+                cur = w
+        lines.append(cur)
+    return lines
+
+
+def _lum(hex_color: str) -> float:
+    s = hex_color.lstrip("#")
+    if len(s) != 6:
+        return 0.0
+    vals = []
+    for i in (0, 2, 4):
+        c = int(s[i:i + 2], 16) / 255.0
+        vals.append(c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4)
+    return 0.2126 * vals[0] + 0.7152 * vals[1] + 0.0722 * vals[2]
+
+
+def contrast_ratio(a: str, b: str) -> float:
+    la, lb = _lum(a), _lum(b)
+    hi, lo = max(la, lb), min(la, lb)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _overlap(a: dict, b: dict) -> float:
+    ox = max(0.0, min(a["x"] + a["w"], b["x"] + b["w"]) - max(a["x"], b["x"]))
+    oy = max(0.0, min(a["y"] + a["h"], b["y"] + b["h"]) - max(a["y"], b["y"]))
+    return ox * oy
+
+
+def qc_scene(scene: dict[str, Any], *, autofix: bool = True) -> dict[str, Any]:
+    """QC: ngoài khung, tràn chữ, tương phản, lớp che chữ, chữ chồng chữ.
+
+    Tự sửa khi autofix: kẹp vào khung, giảm cỡ chữ, đổi màu chữ đen/trắng,
+    hạ lớp hình trang trí che chữ xuống dưới chữ. Phần không sửa được ghi issue.
+    """
+    prims = scene.get("primitives") or []
+    bg = scene.get("background") or "#FFFFFF"
+    issues: list[str] = []
+    fixes: list[str] = []
+    for p in prims:
+        if p["type"] in ("line", "connector", "polyline", "polygon"):
+            for pt in p.get("points") or []:
+                if not (-4 <= pt[0] <= CANVAS_W + 4 and -4 <= pt[1] <= CANVAS_H + 4):
+                    issues.append(f"{p['id']}: điểm ngoài khung slide")
+                    if autofix:
+                        pt[0] = max(0.0, min(CANVAS_W, pt[0]))
+                        pt[1] = max(0.0, min(CANVAS_H, pt[1]))
+                        fixes.append(f"{p['id']}: kẹp điểm vào khung")
+            continue
+        if p["x"] < -4 or p["y"] < -4 or p["x"] + p["w"] > CANVAS_W + 4 or p["y"] + p["h"] > CANVAS_H + 4:
+            # Hình trang trí tràn mép có chủ đích (bleed) được phép nếu là hình không chữ.
+            if p.get("text"):
+                issues.append(f"{p['id']}: chữ ngoài khung slide")
+                if autofix:
+                    p["x"] = max(0.0, min(CANVAS_W - p["w"], p["x"]))
+                    p["y"] = max(0.0, min(CANVAS_H - p["h"], p["y"]))
+                    fixes.append(f"{p['id']}: kẹp chữ vào khung")
+    texts = [p for p in prims if p.get("text")]
+    for p in texts:
+        # Tràn chữ: đo bằng font đóng gói thật.
+        for _ in range(14):
+            lines = wrap_text_lines(p["text"], p["font"], p["bold"], p["font_size"], p["w"] - 8)
+            need_h = len(lines) * p["font_size"] * PT_TO_PX * p["line_spacing"] + 6
+            if need_h <= p["h"] + 2 or p["font_size"] <= 8.0:
+                break
+            if autofix:
+                p["font_size"] = round(p["font_size"] - 1.0, 1)
+            else:
+                break
+        lines = wrap_text_lines(p["text"], p["font"], p["bold"], p["font_size"], p["w"] - 8)
+        need_h = len(lines) * p["font_size"] * PT_TO_PX * p["line_spacing"] + 6
+        if need_h > p["h"] + 2:
+            issues.append(f"{p['id']}: tràn chữ ({len(lines)} dòng cần {need_h:.0f}px > {p['h']:.0f}px)")
+        elif fixes is not None and p["font_size"] < 16 and len(p["text"]) > 60:
+            pass
+        p["_lines"] = lines
+        # Tương phản với nền/hình nằm dưới chữ.
+        under = bg
+        for q in prims:
+            if q["z"] < p["z"] and q.get("fill") and q["type"] not in ("text", "icon"):
+                cx, cy = p["x"] + p["w"] / 2, p["y"] + p["h"] / 2
+                if q["x"] <= cx <= q["x"] + q["w"] and q["y"] <= cy <= q["y"] + q["h"]:
+                    under = q["fill"]
+        ratio = contrast_ratio(p["color"], under)
+        if ratio < 4.5:
+            if not autofix:
+                issues.append(f"{p['id']}: tương phản chữ {ratio:.2f}:1 < 4.5:1 trên nền {under}")
+            if autofix:
+                p["color"] = "#FFFFFF" if contrast_ratio("#FFFFFF", under) >= contrast_ratio("#111111", under) else "#111111"
+                fixes.append(f"{p['id']}: đổi màu chữ đạt tương phản")
+    # Lớp hình đặc che chữ.
+    for p in texts:
+        for q in prims:
+            if q["z"] > p["z"] and q.get("fill") and q["type"] not in ("text", "icon") and q["alpha"] > 0.5:
+                if _overlap(p, q) > 0.3 * max(1.0, p["w"] * p["h"]):
+                    if not autofix:
+                        issues.append(f"{q['id']} che chữ {p['id']}")
+                    if autofix:
+                        q["z"] = p["z"] - 1
+                        fixes.append(f"{q['id']}: hạ lớp xuống dưới chữ {p['id']}")
+    prims.sort(key=lambda q: q["z"])
+    for i, p in enumerate(prims):
+        p["z"] = i
+    # Chữ chồng chữ.
+    for i, a in enumerate(texts):
+        for b in texts[i + 1:]:
+            if _overlap(a, b) > 0.25 * min(a["w"] * a["h"], b["w"] * b["h"]):
+                issues.append(f"chữ {a['id']} chồng chữ {b['id']}")
+    scene["qc"] = {"issues": issues, "fixes": fixes, "passed": not issues}
+    return scene["qc"]
+
+
+# ------------------------------------------------------------- Generator cảnh
+def _p(ptype: str, x: float, y: float, w: float, h: float, **kw: Any) -> dict[str, Any]:
+    d = {"type": ptype, "x": x, "y": y, "w": w, "h": h}
+    d.update(kw)
+    return d
+
+
+def _header(prims: list, slide: dict, theme: dict, kicker: str = "") -> None:
+    prims.append(_p("rect", 0, 0, CANVAS_W, 14, fill="$accent"))
+    if kicker:
+        prims.append(_p("text", 72, 44, 900, 34, text=kicker.upper(), font_size=13, bold=True, color="$accent"))
+    prims.append(_p("text", 72, 76, 1240, 92, text=str(slide.get("title") or ""), font_size=34, bold=True, color="$text", line_spacing=1.05))
+    if slide.get("conclusion"):
+        prims.append(_p("text", 72, 164, 1240, 56, text=str(slide["conclusion"]), font_size=16, color="$muted"))
+    prims.append(_p("line", 72, 232, 1456, 2, points=[[72, 232], [1528, 232]], line="$border", line_width=1.2))
+
+
+def _footer(prims: list, slide: dict, number: int, total: int) -> None:
+    src = str(slide.get("source") or "")
+    prims.append(_p("text", 72, 852, 1100, 30, text=src, font_size=10.5, color="$muted"))
+    prims.append(_p("text", 1400, 852, 128, 30, text=f"{number} / {total}", font_size=11, bold=True, color="$muted", align="right"))
+
+
+def _gen_cover(slide: dict, theme: dict, spec: dict) -> list[dict]:
+    prims: list[dict] = []
+    prims.append(_p("polygon", 0, 0, 0, 0, points=[[980, 0], [1600, 0], [1600, 900], [1240, 900]], fill="$accent", alpha=0.14))
+    prims.append(_p("polygon", 0, 0, 0, 0, points=[[1180, 0], [1600, 0], [1600, 520]], fill="$accent2", alpha=0.20))
+    for i, r in enumerate((430, 330, 235)):
+        prims.append(_p("ellipse", 1600 - r, -r // 2, r * 2, r * 2, fill="", line="$accent", line_width=1.4, alpha=0.35 - i * 0.08))
+    for gx in range(6):
+        for gy in range(4):
+            prims.append(_p("ellipse", 1160 + gx * 62, 560 + gy * 62, 9, 9, fill="$accent", alpha=0.45))
+    prims.append(_p("rect", 96, 120, 84, 10, fill="$accent"))
+    prims.append(_p("text", 96, 152, 900, 40, text=str(spec.get("kicker") or "BÁO CÁO KỸ THUẬT").upper(), font_size=15, bold=True, color="$accent"))
+    prims.append(_p("text", 96, 210, 1020, 300, text=str(slide.get("title") or ""), font_size=54, bold=True, color="$text", line_spacing=1.04))
+    prims.append(_p("text", 96, 520, 880, 110, text=str(slide.get("conclusion") or ""), font_size=19, color="$muted", line_spacing=1.25))
+    chips = spec.get("chips") or slide.get("bullets") or []
+    x = 96.0
+    for chip in list(chips)[:4]:
+        label = str(chip)
+        w = min(360.0, 46 + len(label) * 10.5)
+        prims.append(_p("round_rect", x, 680, w, 52, fill="$surface", line="$border", line_width=1.2, radius=26))
+        prims.append(_p("ellipse", x + 18, 698, 16, 16, fill="$accent"))
+        prims.append(_p("text", x + 46, 690, w - 56, 34, text=label, font_size=14, bold=True, color="$text", valign="middle"))
+        x += w + 22
+    icon = str(spec.get("icon") or "factory")
+    prims.append(_p("ellipse", 1268, 300, 190, 190, fill="$surface", line="$accent", line_width=2.5))
+    prims.append(_p("icon", 1318, 350, 90, 90, name=icon, line="$accent", line_width=2.2))
+    return prims
+
+
+def _gen_system(slide: dict, theme: dict, spec: dict) -> list[dict]:
+    prims: list[dict] = []
+    _header(prims, slide, theme, str(spec.get("kicker") or "Sơ đồ hệ thống"))
+    diagram = slide.get("diagram") if isinstance(slide.get("diagram"), dict) else {}
+    nodes = spec.get("nodes") or diagram.get("nodes") or []
+    edges = spec.get("edges") or diagram.get("edges") or []
+    nodes = [n for n in nodes if isinstance(n, dict)][:8]
+    if not nodes:
+        nodes = [{"id": f"N{i+1}", "label": f"Khối {i+1}", "sub": "", "icon": "gear"} for i in range(6)]
+    cols = 3 if len(nodes) > 4 else max(1, len(nodes))
+    rows = math.ceil(len(nodes) / cols)
+    area_x, area_y, area_w, area_h = 72.0, 268.0, 1456.0, 540.0
+    cell_w, cell_h = area_w / cols, area_h / rows
+    box_w, box_h = min(400.0, cell_w - 90), min(168.0, cell_h - 64)
+    pos: dict[str, tuple[float, float]] = {}
+    palette = theme.get("chart_palette") or ["#B5381A", "#1E4D5C", "#8A6216", "#2E6B4E"]
+    for i, n in enumerate(nodes):
+        r, c = divmod(i, cols)
+        if r % 2 == 1 and rows > 1:
+            c = cols - 1 - c  # luồng rắn bò
+        x = area_x + c * cell_w + (cell_w - box_w) / 2
+        y = area_y + r * cell_h + (cell_h - box_h) / 2
+        pos[str(n.get("id") or f"N{i+1}")] = (x + box_w / 2, y + box_h / 2)
+        color = palette[i % len(palette)]
+        prims.append(_p("round_rect", x, y, box_w, box_h, fill="$surface", line="$border", line_width=1.4, radius=16))
+        prims.append(_p("rect", x, y, 12, box_h, fill=color))
+        prims.append(_p("ellipse", x + 30, y + 24, 62, 62, fill=color, alpha=0.16))
+        prims.append(_p("icon", x + 44, y + 38, 34, 34, name=str(n.get("icon") or "gear"), line=color, line_width=2.0))
+        prims.append(_p("text", x + 112, y + 20, box_w - 132, 40, text=str(n.get("code") or f"BLK-{i+1:02d}"), font="JetBrains Mono", font_size=12, bold=True, color=color))
+        prims.append(_p("text", x + 112, y + 52, box_w - 132, 66, text=str(n.get("label") or ""), font_size=19, bold=True, color="$text", line_spacing=1.08))
+        if n.get("sub"):
+            prims.append(_p("text", x + 32, y + box_h - 52, box_w - 64, 40, text=str(n["sub"]), font_size=13, color="$muted"))
+    edge_list = [e for e in edges if isinstance(e, dict) and str(e.get("from")) in pos and str(e.get("to")) in pos]
+    if not edge_list:
+        ids = [str(n.get("id") or f"N{i+1}") for i, n in enumerate(nodes)]
+        edge_list = [{"from": ids[i], "to": ids[i + 1], "label": ""} for i in range(len(ids) - 1)]
+    for e in edge_list:
+        x1, y1 = pos[str(e["from"])]; x2, y2 = pos[str(e["to"])]
+        if abs(y2 - y1) < 10:
+            sx = x1 + (box_w / 2 if x2 > x1 else -box_w / 2)
+            ex = x2 - (box_w / 2 if x2 > x1 else -box_w / 2)
+            pts = [[sx, y1], [ex, y2]]
+        elif abs(x2 - x1) > cell_w * 1.2:
+            # Tuyến phản hồi dài đi vòng kênh dưới, không cắt qua khối.
+            pts = [[x1, y1 + box_h / 2], [x1, 818], [x2, 818], [x2, y2 + box_h / 2]]
+        else:
+            pts = [[x1, y1 + box_h / 2], [x1, (y1 + y2) / 2], [x2, (y1 + y2) / 2], [x2, y2 - box_h / 2]]
+        prims.append(_p("connector", 0, 0, 0, 0, points=pts, line="$accent", line_width=2.6, arrow_end=True))
+        if e.get("label"):
+            mx = sum(q[0] for q in pts) / len(pts); my = sum(q[1] for q in pts) / len(pts) if len(pts) == 2 else pts[len(pts) // 2][1]
+            prims.append(_p("round_rect", mx - 62, my - 42, 124, 30, fill="$bg", line="$border", line_width=1.0, radius=15))
+            prims.append(_p("text", mx - 58, my - 37, 116, 22, text=str(e["label"]), font_size=11, bold=True, color="$muted", align="center"))
+    return prims
+
+
+def _gen_process(slide: dict, theme: dict, spec: dict) -> list[dict]:
+    prims: list[dict] = []
+    _header(prims, slide, theme, str(spec.get("kicker") or "Quy trình"))
+    steps = [s for s in (spec.get("steps") or slide.get("steps") or []) if isinstance(s, dict)][:5]
+    if not steps:
+        steps = [{"title": f"Bước {i+1}", "detail": ""} for i in range(4)]
+    n = len(steps)
+    gap = 28.0
+    w = (1456 - gap * (n - 1)) / n
+    palette = theme.get("chart_palette") or ["#B5381A", "#1E4D5C", "#8A6216", "#2E6B4E", "#6B645C"]
+    prims.append(_p("line", 72, 372, 1456, 2, points=[[72, 372], [1528, 372]], line="$border", line_width=3))
+    for i, s in enumerate(steps):
+        x = 72 + i * (w + gap)
+        color = palette[i % len(palette)]
+        prims.append(_p("ellipse", x + w / 2 - 44, 328, 88, 88, fill=color))
+        prims.append(_p("text", x + w / 2 - 44, 348, 88, 48, text=f"{i+1:02d}", font_size=26, bold=True, color="#FFFFFF", align="center", valign="middle"))
+        prims.append(_p("chevron", x, 452, w, 56, fill=color, alpha=0.92))
+        prims.append(_p("text", x + 22, 462, w - 44, 38, text=str(s.get("title") or ""), font_size=17, bold=True, color="#FFFFFF", align="center", valign="middle"))
+        prims.append(_p("round_rect", x, 532, w, 252, fill="$surface", line="$border", line_width=1.2, radius=14))
+        prims.append(_p("text", x + 24, 556, w - 48, 120, text=str(s.get("detail") or ""), font_size=14.5, color="$text", line_spacing=1.25))
+        meta = " · ".join(str(s[k]) for k in ("duration", "owner") if s.get(k))
+        if meta:
+            prims.append(_p("text", x + 24, 716, w - 48, 34, text=meta, font="JetBrains Mono", font_size=12, bold=True, color=color))
+    return prims
+
+
+def _gen_donut(slide: dict, theme: dict, spec: dict) -> list[dict]:
+    prims: list[dict] = []
+    _header(prims, slide, theme, str(spec.get("kicker") or "Infographic tỉ trọng"))
+    items = [it for it in (spec.get("items") or []) if isinstance(it, dict)][:6]
+    if not items:
+        items = [{"label": "Đạt chuẩn", "value": 72}, {"label": "Cần theo dõi", "value": 18}, {"label": "Nguy cơ", "value": 10}]
+    total = sum(max(0.0, _num(it.get("value"))) for it in items) or 1.0
+    palette = theme.get("chart_palette") or ["#B5381A", "#1E4D5C", "#8A6216", "#2E6B4E", "#6B645C", "#94A3B8"]
+    cx, cy, r = 470.0, 545.0, 238.0
+    angle = -90.0
+    for i, it in enumerate(items):
+        sweep = 360.0 * max(0.0, _num(it.get("value"))) / total
+        prims.append(_p("donut", cx - r, cy - r, r * 2, r * 2, fill=palette[i % len(palette)],
+                        start_angle=angle, sweep_angle=max(2.0, sweep - 1.2), hole_ratio=0.60))
+        angle += sweep
+    prims.append(_p("text", cx - 150, cy - 62, 300, 70, text=str(spec.get("center_value") or f"{items[0].get('value', '')}"), font_size=44, bold=True, color="$text", align="center"))
+    prims.append(_p("text", cx - 150, cy + 14, 300, 40, text=str(spec.get("center_label") or items[0].get("label") or ""), font_size=15, color="$muted", align="center"))
+    y = 300.0
+    for i, it in enumerate(items):
+        pct = 100.0 * max(0.0, _num(it.get("value"))) / total
+        prims.append(_p("round_rect", 850, y, 678, 82, fill="$surface", line="$border", line_width=1.1, radius=14))
+        prims.append(_p("ellipse", 882, y + 24, 34, 34, fill=palette[i % len(palette)]))
+        prims.append(_p("text", 940, y + 14, 360, 54, text=str(it.get("label") or ""), font_size=17, bold=True, color="$text", valign="middle"))
+        prims.append(_p("text", 1320, y + 12, 176, 58, text=f"{pct:.1f}%", font_size=26, bold=True, color=palette[i % len(palette)], align="right", valign="middle"))
+        y += 100
+    return prims
+
+
+def _gen_bars(slide: dict, theme: dict, spec: dict) -> list[dict]:
+    prims: list[dict] = []
+    _header(prims, slide, theme, str(spec.get("kicker") or "Infographic so sánh"))
+    items = [it for it in (spec.get("items") or []) if isinstance(it, dict)][:6]
+    if not items:
+        items = [{"label": f"Hạng mục {i+1}", "value": v} for i, v in enumerate((82, 64, 47, 31))]
+    vmax = max([_num(it.get("value")) for it in items] + [1.0])
+    target = spec.get("target")
+    palette = theme.get("chart_palette") or ["#B5381A", "#1E4D5C", "#8A6216", "#2E6B4E", "#6B645C", "#94A3B8"]
+    x0, x1 = 470.0, 1380.0
+    y = 292.0
+    row_h = min(92.0, 500.0 / max(1, len(items)))
+    for i, it in enumerate(items):
+        v = _num(it.get("value"))
+        prims.append(_p("text", 72, y + 6, 370, 44, text=str(it.get("label") or ""), font_size=16, bold=True, color="$text", align="right"))
+        prims.append(_p("round_rect", x0, y, x1 - x0, 44, fill="$surface_alt", radius=22))
+        prims.append(_p("round_rect", x0, y, max(44.0, (x1 - x0) * v / vmax), 44, fill=palette[i % len(palette)], radius=22))
+        prims.append(_p("text", x1 + 24, y + 2, 130, 42, text=f"{v:g}{spec.get('unit') or ''}", font_size=19, bold=True, color="$text"))
+        y += row_h
+    if target is not None:
+        tx = x0 + (x1 - x0) * _num(target) / vmax
+        prims.append(_p("line", tx, 272, 2, y - 292, points=[[tx, 272], [tx, y - 20]], line="$accent", line_width=2.4, dash="dash"))
+        prims.append(_p("text", tx - 90, 238, 180, 30, text=str(spec.get("target_label") or f"Mục tiêu {_num(target):g}"), font_size=12.5, bold=True, color="$accent", align="center"))
+    return prims
+
+
+def _gen_cross_section(slide: dict, theme: dict, spec: dict) -> list[dict]:
+    prims: list[dict] = []
+    _header(prims, slide, theme, str(spec.get("kicker") or "Mặt cắt thiết bị"))
+    parts = [pt for pt in (spec.get("parts") or slide.get("callouts") or []) if isinstance(pt, dict)][:6]
+    if not parts:
+        parts = [{"part": "Khung máy", "spec": ""}, {"part": "Xy lanh", "spec": ""},
+                 {"part": "Đầu ép", "spec": ""}, {"part": "Bàn ép", "spec": ""}, {"part": "Cảm biến", "spec": ""}]
+    # Silhouette máy ép vẽ bằng hình khối thật: khung, xy lanh, đầu ép, bàn, chân.
+    prims.append(_p("round_rect", 150, 300, 760, 470, fill="$surface", line="$border", line_width=1.4, radius=18))
+    for gx in range(7):
+        prims.append(_p("line", 190 + gx * 110, 300, 2, 470, points=[[190 + gx * 110, 300], [190 + gx * 110, 770]], line="$border", line_width=0.7, alpha=0.5))
+    prims.append(_p("rect", 250, 330, 560, 74, fill="$accent2"))
+    prims.append(_p("rect", 470, 404, 120, 120, fill="$accent"))
+    prims.append(_p("polygon", 0, 0, 0, 0, points=[[430, 524], [630, 524], [590, 584], [470, 584]], fill="$accent"))
+    prims.append(_p("rect", 390, 584, 280, 26, fill="$accent"))
+    prims.append(_p("rect", 300, 620, 460, 44, fill="$text"))
+    prims.append(_p("rect", 250, 700, 70, 70, fill="$muted"))
+    prims.append(_p("rect", 740, 700, 70, 70, fill="$muted"))
+    prims.append(_p("ellipse", 770, 450, 54, 54, fill="$surface", line="$accent", line_width=2.4))
+    prims.append(_p("icon", 784, 464, 26, 26, name="sensor", line="$accent", line_width=2.0))
+    # Đường kích thước.
+    prims.append(_p("connector", 0, 0, 0, 0, points=[[250, 812], [810, 812]], line="$muted", line_width=1.6, arrow_start=True, arrow_end=True))
+    prims.append(_p("text", 430, 778, 200, 30, text=str(spec.get("width_label") or "1.250 mm"), font="JetBrains Mono", font_size=13, bold=True, color="$muted", align="center"))
+    prims.append(_p("connector", 0, 0, 0, 0, points=[[120, 330], [120, 770]], line="$muted", line_width=1.6, arrow_start=True, arrow_end=True))
+    prims.append(_p("text", 28, 520, 84, 30, text=str(spec.get("height_label") or "2.400"), font="JetBrains Mono", font_size=13, bold=True, color="$muted", align="center", rotation=270))
+    anchors = [(530, 367), (530, 464), (530, 560), (530, 642), (797, 477), (285, 735)]
+    y = 300.0
+    for i, part in enumerate(parts):
+        ax, ay = anchors[i % len(anchors)]
+        prims.append(_p("ellipse", ax - 21, ay - 21, 42, 42, fill="$accent"))
+        prims.append(_p("text", ax - 21, ay - 14, 42, 30, text=str(i + 1), font_size=16, bold=True, color="#FFFFFF", align="center", valign="middle"))
+        prims.append(_p("connector", 0, 0, 0, 0, points=[[ax + 21, ay], [990, y + 36]], line="$accent", line_width=1.4, dash="dash"))
+        prims.append(_p("round_rect", 990, y, 538, 74, fill="$surface", line="$border", line_width=1.1, radius=12))
+        prims.append(_p("ellipse", 1014, y + 17, 40, 40, fill="$accent"))
+        prims.append(_p("text", 1014, y + 24, 40, 28, text=str(i + 1), font_size=15, bold=True, color="#FFFFFF", align="center"))
+        prims.append(_p("text", 1074, y + 10, 430, 32, text=str(part.get("part") or part.get("label") or ""), font_size=16.5, bold=True, color="$text"))
+        prims.append(_p("text", 1074, y + 40, 430, 28, text=str(part.get("spec") or part.get("detail") or ""), font_size=12.5, color="$muted"))
+        y += 90
+    return prims
+
+
+def _gen_timeline(slide: dict, theme: dict, spec: dict) -> list[dict]:
+    prims: list[dict] = []
+    _header(prims, slide, theme, str(spec.get("kicker") or "Lộ trình"))
+    items = [it for it in (spec.get("items") or slide.get("milestones") or []) if isinstance(it, dict)][:5]
+    if not items:
+        items = [{"date": f"Mốc {i+1}", "title": "", "detail": ""} for i in range(4)]
+    n = len(items)
+    prims.append(_p("connector", 0, 0, 0, 0, points=[[110, 560], [1490, 560]], line="$accent", line_width=4, arrow_end=True))
+    palette = theme.get("chart_palette") or ["#B5381A", "#1E4D5C", "#8A6216", "#2E6B4E", "#6B645C"]
+    for i, it in enumerate(items):
+        cx = 220 + i * (1160 / max(1, n - 1)) if n > 1 else 800
+        color = palette[i % len(palette)]
+        up = i % 2 == 0
+        card_y = 300 if up else 640
+        prims.append(_p("line", cx, 0, 2, 0, points=[[cx, 560], [cx, card_y + (150 if up else 0)]], line=color, line_width=2.2, dash="dash"))
+        prims.append(_p("ellipse", cx - 30, 530, 60, 60, fill=color))
+        prims.append(_p("text", cx - 30, 546, 60, 32, text=str(i + 1), font_size=19, bold=True, color="#FFFFFF", align="center"))
+        prims.append(_p("round_rect", cx - 150, card_y, 300, 150, fill="$surface", line="$border", line_width=1.2, radius=14))
+        prims.append(_p("text", cx - 126, card_y + 16, 252, 30, text=str(it.get("date") or ""), font="JetBrains Mono", font_size=12.5, bold=True, color=color, align="center"))
+        prims.append(_p("text", cx - 126, card_y + 48, 252, 44, text=str(it.get("title") or ""), font_size=16, bold=True, color="$text", align="center"))
+        prims.append(_p("text", cx - 126, card_y + 94, 252, 48, text=str(it.get("detail") or ""), font_size=12.5, color="$muted", align="center"))
+    return prims
+
+
+_GENERATORS = {
+    "cover_art": _gen_cover, "system_diagram": _gen_system, "process_flow": _gen_process,
+    "donut_infographic": _gen_donut, "bar_infographic": _gen_bars,
+    "cross_section": _gen_cross_section, "timeline_graphic": _gen_timeline,
+}
+
+# Hiệu ứng tiết chế cho báo cáo kỹ thuật.
+TRANSITIONS = ("none", "fade", "push", "wipe", "morph")
+ENTRANCE_EFFECTS = ("none", "fade", "fly_in", "wipe", "zoom")
+
+
+def normalize_animation(raw: Any) -> dict[str, Any]:
+    raw = raw if isinstance(raw, dict) else {}
+    transition = str(raw.get("transition") or "fade").lower()
+    entrance = str(raw.get("entrance") or "fade").lower()
+    return {
+        "enabled": bool(raw.get("enabled", True)),
+        "transition": transition if transition in TRANSITIONS else "fade",
+        "entrance": entrance if entrance in ENTRANCE_EFFECTS else "fade",
+        "stagger_ms": max(0, min(600, int(_num(raw.get("stagger_ms"), 90)))),
+        "duration_ms": max(150, min(2000, int(_num(raw.get("duration_ms"), 450)))),
+    }
+
+
+def compile_scene(slide: dict[str, Any], theme: dict[str, Any], *, number: int = 1, total: int = 1) -> Optional[dict[str, Any]]:
+    """Biên dịch slide đồ họa thành scene duy nhất; None nếu slide thường."""
+    if not isinstance(slide, dict):
+        return None
+    spec = slide.get("graphic_spec") if isinstance(slide.get("graphic_spec"), dict) else None
+    raw_graphics = slide.get("graphics")
+    layout = str(slide.get("layout") or "").lower()
+    if spec is None and not raw_graphics and layout != "graphic":
+        return None
+    kind = str((spec or {}).get("kind") or "system_diagram").lower()
+    if kind not in GRAPHIC_KINDS:
+        kind = "system_diagram"
+    issues: list[str] = []
+    if raw_graphics:
+        prims, issues = validate_graphics(raw_graphics, theme)
+        if not any(p["type"] == "rect" and p["w"] >= CANVAS_W - 4 and p["h"] >= CANVAS_H - 4 for p in prims):
+            prims.insert(0, normalize_primitive(_p("rect", 0, 0, CANVAS_W, CANVAS_H, fill="$bg", z=-1), theme, -1))
+    else:
+        raw_prims = _GENERATORS[kind](slide, theme, spec or {})
+        if kind != "cover_art":
+            _footer(raw_prims, slide, number, total)
+        prims, issues = validate_graphics(raw_prims, theme)
+    animation = normalize_animation(slide.get("animation") or (spec or {}).get("animation"))
+    # Gán thứ tự xuất hiện: hình nền/trang trí trước, nội dung sau, chữ cuối nhóm.
+    if animation["enabled"] and animation["entrance"] != "none":
+        order = 0
+        for p in prims:
+            if p["w"] >= CANVAS_W - 4 and p["h"] >= CANVAS_H - 4:
+                p["animation"] = {"effect": "none", "order": -1, "delay_ms": 0, "duration_ms": 0}
+            else:
+                p["animation"] = {"effect": animation["entrance"], "order": order,
+                                  "delay_ms": order * animation["stagger_ms"],
+                                  "duration_ms": animation["duration_ms"]}
+                order += 1
+    scene = {
+        "schema": "irs.scene.v1", "kind": kind if not raw_graphics else "freeform",
+        "canvas": {"w": CANVAS_W, "h": CANVAS_H},
+        "background": str(theme.get("bg_color") or "#FFFFFF"),
+        "primitives": prims, "animation": animation,
+        "validate_issues": issues,
+        "font_substituted": any(p.get("font_substituted") for p in prims),
+    }
+    qc_scene(scene, autofix=True)
+    return scene
+
+
+# ------------------------------------------------------- Renderer PPTX native
+def _rgb(hex_color: str):
+    from pptx.dml.color import RGBColor
+    s = hex_color.lstrip("#")
+    return RGBColor(int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+
+
+def _set_alpha(shape: Any, alpha: float) -> None:
+    if alpha >= 0.999:
+        return
+    from pptx.oxml.ns import qn
+    srgb = shape.fill._xPr.find(qn("a:solidFill"))
+    if srgb is None:
+        return
+    clr = srgb.find(qn("a:srgbClr"))
+    if clr is None:
+        return
+    a = clr.makeelement(qn("a:alpha"), {"val": str(int(alpha * 100000))})
+    clr.append(a)
+
+
+def _style_shape(shape: Any, p: dict[str, Any]) -> None:
+    from pptx.util import Pt
+    if p.get("fill"):
+        shape.fill.solid()
+        shape.fill.fore_color.rgb = _rgb(p["fill"])
+        _set_alpha(shape, p["alpha"])
+    else:
+        shape.fill.background()
+    if p.get("line") and p["line_width"] > 0:
+        shape.line.color.rgb = _rgb(p["line"])
+        shape.line.width = Pt(p["line_width"])
+        if p["dash"] != "solid":
+            _set_dash(shape.line, p["dash"])
+    else:
+        shape.line.fill.background()
+    shape.shadow.inherit = False
+    if p.get("rotation"):
+        shape.rotation = p["rotation"]
+
+
+def _set_dash(line: Any, dash: str) -> None:
+    from pptx.oxml.ns import qn
+    ln = line._get_or_add_ln()
+    el = ln.makeelement(qn("a:prstDash"), {"val": "dash" if dash == "dash" else "sysDot"})
+    ln.append(el)
+
+
+def _add_arrowhead(connector: Any, *, start: bool = False, end: bool = True) -> None:
+    from pptx.oxml.ns import qn
+    ln = connector.line._get_or_add_ln()
+    for tag, on in (("a:headEnd", start), ("a:tailEnd", end)):
+        if on:
+            el = ln.makeelement(qn(tag), {"type": "triangle", "w": "med", "len": "med"})
+            ln.append(el)
+
+
+def render_scene_pptx(slide: Any, scene: dict[str, Any], slide_w_in: float, slide_h_in: float) -> list[int]:
+    """Dựng scene thành hình khối native sửa được. Trả về shape id theo thứ tự primitive."""
+    from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
+    from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+    from pptx.util import Inches, Pt
+
+    sx, sy = slide_w_in / CANVAS_W, slide_h_in / CANVAS_H
+    shape_ids: list[int] = []
+    autoshape = {
+        "rect": MSO_SHAPE.RECTANGLE, "round_rect": MSO_SHAPE.ROUNDED_RECTANGLE,
+        "ellipse": MSO_SHAPE.OVAL, "triangle": MSO_SHAPE.ISOSCELES_TRIANGLE,
+        "diamond": MSO_SHAPE.DIAMOND, "hexagon": MSO_SHAPE.HEXAGON,
+        "pentagon": MSO_SHAPE.REGULAR_PENTAGON, "chevron": MSO_SHAPE.CHEVRON,
+        "arrow": MSO_SHAPE.RIGHT_ARROW, "donut": MSO_SHAPE.BLOCK_ARC,
+        "pie": MSO_SHAPE.PIE,
+    }
+    for p in scene["primitives"]:
+        shape = None
+        ptype = p["type"]
+        if ptype in autoshape:
+            shape = slide.shapes.add_shape(autoshape[ptype], Inches(p["x"] * sx), Inches(p["y"] * sy),
+                                           Inches(p["w"] * sx), Inches(p["h"] * sy))
+            if ptype == "round_rect":
+                try:
+                    shape.adjustments[0] = max(0.0, min(0.5, p.get("radius", 14) / max(1.0, min(p["w"], p["h"]))))
+                except Exception:
+                    pass
+            if ptype in ("pie", "donut"):
+                # adjustment: adj1/adj2 góc (60000 = 1 độ), adj3 độ dày vòng.
+                try:
+                    shape.adjustments[0] = (p["start_angle"] % 360) * 60000
+                    shape.adjustments[1] = ((p["start_angle"] + p["sweep_angle"]) % 360) * 60000
+                    if ptype == "donut":
+                        shape.adjustments[2] = (1.0 - p.get("hole_ratio", 0.58)) / 2.0
+                except Exception:
+                    pass
+            _style_shape(shape, p)
+            shape.text_frame.clear()
+        elif ptype in ("line", "connector", "polyline", "polygon"):
+            pts = p["points"]
+            if ptype == "polygon":
+                builder = slide.shapes.build_freeform(Inches(pts[0][0] * sx), Inches(pts[0][1] * sy), scale=1.0)
+                builder.add_line_segments([(Inches(q[0] * sx), Inches(q[1] * sy)) for q in pts[1:]], close=True)
+                shape = builder.convert_to_shape()
+                _style_shape(shape, p)
+            else:
+                for a, b in zip(pts, pts[1:]):
+                    conn = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT,
+                                                      Inches(a[0] * sx), Inches(a[1] * sy),
+                                                      Inches(b[0] * sx), Inches(b[1] * sy))
+                    conn.line.color.rgb = _rgb(p["line"] or "#000000")
+                    conn.line.width = Pt(max(0.5, p["line_width"]))
+                    if p["dash"] != "solid":
+                        _set_dash(conn.line, p["dash"])
+                    conn.shadow.inherit = False
+                    shape = conn
+                if shape is not None and (p.get("arrow_start") or p.get("arrow_end")):
+                    _add_arrowhead(shape, start=bool(p.get("arrow_start")), end=bool(p.get("arrow_end")))
+        elif ptype == "icon":
+            scale = min(p["w"], p["h"]) / 24.0
+            ox = p["x"] + (p["w"] - 24 * scale) / 2
+            oy = p["y"] + (p["h"] - 24 * scale) / 2
+            for path in ICON_PATHS.get(p["name"], []):
+                for a, b in zip(path, path[1:]):
+                    conn = slide.shapes.add_connector(
+                        MSO_CONNECTOR.STRAIGHT,
+                        Inches((ox + a[0] * scale) * sx), Inches((oy + a[1] * scale) * sy),
+                        Inches((ox + b[0] * scale) * sx), Inches((oy + b[1] * scale) * sy))
+                    conn.line.color.rgb = _rgb(p["line"] or "#000000")
+                    conn.line.width = Pt(max(0.75, p["line_width"]))
+                    conn.shadow.inherit = False
+                    shape = conn
+            if p["name"] == "clock":
+                circ = slide.shapes.add_shape(MSO_SHAPE.OVAL, Inches(p["x"] * sx), Inches(p["y"] * sy),
+                                              Inches(p["w"] * sx), Inches(p["h"] * sy))
+                circ.fill.background()
+                circ.line.color.rgb = _rgb(p["line"] or "#000000")
+                circ.line.width = Pt(max(0.75, p["line_width"]))
+                circ.shadow.inherit = False
+                circ.text_frame.clear()
+                shape = circ
+        if p.get("text"):
+            # Chữ luôn là textbox riêng nằm đúng hộp scene (kể cả khi hình có chữ).
+            tx = slide.shapes.add_textbox(Inches(p["x"] * sx), Inches(p["y"] * sy),
+                                          Inches(p["w"] * sx), Inches(p["h"] * sy))
+            tf = tx.text_frame
+            tf.word_wrap = True
+            tf.margin_left = tf.margin_right = Inches(4 * sx)
+            tf.margin_top = tf.margin_bottom = Inches(2 * sy)
+            tf.vertical_anchor = {"top": MSO_ANCHOR.TOP, "middle": MSO_ANCHOR.MIDDLE,
+                                  "bottom": MSO_ANCHOR.BOTTOM}[p["valign"]]
+            lines = p.get("_lines") or wrap_text_lines(p["text"], p["font"], p["bold"], p["font_size"], p["w"] - 8)
+            for li, line in enumerate(lines):
+                para = tf.paragraphs[0] if li == 0 else tf.add_paragraph()
+                para.alignment = {"left": PP_ALIGN.LEFT, "center": PP_ALIGN.CENTER, "right": PP_ALIGN.RIGHT}[p["align"]]
+                para.line_spacing = p["line_spacing"]
+                run = para.add_run()
+                run.text = line
+                run.font.name = p["font"]
+                run.font.size = Pt(p["font_size"])
+                run.font.bold = p["bold"]
+                run.font.italic = p["italic"]
+                run.font.color.rgb = _rgb(p["color"])
+            if p.get("rotation"):
+                tx.rotation = p["rotation"]
+            shape = tx
+        shape_ids.append(int(shape.shape_id) if shape is not None else -1)
+    _apply_animation_xml(slide, scene, shape_ids)
+    return shape_ids
+
+
+def _apply_animation_xml(slide: Any, scene: dict[str, Any], shape_ids: list[int]) -> None:
+    """Ghi transition + timing entrance thật vào XML slide (PowerPoint chạy được)."""
+    anim = scene.get("animation") or {}
+    if not anim.get("enabled"):
+        return
+    from lxml import etree
+    from pptx.oxml.ns import qn
+
+    sld = slide._element
+    transition = anim.get("transition", "fade")
+    if transition != "none":
+        for old in sld.findall(qn("p:transition")):
+            sld.remove(old)
+        if transition == "morph":
+            xml = (
+                '<p:transition xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+                'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" '
+                'xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" spd="med" dur="700">'
+                '<mc:AlternateContent><mc:Choice Requires="p14"><p14:morph option="byObject"/></mc:Choice>'
+                '<mc:Fallback><p:fade thruBlk="1"/></mc:Fallback></mc:AlternateContent></p:transition>'
+            )
+        elif transition == "push":
+            xml = ('<p:transition xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" spd="med" dur="500">'
+                   '<p:push dir="l"/></p:transition>')
+        elif transition == "wipe":
+            xml = ('<p:transition xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" spd="med" dur="500">'
+                   '<p:wipe dir="l"/></p:transition>')
+        else:
+            xml = ('<p:transition xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" spd="med" dur="450">'
+                   '<p:fade thruBlk="0"/></p:transition>')
+        el = etree.fromstring(xml)
+        # p:transition đứng sau p:cSld, trước p:timing.
+        csld = sld.find(qn("p:cSld"))
+        csld.addnext(el)
+    entrance = anim.get("entrance", "fade")
+    if entrance == "none":
+        return
+    effect_filter = {"fade": "fade", "wipe": "wipe(left)", "zoom": "fade"}.get(entrance, "fade")
+    pars = []
+    node_id = 10
+    for p, sid in zip(scene["primitives"], shape_ids):
+        pa = p.get("animation") or {}
+        if pa.get("effect") in (None, "none") or sid < 0:
+            continue
+        delay = int(pa.get("delay_ms", 0))
+        dur = int(pa.get("duration_ms", 450))
+        node_id += 1
+        if entrance == "fly_in":
+            body = (
+                f'<p:set><p:cBhvr><p:cTn id="{node_id+100}" dur="1" fill="hold">'
+                f'<p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn>'
+                f'<p:tgtEl><p:spTgt spid="{sid}"/></p:tgtEl>'
+                f'<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr>'
+                f'<p:to><p:strVal val="visible"/></p:to></p:set>'
+                f'<p:animMotion origin="layout" ptsTypes="" rAng="0" dur="{dur}" fill="hold">'
+                f'<p:cBhvr><p:cTn id="{node_id+200}" dur="{dur}" fill="hold"/>'
+                f'<p:tgtEl><p:spTgt spid="{sid}"/></p:tgtEl>'
+                f'<p:attrNameLst><p:attrName>ppt_x</p:attrName><p:attrName>ppt_y</p:attrName></p:attrNameLst></p:cBhvr>'
+                f'<p:by x="0" y="-12000"/></p:animMotion>'
+            )
+        else:
+            body = (
+                f'<p:set><p:cBhvr><p:cTn id="{node_id+100}" dur="1" fill="hold">'
+                f'<p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn>'
+                f'<p:tgtEl><p:spTgt spid="{sid}"/></p:tgtEl>'
+                f'<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr>'
+                f'<p:to><p:strVal val="visible"/></p:to></p:set>'
+                f'<p:animEffect transition="in" filter="{effect_filter}">'
+                f'<p:cBhvr><p:cTn id="{node_id+200}" dur="{dur}"/>'
+                f'<p:tgtEl><p:spTgt spid="{sid}"/></p:tgtEl></p:cBhvr></p:animEffect>'
+            )
+        pars.append(
+            f'<p:par><p:cTn id="{node_id}" presetID="10" presetClass="entr" presetSubtype="0" '
+            f'fill="hold" grpId="0" nodeType="withEffect">'
+            f'<p:stCondLst><p:cond delay="{delay}"/></p:stCondLst>'
+            f'<p:childTnLst>{body}</p:childTnLst></p:cTn></p:par>'
+        )
+    if not pars:
+        return
+    timing_xml = (
+        '<p:timing xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:tnLst>'
+        '<p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst>'
+        '<p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>'
+        '<p:par><p:cTn id="3" fill="hold"><p:stCondLst><p:cond delay="indefinite" evt="onClick"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:stCondLst>'
+        '<p:childTnLst><p:par><p:cTn id="4" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>'
+        + "".join(pars) +
+        '</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>'
+        '</p:childTnLst></p:cTn><p:prevCondLst><p:cond delay="indefinite" evt="onPrev"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst>'
+        '<p:nextCondLst><p:cond delay="indefinite" evt="onNext"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq>'
+        '</p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>'
+    )
+    for old in sld.findall(qn("p:timing")):
+        sld.remove(old)
+    sld.append(etree.fromstring(timing_xml))
+
+
+# --------------------------------------------------- Renderer PNG (kiểm chứng)
+def _rgba(hex_color: str, alpha: float = 1.0) -> tuple[int, int, int, int]:
+    s = hex_color.lstrip("#")
+    return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16), int(255 * alpha))
+
+
+def render_scene_png_bytes(scene: dict[str, Any], width: int = 1600) -> bytes:
+    """Render scene ra PNG bằng Pillow — cùng primitive/tọa độ/font với PPTX."""
+    from PIL import Image, ImageDraw
+    scale = width / CANVAS_W
+    img = Image.new("RGB", (width, int(CANVAS_H * scale)), _rgba(scene["background"])[:3])
+    overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(overlay)
+
+    def X(v: float) -> float: return v * scale
+    for p in scene["primitives"]:
+        fill = _rgba(p["fill"], p["alpha"]) if p.get("fill") else None
+        line = _rgba(p["line"], p["alpha"]) if p.get("line") else None
+        lw = max(1, int(p["line_width"] * PT_TO_PX * scale))
+        box = [X(p["x"]), X(p["y"]), X(p["x"] + p["w"]), X(p["y"] + p["h"])]
+        t = p["type"]
+        if t == "rect":
+            d.rectangle(box, fill=fill, outline=line, width=lw)
+        elif t == "round_rect":
+            d.rounded_rectangle(box, radius=X(p.get("radius", 14)), fill=fill, outline=line, width=lw)
+        elif t == "ellipse":
+            d.ellipse(box, fill=fill, outline=line, width=lw)
+        elif t in ("triangle", "diamond", "hexagon", "pentagon", "chevron", "arrow"):
+            x, y, w, h = p["x"], p["y"], p["w"], p["h"]
+            shapes = {
+                "triangle": [(x + w / 2, y), (x + w, y + h), (x, y + h)],
+                "diamond": [(x + w / 2, y), (x + w, y + h / 2), (x + w / 2, y + h), (x, y + h / 2)],
+                "hexagon": [(x + w * .25, y), (x + w * .75, y), (x + w, y + h / 2), (x + w * .75, y + h), (x + w * .25, y + h), (x, y + h / 2)],
+                "pentagon": [(x + w / 2, y), (x + w, y + h * .38), (x + w * .81, y + h), (x + w * .19, y + h), (x, y + h * .38)],
+                "chevron": [(x, y), (x + w - h / 2, y), (x + w, y + h / 2), (x + w - h / 2, y + h), (x, y + h), (x + h / 2, y + h / 2)],
+                "arrow": [(x, y + h * .3), (x + w * .62, y + h * .3), (x + w * .62, y), (x + w, y + h / 2), (x + w * .62, y + h), (x + w * .62, y + h * .7), (x, y + h * .7)],
+            }
+            d.polygon([(X(a), X(b)) for a, b in shapes[t]], fill=fill, outline=line, width=lw)
+        elif t in ("pie", "donut"):
+            d.pieslice(box, start=p["start_angle"], end=p["start_angle"] + p["sweep_angle"], fill=fill, outline=line, width=lw)
+            if t == "donut":
+                hr = p.get("hole_ratio", 0.58)
+                inset_x = p["w"] * (1 - hr) / 2; inset_y = p["h"] * (1 - hr) / 2
+                d.ellipse([X(p["x"] + inset_x), X(p["y"] + inset_y), X(p["x"] + p["w"] - inset_x), X(p["y"] + p["h"] - inset_y)],
+                          fill=_rgba(scene["background"]))
+        elif t in ("line", "connector", "polyline", "polygon"):
+            pts = [(X(a), X(b)) for a, b in p["points"]]
+            if t == "polygon":
+                d.polygon(pts, fill=fill, outline=line, width=lw)
+            else:
+                d.line(pts, fill=line, width=lw, joint="curve")
+                for at_start, on in ((True, p.get("arrow_start")), (False, p.get("arrow_end"))):
+                    if on and len(pts) >= 2:
+                        tip = pts[0] if at_start else pts[-1]
+                        prev = pts[1] if at_start else pts[-2]
+                        ang = math.atan2(tip[1] - prev[1], tip[0] - prev[0])
+                        for da in (2.65, -2.65):
+                            d.line([tip, (tip[0] + 20 * scale * math.cos(ang + da),
+                                           tip[1] + 20 * scale * math.sin(ang + da))], fill=line, width=lw)
+        elif t == "icon":
+            sc = min(p["w"], p["h"]) / 24.0
+            ox = p["x"] + (p["w"] - 24 * sc) / 2; oy = p["y"] + (p["h"] - 24 * sc) / 2
+            if p["name"] == "clock":
+                d.ellipse(box, outline=line, width=lw)
+            for path in ICON_PATHS.get(p["name"], []):
+                d.line([(X(ox + a * sc), X(oy + b * sc)) for a, b in path], fill=line, width=lw, joint="curve")
+        if p.get("text"):
+            f = _pil_font(p["font"], p["bold"], p["font_size"] * PT_TO_PX * scale)
+            lines = p.get("_lines") or wrap_text_lines(p["text"], p["font"], p["bold"], p["font_size"], p["w"] - 8)
+            line_h = p["font_size"] * PT_TO_PX * p["line_spacing"] * scale
+            total_h = line_h * len(lines)
+            ty = X(p["y"]) + (X(p["h"]) - total_h) / 2 if p["valign"] == "middle" else (
+                X(p["y"] + p["h"]) - total_h if p["valign"] == "bottom" else X(p["y"]) + 2 * scale)
+            for line in lines:
+                tw = f.getlength(line)
+                tx = X(p["x"]) + 4 * scale
+                if p["align"] == "center":
+                    tx = X(p["x"]) + (X(p["w"]) - tw) / 2
+                elif p["align"] == "right":
+                    tx = X(p["x"] + p["w"]) - tw - 4 * scale
+                d.text((tx, ty), line, font=f, fill=_rgba(p["color"]))
+                ty += line_h
+    img.paste(Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB"), (0, 0))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def sample_technical_deck(theme_id: str = "technical-blueprint") -> dict[str, Any]:
+    """Deck mẫu báo cáo kỹ thuật đồ họa nâng cao (dữ kiện mẫu ghi rõ)."""
+    anim = {"enabled": True, "transition": "fade", "entrance": "fade", "stagger_ms": 80, "duration_ms": 450}
+    return {
+        "title": "Nghiệm thu máy ép thủy lực 250T",
+        "subtitle": "Dữ kiện mẫu minh họa",
+        "theme": theme_id,
+        "slides": [
+            {"layout": "graphic", "title": "Nghiệm thu máy ép thủy lực 250T",
+             "conclusion": "Đo kiểm lực ép, độ song song và an toàn liên động — dữ kiện mẫu minh họa.",
+             "graphic_spec": {"kind": "cover_art", "kicker": "Báo cáo kỹ thuật · Xưởng cơ khí", "icon": "press",
+                              "chips": ["Lực ép 250T", "Song song 0,04 mm", "Liên động ĐẠT"]},
+             "animation": anim, "source": "Nguồn: dữ kiện mẫu minh họa"},
+            {"layout": "graphic", "title": "Kiến trúc điều khiển máy ép",
+             "conclusion": "PLC điều phối bơm, van tỉ lệ và cảm biến lực; HMI giám sát, E-stop cắt độc lập.",
+             "graphic_spec": {"kind": "system_diagram", "nodes": [
+                 {"id": "HMI", "code": "HMI-01", "label": "Màn hình vận hành", "sub": "Đặt lực · xem đồ thị", "icon": "chart"},
+                 {"id": "PLC", "code": "PLC-01", "label": "Bộ điều khiển PLC", "sub": "Chu trình ép tự động", "icon": "gear"},
+                 {"id": "PUMP", "code": "PMP-01", "label": "Bơm thủy lực 45 kW", "sub": "Áp suất tối đa 315 bar", "icon": "motor"},
+                 {"id": "VALVE", "code": "VLV-01", "label": "Van tỉ lệ", "sub": "Điều tiết lưu lượng", "icon": "valve"},
+                 {"id": "PRESS", "code": "PRS-01", "label": "Xy lanh ép 250T", "sub": "Hành trình 400 mm", "icon": "press"},
+                 {"id": "SENSOR", "code": "SEN-01", "label": "Cảm biến lực + vị trí", "sub": "Phản hồi vòng kín", "icon": "sensor"}],
+                 "edges": [{"from": "HMI", "to": "PLC", "label": "Ethernet"},
+                           {"from": "PLC", "to": "PUMP", "label": "Khởi động"},
+                           {"from": "PUMP", "to": "VALVE", "label": "315 bar"},
+                           {"from": "VALVE", "to": "PRESS", "label": "Dầu áp lực"},
+                           {"from": "PRESS", "to": "SENSOR", "label": "Lực · vị trí"},
+                           {"from": "SENSOR", "to": "PLC", "label": "Phản hồi"}]},
+             "animation": anim, "source": "Nguồn: sơ đồ mẫu minh họa"},
+            {"layout": "graphic", "title": "Mặt cắt cụm ép và điểm đo",
+             "conclusion": "Sáu điểm đo chính trên khung, xy lanh, đầu ép, bàn ép và cảm biến.",
+             "graphic_spec": {"kind": "cross_section", "width_label": "1.250 mm", "height_label": "2.400 mm", "parts": [
+                 {"part": "Khung máy hàn", "spec": "Thép SS400 · sơn tĩnh điện"},
+                 {"part": "Xy lanh chính", "spec": "Ø320 mm · hành trình 400 mm"},
+                 {"part": "Đầu ép di động", "spec": "Song song ≤ 0,05 mm/m"},
+                 {"part": "Bàn ép", "spec": "1.250 × 900 mm · rãnh T"},
+                 {"part": "Cảm biến lực", "spec": "0–300T · sai số ±0,5% FS"},
+                 {"part": "Chân đế chống rung", "spec": "6 điểm · chỉnh cao độ"}]},
+             "animation": anim, "source": "Nguồn: bản vẽ mẫu minh họa"},
+            {"layout": "graphic", "title": "Tỉ trọng kết quả nghiệm thu",
+             "conclusion": "86% hạng mục đạt ngay lần đầu; phần còn lại theo dõi và khắc phục có hạn.",
+             "graphic_spec": {"kind": "donut_infographic", "center_value": "86%", "center_label": "đạt lần đầu", "items": [
+                 {"label": "Đạt chuẩn", "value": 86}, {"label": "Đạt có điều kiện", "value": 9},
+                 {"label": "Cần khắc phục", "value": 5}]},
+             "animation": anim, "source": "Nguồn: dữ kiện mẫu minh họa"},
+            {"layout": "graphic", "title": "Chu trình ép tự động 5 bước",
+             "conclusion": "Chu trình khép kín có kiểm tra liên động trước mỗi nhát ép.",
+             "graphic_spec": {"kind": "process_flow", "steps": [
+                 {"title": "Cấp phôi", "detail": "Đặt phôi đúng cữ, cảm biến xác nhận vị trí.", "duration": "8 s", "owner": "Vận hành"},
+                 {"title": "Đóng khuôn", "detail": "Đầu ép hạ nhanh, chuyển chậm trước điểm chạm.", "duration": "6 s", "owner": "PLC"},
+                 {"title": "Ép định hình", "detail": "Tăng lực theo ramp, giữ áp theo thời gian đặt.", "duration": "12 s", "owner": "PLC"},
+                 {"title": "Xả áp", "detail": "Van tỉ lệ xả êm, tránh sốc thủy lực.", "duration": "4 s", "owner": "PLC"},
+                 {"title": "Lấy sản phẩm", "detail": "Đầu ép về vị trí trên, kiểm tra ngoại quan.", "duration": "7 s", "owner": "QC"}]},
+             "animation": anim, "source": "Nguồn: quy trình mẫu minh họa"},
+        ],
+    }

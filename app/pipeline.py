@@ -455,6 +455,13 @@ def normalize_slide(slide: dict[str, Any], index: int = 0) -> dict[str, Any]:
         result["images_count"] = int(slide.get("images_count") or 0)
     if isinstance(slide.get("boxes"), list):
         result["boxes"] = copy.deepcopy(slide["boxes"])
+    # Đồ họa nâng cao: giữ nguyên bản vẽ cấu trúc + hiệu ứng qua mọi bước chuẩn hóa.
+    if isinstance(slide.get("graphic_spec"), dict):
+        result["graphic_spec"] = copy.deepcopy(slide["graphic_spec"])
+    if isinstance(slide.get("graphics"), list):
+        result["graphics"] = copy.deepcopy(slide["graphics"][:220])
+    if isinstance(slide.get("animation"), dict):
+        result["animation"] = copy.deepcopy(slide["animation"])
 
     # Trường dữ liệu cho các archetype kỹ thuật mở rộng (giữ nguyên cấu trúc gọn sạch)
     if isinstance(slide.get("spec_meta"), dict):
@@ -1601,6 +1608,10 @@ async def run_pipeline(
                 f"{mode_header}\n"
                 f"{skill_routing_note}\n\n"
                 f"{draft_source}\n\n"
+                "ĐỒ HỌA NÂNG CAO: slide bìa/sơ đồ/quy trình/tỉ trọng/mặt cắt/lộ trình dùng layout `graphic` + "
+                "`graphic_spec:{kind: cover_art|system_diagram|process_flow|donut_infographic|bar_infographic|cross_section|timeline_graphic, ...dữ liệu}` "
+                "để app vẽ hình khối thật; chỉ dùng `graphics` primitive tự do khi generator không đủ. "
+                "Mỗi slide graphic kèm `animation:{enabled:true,transition:fade|push|wipe|morph,entrance:fade|fly_in|wipe|zoom,stagger_ms:80,duration_ms:450}` tiết chế. "
                 f"Hãy xuất DUY NHẤT một JSON gọn hợp lệ đúng schema Slide Plan gồm mảng `slides` (không được rỗng, "
                 f"mỗi slide có tiêu đề & nội dung riêng biệt không trùng lặp) với `theme: \"{resolved_theme['id']}\"`."
                 f"{edit_json_note}"

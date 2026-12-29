@@ -77,8 +77,8 @@ def _assert_no_shape_overflow(prs: Presentation, slide_w_in: float = 13.333, sli
 def test_technical_archetypes_registered_and_backward_compatible() -> None:
     """20 archetype (14 cũ + 6 kỹ thuật), không phá archetype cũ, ánh xạ & validate_variant chuẩn."""
     assert len(CORE_ARCHETYPE_IDS) == 14
-    assert len(TECHNICAL_ARCHETYPE_IDS) == 6
-    assert len(ARCHETYPE_MAP) == 20
+    assert len(TECHNICAL_ARCHETYPE_IDS) == 7
+    assert len(ARCHETYPE_MAP) == 21
     assert set(TECH_LAYOUTS) == {
         "spec-sheet",
         "system-diagram",

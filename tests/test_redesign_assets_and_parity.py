@@ -210,7 +210,7 @@ def test_rich_golden_deck_and_demo_pptx_parity_all_14_archetypes() -> None:
     seen_layouts = {s["layout"] for s in slides}
     core_layouts = {ARCHETYPE_MAP[a]["layout"] for a in CORE_ARCHETYPE_IDS}
     assert seen_layouts == core_layouts
-    assert len(ARCHETYPE_MAP) == len(CORE_ARCHETYPE_IDS) + len(TECHNICAL_ARCHETYPE_IDS) == 20
+    assert len(ARCHETYPE_MAP) == len(CORE_ARCHETYPE_IDS) + len(TECHNICAL_ARCHETYPE_IDS) == 21
 
     # Kiểm KPI giàu ngữ cảnh (target, progress, sparkline, reason)
     kpi_slide = next(s for s in slides if s["layout"] == "kpi")
