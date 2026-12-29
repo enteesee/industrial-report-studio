@@ -23,6 +23,119 @@ Dialog {
     property bool showBeforeTheme: false
     property string exportThemeTargetId: ""
     property bool showExtractionDetails: true
+    property string lastSyncedBaseUrl: ""
+    property string lastSyncedModel: ""
+    property string lastSyncedProxyMode: "system"
+    property string lastSyncedProxyUrl: ""
+    property string lastSyncedNoProxy: ""
+    property string lastSyncedCaBundle: ""
+    property bool lastSyncedVerifySsl: true
+    property string proxyModeSelected: "system"
+    property bool verifySslEnabled: true
+
+    function proxyModeToIndex(mode) {
+        var m = String(mode || "system").toLowerCase()
+        if (m === "manual") return 1
+        if (m === "off") return 2
+        return 0
+    }
+
+    function indexToProxyMode(idx) {
+        if (idx === 1) return "manual"
+        if (idx === 2) return "off"
+        return "system"
+    }
+
+    function buildApiPayloadJson() {
+        return JSON.stringify({
+            base_url: baseUrlIn.text,
+            api_key: keyIn.text,
+            model: modelIn.text,
+            cheap_model: cheapModelIn.text,
+            temperature: studio.appConfig.temperature || 0.25,
+            max_tokens: studio.appConfig.max_tokens || 4096,
+            proxy_mode: dlg.proxyModeSelected,
+            proxy_url: proxyUrlIn.text,
+            no_proxy: noProxyIn.text,
+            ca_bundle_path: caBundleIn.text,
+            verify_ssl: dlg.verifySslEnabled,
+            extra_headers_json: extraHeadersIn.text
+        })
+    }
+
+    function syncApiFieldsFromConfig(force) {
+        var cfg = studio.appConfig || ({})
+        var cfgBase = cfg.base_url || ""
+        var cfgModel = cfg.model || ""
+        var cfgProxyMode = cfg.proxy_mode || "system"
+        var cfgProxyUrl = cfg.proxy_url || ""
+        var cfgNoProxy = cfg.no_proxy || ""
+        var cfgCa = cfg.ca_bundle_path || ""
+        var cfgVerify = (cfg.verify_ssl === undefined) ? true : Boolean(cfg.verify_ssl)
+
+        if (force || cfgBase !== dlg.lastSyncedBaseUrl) {
+            baseUrlIn.text = cfgBase
+            dlg.lastSyncedBaseUrl = cfgBase
+        }
+        if (force || cfgModel !== dlg.lastSyncedModel) {
+            modelIn.text = cfgModel || "qwen3.8-flash"
+            dlg.lastSyncedModel = cfgModel
+        }
+        if (force || cfgProxyMode !== dlg.lastSyncedProxyMode) {
+            dlg.proxyModeSelected = cfgProxyMode
+            dlg.lastSyncedProxyMode = cfgProxyMode
+        }
+        if (force || cfgProxyUrl !== dlg.lastSyncedProxyUrl) {
+            proxyUrlIn.text = cfgProxyUrl
+            dlg.lastSyncedProxyUrl = cfgProxyUrl
+        }
+        if (force || cfgNoProxy !== dlg.lastSyncedNoProxy) {
+            noProxyIn.text = cfgNoProxy
+            dlg.lastSyncedNoProxy = cfgNoProxy
+        }
+        if (force || cfgCa !== dlg.lastSyncedCaBundle) {
+            caBundleIn.text = cfgCa
+            dlg.lastSyncedCaBundle = cfgCa
+        }
+        if (force || cfgVerify !== dlg.lastSyncedVerifySsl) {
+            dlg.verifySslEnabled = cfgVerify
+            dlg.lastSyncedVerifySsl = cfgVerify
+        }
+        if (cfg.has_api_key && !keyIn.inputFocused) {
+            keyIn.text = ""
+        }
+        if (cfg.has_extra_headers && !extraHeadersIn.inputFocused) {
+            extraHeadersIn.text = ""
+        }
+    }
+
+    function findPresetIndex(rawUrl) {
+        var norm = String(rawUrl || "").trim().replace(/\/+$/, "").toLowerCase()
+        var presets = studio.apiProviderPresets || []
+        var customIdx = Math.max(0, presets.length - 1)
+        for (var i = 0; i < presets.length; i++) {
+            var pUrl = String(presets[i].base_url || "").trim().replace(/\/+$/, "").toLowerCase()
+            if (pUrl.length > 0 && pUrl === norm) return i
+            if (presets[i].id === "custom") customIdx = i
+        }
+        return customIdx
+    }
+
+    function findModelIndex(modelName) {
+        var target = String(modelName || "").trim()
+        var list = studio.availableModels || []
+        for (var i = 0; i < list.length; i++) {
+            if (String(list[i]) === target) return i
+        }
+        return -1
+    }
+
+    Connections {
+        target: studio
+        function onConfigChanged() {
+            dlg.syncApiFieldsFromConfig(false)
+        }
+    }
 
     function extractFileName(rawUrl) {
         var s = String(rawUrl || "").replace(/\\/g, "/")
@@ -47,6 +160,7 @@ Dialog {
         if (!editingSkillId && studio.skillsList.length > 0) {
             editingSkillId = studio.skillsList[0].id
         }
+        dlg.syncApiFieldsFromConfig(true)
     }
 
     background: Item {
@@ -120,6 +234,19 @@ Dialog {
         fileMode: FileDialog.OpenFile
         nameFilters: ["Theme JSON (*.json)"]
         onAccepted: studio.importThemeJsonFrom(selectedFile)
+    }
+
+    FileDialog {
+        id: caBundleFileDlg
+        title: "Chọn file chứng chỉ CA nội bộ (.pem / .crt)"
+        fileMode: FileDialog.OpenFile
+        nameFilters: ["Chứng chỉ CA (*.pem *.crt *.cer)", "Tất cả tệp (*)"]
+        onAccepted: {
+            var localPath = studio.normalizeLocalFilePath(String(selectedFile))
+            if (localPath && localPath.length > 0) {
+                caBundleIn.text = localPath
+            }
+        }
     }
 
     ColumnLayout {
@@ -1089,7 +1216,7 @@ Dialog {
             }
         }
 
-        // ==================== TAB 2: API, MODEL ROUTING & NGÂN SÁCH ====================
+        // ==================== TAB 2: API, PRESET REGION, CHẨN ĐOÁN & NGÂN SÁCH ====================
         Flickable {
             visible: dlg.activeSection === 2
             Layout.fillWidth: true; Layout.fillHeight: true
@@ -1097,53 +1224,711 @@ Dialog {
             ScrollBar.vertical: StudioScrollBar {}
 
             ColumnLayout {
-                id: apiCol; width: parent.width - 28; x: 14; y: 14; spacing: 14
+                id: apiCol; width: parent.width - 28; x: 14; y: 12; spacing: 10
 
-                ColumnLayout {
-                    Layout.fillWidth: true; spacing: 8
-                    Text { text: "Kết nối OpenAI-Compatible & Model Routing"; color: studio.palette.text; font.family: studio.sansFont; font.pixelSize: 13; font.weight: Font.DemiBold }
-                    GridLayout {
-                        Layout.fillWidth: true; columns: 2; columnSpacing: 12; rowSpacing: 8
-                        Text { text: "Base URL"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium }
-                        Text { text: "API Key (lưu ngoài repo, chmod 600)"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium }
-
-                        StudioTextField { id: baseUrlIn; Layout.fillWidth: true; monospace: true; fontSize: 11; text: studio.appConfig.base_url || "" }
-                        StudioTextField {
-                            id: keyIn; Layout.fillWidth: true; fontSize: 11; echoMode: TextInput.Password
-                            placeholderText: studio.appConfig.has_api_key ? studio.appConfig.api_key_masked : "sk-..."
-                        }
-
-                        Text { text: "Model chính (mặc định: qwen3.8-flash)"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium }
-                        Text { text: "Model phụ giá rẻ (tùy chọn — routing)"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium }
-
-                        StudioTextField { id: modelIn; Layout.fillWidth: true; monospace: true; fontSize: 11; text: studio.appConfig.model || "qwen3.8-flash" }
-                        StudioTextField { id: cheapModelIn; Layout.fillWidth: true; monospace: true; fontSize: 11; text: studio.appConfig.cheap_model || ""; placeholderText: "VD: qwen-turbo (trống = model chính)" }
-                    }
+                // Banner cam kết riêng tư cục bộ (không telemetry, chỉ gọi Base URL người dùng nhập)
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: privacyRow.implicitHeight + 16
+                    radius: DesignTokens.rMd
+                    color: studio.palette.ragGreenSoft
+                    border.width: 1
+                    border.color: DesignTokens.withAlpha(studio.palette.ragGreen, 0.45)
 
                     RowLayout {
-                        Layout.fillWidth: true; spacing: 8; Layout.topMargin: 4
-                        StudioButton {
-                            text: "Lưu cấu hình API"; iconName: "save"; variant: "primary"
-                            implicitHeight: 32; fontSize: 12
-                            onClicked: studio.saveApiConfigEx(baseUrlIn.text, keyIn.text, modelIn.text, cheapModelIn.text, studio.appConfig.temperature || 0.25, studio.appConfig.max_tokens || 4096)
+                        id: privacyRow
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        spacing: 9
+
+                        IconGlyph {
+                            Layout.alignment: Qt.AlignTop
+                            Layout.topMargin: 2
+                            name: "shield"
+                            width: 16; height: 16
+                            strokeColor: studio.palette.ragGreen
                         }
-                        StudioButton {
-                            text: "Test kết nối"; iconName: "refresh"; variant: "secondary"
-                            implicitHeight: 32; fontSize: 11
-                            onClicked: studio.testApiConnection()
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Text {
+                                Layout.fillWidth: true
+                                text: studio.privacyNotice
+                                color: studio.palette.text
+                                font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.DemiBold
+                                wrapMode: Text.Wrap
+                                lineHeight: 1.25
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: "API key, mật khẩu proxy & header phụ chỉ lưu cục bộ ngoài repo (chmod 600): " + (studio.appConfig.config_path || "~/.industrial-report-studio/config.json")
+                                color: studio.palette.textSecondary
+                                font.family: studio.monoFont; font.pixelSize: 10
+                                elide: Text.ElideMiddle
+                            }
                         }
-                        StudioButton {
-                            text: "Tải danh sách model"; variant: "secondary"
-                            implicitHeight: 32; fontSize: 11
-                            onClicked: studio.fetchModels()
+                    }
+                }
+
+                // Khối kết nối OpenAI-Compatible kiểu Cline (Preset Region + Base URL + API Key + Tải model ngay)
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: apiConnCol.implicitHeight + 20
+                    radius: DesignTokens.rLg
+                    color: studio.palette.surfaceRaised
+                    border.width: 1
+                    border.color: studio.palette.border
+
+                    ColumnLayout {
+                        id: apiConnCol
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        spacing: 8
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Text {
+                                text: "Kết nối API OpenAI-Compatible & Chọn Region"
+                                color: studio.palette.text
+                                font.family: studio.sansFont; font.pixelSize: 13; font.weight: Font.DemiBold
+                                Layout.fillWidth: true
+                            }
+                            StudioChip {
+                                text: studio.connectionStatus
+                                monospace: true
+                                implicitHeight: 22
+                                tone: {
+                                    if (studio.apiDiagnostic.length > 0) return "red"
+                                    var st = String(studio.connectionStatus || "")
+                                    if (st.indexOf("Đã kết nối") === 0 || st.indexOf("Đã tải") === 0) return "green"
+                                    return "neutral"
+                                }
+                            }
                         }
-                        Item { Layout.fillWidth: true }
-                        Text { text: studio.connectionStatus; color: studio.palette.textMuted; font.family: studio.monoFont; font.pixelSize: 11 }
+
+                        // Chọn nhanh nhà cung cấp / Region
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 4
+
+                            Text {
+                                text: "Nhà cung cấp / Region (chọn nhanh Base URL — không ghi đè API key hay Model)"
+                                color: studio.palette.textSecondary
+                                font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+
+                                StudioDropdown {
+                                    id: providerPresetDropdown
+                                    objectName: "apiProviderPresetDropdown"
+                                    Layout.fillWidth: true
+                                    Layout.preferredWidth: 420
+                                    popupMinWidth: 420
+                                    model: studio.apiProviderPresets
+                                    textRole: "label"
+                                    subtitleRole: "region"
+                                    currentIndex: dlg.findPresetIndex(baseUrlIn.text)
+                                    onActivated: function(idx) {
+                                        var presets = studio.apiProviderPresets || []
+                                        var picked = presets[idx]
+                                        if (picked && picked.base_url && picked.base_url.length > 0) {
+                                            baseUrlIn.text = picked.base_url
+                                        }
+                                    }
+                                }
+
+                                StudioChip {
+                                    text: {
+                                        var presets = studio.apiProviderPresets || []
+                                        var p = presets[dlg.findPresetIndex(baseUrlIn.text)]
+                                        return (p && p.region) ? ("Region: " + p.region) : "Region: Custom"
+                                    }
+                                    tone: "accent"
+                                    monospace: true
+                                    implicitHeight: 28
+                                }
+                            }
+
+                            // Lưu ý Gateway nội bộ & Region DashScope rõ ràng
+                            Text {
+                                Layout.fillWidth: true
+                                text: "Gateway nội bộ công ty: chọn 'Tùy chỉnh (Gateway nội bộ / Tự host)' rồi dán Base URL nội bộ (vd https://ai-gateway.corp.local/v1). Với Qwen DashScope công cộng: API key gắn cố định theo region (Bắc Kinh / Singapore / Mỹ / Hồng Kông)."
+                                color: studio.palette.textMuted
+                                font.family: studio.sansFont; font.pixelSize: 10
+                                wrapMode: Text.Wrap
+                                lineHeight: 1.3
+                            }
+                        }
+
+                        // Base URL + API Key
+                        GridLayout {
+                            Layout.fillWidth: true
+                            columns: 2
+                            columnSpacing: 12
+                            rowSpacing: 6
+
+                            Text { text: "Base URL (tự chuẩn hóa /v1, tự cắt /chat/completions nếu dán nhầm)"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Text { text: "API Key"; color: studio.palette.textSecondary; font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium; Layout.fillWidth: true }
+                                Text {
+                                    visible: Boolean(studio.appConfig.has_api_key)
+                                    text: "Đã lưu (" + (studio.appConfig.api_key_source === "env" ? "biến môi trường" : "cục bộ") + ")"
+                                    color: studio.palette.ragGreen
+                                    font.family: studio.monoFont; font.pixelSize: 10
+                                }
+                            }
+
+                            StudioTextField {
+                                id: baseUrlIn
+                                objectName: "apiBaseUrlField"
+                                Layout.fillWidth: true
+                                monospace: true; fontSize: 11
+                                text: studio.appConfig.base_url || ""
+                                placeholderText: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                StudioTextField {
+                                    id: keyIn
+                                    objectName: "apiKeyField"
+                                    Layout.fillWidth: true
+                                    fontSize: 11
+                                    echoMode: TextInput.Password
+                                    placeholderText: studio.appConfig.has_api_key ? (studio.appConfig.api_key_masked + " (để trống = dùng key đã lưu)") : "sk-..."
+                                }
+                                StudioButton {
+                                    visible: Boolean(studio.appConfig.has_api_key)
+                                    text: "Xóa key"
+                                    variant: "ghost"
+                                    implicitHeight: 34; fontSize: 10; horizontalPadding: 8
+                                    onClicked: { keyIn.text = ""; studio.clearApiKey() }
+                                }
+                            }
+                        }
+
+                        // Thanh hành động kiểu Cline: Tải danh sách model / Test kết nối ngay từ field đang gõ (tự lưu khi thành công)
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Layout.topMargin: 2
+
+                            StudioButton {
+                                objectName: "fetchModelsBtn"
+                                text: studio.isApiBusy ? "Đang tải..." : "Tải danh sách model"
+                                iconName: "refresh"
+                                variant: "primary"
+                                enabled: !studio.isApiBusy
+                                implicitHeight: 32; fontSize: 11; iconSize: 12; horizontalPadding: 12
+                                onClicked: studio.fetchModelsWithConfig(dlg.buildApiPayloadJson())
+                            }
+                            StudioButton {
+                                objectName: "testApiConnectionBtn"
+                                text: "Test kết nối"
+                                iconName: "ok"
+                                variant: "secondary"
+                                enabled: !studio.isApiBusy
+                                implicitHeight: 32; fontSize: 11; iconSize: 12; horizontalPadding: 11
+                                onClicked: studio.testApiConnectionWithConfig(dlg.buildApiPayloadJson())
+                            }
+                            StudioButton {
+                                objectName: "saveApiConfigBtn"
+                                text: "Lưu cấu hình"
+                                iconName: "save"
+                                variant: "secondary"
+                                enabled: !studio.isApiBusy
+                                implicitHeight: 32; fontSize: 11; iconSize: 12; horizontalPadding: 11
+                                onClicked: studio.saveFullApiConfig(dlg.buildApiPayloadJson())
+                            }
+                            Item { Layout.fillWidth: true }
+                            Text {
+                                text: "Tự áp Proxy / CA / Header đang gõ & tự lưu khi kết nối thành công"
+                                color: studio.palette.textMuted
+                                font.family: studio.sansFont; font.pixelSize: 10
+                            }
+                        }
+
+                        Rectangle { Layout.fillWidth: true; height: 1; color: studio.palette.borderSubtle }
+
+                        // Chọn Model từ danh sách vừa tải + nhập tay + Model phụ giá rẻ
+                        GridLayout {
+                            Layout.fillWidth: true
+                            columns: 2
+                            columnSpacing: 12
+                            rowSpacing: 6
+
+                            Text {
+                                text: "Model chính (" + (studio.availableModels ? studio.availableModels.length : 0) + " model trong danh sách)"
+                                color: studio.palette.textSecondary
+                                font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium
+                            }
+                            Text {
+                                text: "Model phụ giá rẻ (tùy chọn — routing)"
+                                color: studio.palette.textSecondary
+                                font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                StudioDropdown {
+                                    id: loadedModelsDropdown
+                                    objectName: "apiLoadedModelsDropdown"
+                                    Layout.preferredWidth: 210
+                                    compact: true
+                                    popupMinWidth: 260
+                                    model: studio.availableModels
+                                    currentIndex: Math.max(0, dlg.findModelIndex(modelIn.text))
+                                    onActivated: function(idx) {
+                                        var list = studio.availableModels || []
+                                        if (idx >= 0 && idx < list.length) {
+                                            modelIn.text = String(list[idx])
+                                            studio.saveFullApiConfig(dlg.buildApiPayloadJson())
+                                        }
+                                    }
+                                }
+                                StudioTextField {
+                                    id: modelIn
+                                    objectName: "apiModelField"
+                                    Layout.fillWidth: true
+                                    implicitHeight: 30
+                                    monospace: true; fontSize: 11
+                                    text: studio.appConfig.model || "qwen3.8-flash"
+                                    placeholderText: "VD: qwen3.8-flash"
+                                }
+                            }
+
+                            StudioTextField {
+                                id: cheapModelIn
+                                Layout.fillWidth: true
+                                implicitHeight: 30
+                                monospace: true; fontSize: 11
+                                text: studio.appConfig.cheap_model || ""
+                                placeholderText: "VD: qwen-turbo (trống = dùng model chính)"
+                            }
+                        }
+                    }
+                }
+
+                // Khối Mạng công ty: Proxy hệ thống/thủ công/tắt, Chứng chỉ CA nội bộ, SSL & Header phụ
+                Rectangle {
+                    id: apiNetworkCard
+                    objectName: "apiNetworkCard"
+                    Layout.fillWidth: true
+                    implicitHeight: apiNetCol.implicitHeight + 20
+                    radius: DesignTokens.rLg
+                    color: studio.palette.surfaceRaised
+                    border.width: 1
+                    border.color: studio.palette.border
+
+                    ColumnLayout {
+                        id: apiNetCol
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        spacing: 9
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            IconGlyph {
+                                name: "globe"
+                                width: 15; height: 15
+                                strokeColor: studio.palette.accentFg
+                            }
+                            Text {
+                                text: "Mạng công ty — Proxy, Chứng chỉ CA nội bộ & Header phụ"
+                                color: studio.palette.text
+                                font.family: studio.sansFont; font.pixelSize: 13; font.weight: Font.DemiBold
+                                Layout.fillWidth: true
+                            }
+                            StudioChip {
+                                text: dlg.proxyModeSelected === "system"
+                                      ? "Proxy: Hệ thống"
+                                      : (dlg.proxyModeSelected === "manual" ? "Proxy: Thủ công" : "Proxy: Đi thẳng")
+                                monospace: true
+                                tone: dlg.proxyModeSelected === "off" ? "neutral" : "accent"
+                                implicitHeight: 22
+                            }
+                            StudioChip {
+                                text: !dlg.verifySslEnabled
+                                      ? "SSL: TẮT XÁC MINH"
+                                      : (caBundleIn.text.trim().length > 0 ? "SSL: CA nội bộ" : "SSL: Mặc định")
+                                monospace: true
+                                tone: !dlg.verifySslEnabled ? "red" : (caBundleIn.text.trim().length > 0 ? "green" : "neutral")
+                                implicitHeight: 22
+                            }
+                        }
+
+                        // 1. Chế độ Proxy + URL Proxy thủ công + NO_PROXY
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 10
+
+                                Text {
+                                    text: "Chế độ Proxy"
+                                    color: studio.palette.textSecondary
+                                    font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium
+                                }
+
+                                StudioSegmented {
+                                    id: proxyModeSegmented
+                                    objectName: "apiProxyModeSegmented"
+                                    compact: true
+                                    items: ["Hệ thống (tự động)", "Thủ công", "Tắt (đi thẳng)"]
+                                    currentIndex: dlg.proxyModeToIndex(dlg.proxyModeSelected)
+                                    onActivated: function(idx) {
+                                        dlg.proxyModeSelected = dlg.indexToProxyMode(idx)
+                                    }
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: dlg.proxyModeSelected === "system"
+                                          ? "Đọc proxy Windows Registry / macOS scutil / biến môi trường Linux; tôn trọng NO_PROXY."
+                                          : (dlg.proxyModeSelected === "manual"
+                                             ? "Chỉ dùng proxy cho Base URL bạn nhập; tôn trọng NO_PROXY."
+                                             : "Kết nối trực tiếp tới Base URL, bỏ qua mọi proxy hệ thống/môi trường.")
+                                    color: studio.palette.textMuted
+                                    font.family: studio.sansFont; font.pixelSize: 10
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            GridLayout {
+                                visible: dlg.proxyModeSelected !== "off"
+                                Layout.fillWidth: true
+                                columns: dlg.proxyModeSelected === "manual" ? 2 : 1
+                                columnSpacing: 12
+                                rowSpacing: 4
+
+                                RowLayout {
+                                    visible: dlg.proxyModeSelected === "manual"
+                                    Layout.fillWidth: true
+                                    Text {
+                                        text: "URL Proxy thủ công (có thể kèm user:pass)"
+                                        color: studio.palette.textSecondary
+                                        font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium
+                                        Layout.fillWidth: true
+                                    }
+                                    Text {
+                                        visible: Boolean(studio.appConfig.has_proxy_password)
+                                        text: "Đã che mật khẩu"
+                                        color: studio.palette.ragGreen
+                                        font.family: studio.monoFont; font.pixelSize: 10
+                                    }
+                                }
+
+                                Text {
+                                    text: "NO_PROXY bổ sung (bỏ qua proxy cho host nội bộ, hỗ trợ *.domain, hậu tố domain)"
+                                    color: studio.palette.textSecondary
+                                    font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium
+                                }
+
+                                StudioTextField {
+                                    id: proxyUrlIn
+                                    objectName: "apiProxyUrlField"
+                                    visible: dlg.proxyModeSelected === "manual"
+                                    Layout.fillWidth: true
+                                    implicitHeight: 30
+                                    monospace: true; fontSize: 11
+                                    text: studio.appConfig.proxy_url || ""
+                                    placeholderText: "http://proxy.corp.local:8080 hoặc http://user:pass@proxy.corp.local:8080"
+                                }
+
+                                StudioTextField {
+                                    id: noProxyIn
+                                    objectName: "apiNoProxyField"
+                                    Layout.fillWidth: true
+                                    implicitHeight: 30
+                                    monospace: true; fontSize: 11
+                                    text: studio.appConfig.no_proxy || ""
+                                    placeholderText: "VD: localhost,127.0.0.1,*.corp.local,ai-gateway.internal"
+                                }
+                            }
+                        }
+
+                        Rectangle { Layout.fillWidth: true; height: 1; color: studio.palette.borderSubtle }
+
+                        // 2. Chứng chỉ CA nội bộ & Tùy chọn tắt xác minh SSL (kèm cảnh báo đỏ)
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            Text {
+                                text: "Chứng chỉ CA nội bộ (.pem / .crt — dùng khi gateway/proxy công ty ký bằng Root CA riêng)"
+                                color: studio.palette.textSecondary
+                                font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                StudioTextField {
+                                    id: caBundleIn
+                                    objectName: "apiCaBundleField"
+                                    Layout.fillWidth: true
+                                    implicitHeight: 30
+                                    monospace: true; fontSize: 11
+                                    text: studio.appConfig.ca_bundle_path || ""
+                                    placeholderText: "Trống = dùng kho chứng chỉ mặc định của httpx (vd: C:\\certs\\corp-root-ca.pem)"
+                                }
+                                StudioButton {
+                                    objectName: "browseCaBundleBtn"
+                                    text: "Chọn file CA"
+                                    iconName: "folder"
+                                    variant: "secondary"
+                                    implicitHeight: 30; fontSize: 11; iconSize: 12; horizontalPadding: 10
+                                    onClicked: caBundleFileDlg.open()
+                                }
+                                StudioButton {
+                                    visible: caBundleIn.text.trim().length > 0
+                                    text: "Xóa"
+                                    variant: "ghost"
+                                    implicitHeight: 30; fontSize: 10; horizontalPadding: 8
+                                    onClicked: caBundleIn.text = ""
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Layout.topMargin: 2
+
+                                StudioSwitch {
+                                    id: disableSslSwitch
+                                    objectName: "apiDisableSslSwitch"
+                                    checked: !dlg.verifySslEnabled
+                                    onToggled: function(isDisabled) {
+                                        dlg.verifySslEnabled = !isDisabled
+                                    }
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: "Tắt xác minh chứng chỉ SSL (mặc định BẬT xác minh — chỉ bật tùy chọn này khi thật sự cần chẩn đoán)"
+                                    color: !dlg.verifySslEnabled ? studio.palette.ragRed : studio.palette.textSecondary
+                                    font.family: studio.sansFont; font.pixelSize: 11
+                                    font.weight: !dlg.verifySslEnabled ? Font.DemiBold : Font.Normal
+                                    wrapMode: Text.Wrap
+                                }
+                            }
+
+                            // Cảnh báo đỏ rõ rủi ro khi user chủ động tắt xác minh SSL
+                            Rectangle {
+                                id: sslDangerWarningBox
+                                objectName: "apiSslDangerWarning"
+                                visible: !dlg.verifySslEnabled
+                                Layout.fillWidth: true
+                                implicitHeight: sslWarnText.implicitHeight + 14
+                                radius: DesignTokens.rSm
+                                color: studio.palette.ragRedSoft
+                                border.width: 1
+                                border.color: studio.palette.ragRed
+
+                                Text {
+                                    id: sslWarnText
+                                    anchors.fill: parent
+                                    anchors.margins: 7
+                                    text: "CẢNH BÁO RỦI RO BẢO MẬT: Đang tắt xác minh SSL (verify_ssl = false). Mọi kết nối tới Base URL sẽ bỏ qua kiểm tra chứng chỉ TLS và có nguy cơ bị chặn nghe lén (MITM). Khuyến nghị tắt tùy chọn này và chọn file Chứng chỉ CA nội bộ (.pem/.crt) ở trên."
+                                    color: studio.palette.ragRed
+                                    font.family: studio.sansFont; font.pixelSize: 10; font.weight: Font.DemiBold
+                                    wrapMode: Text.Wrap
+                                    lineHeight: 1.25
+                                }
+                            }
+                        }
+
+                        Rectangle { Layout.fillWidth: true; height: 1; color: studio.palette.borderSubtle }
+
+                        // 3. Header phụ nhà cung cấp / Gateway (JSON object string -> string)
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 5
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Text {
+                                    text: "Header phụ gửi kèm mọi request (JSON tùy chọn — cấm ghi đè Authorization / Host / Content-Length)"
+                                    color: studio.palette.textSecondary
+                                    font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium
+                                    Layout.fillWidth: true
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    visible: Boolean(studio.appConfig.has_extra_headers)
+                                    text: "Đã lưu " + (studio.appConfig.extra_headers_count || 0) + " header: " + ((studio.appConfig.extra_header_keys || []).join(", "))
+                                    color: studio.palette.ragGreen
+                                    font.family: studio.monoFont; font.pixelSize: 10
+                                }
+                                StudioButton {
+                                    visible: Boolean(studio.appConfig.has_extra_headers)
+                                    text: "Xóa headers"
+                                    variant: "ghost"
+                                    implicitHeight: 24; fontSize: 10; horizontalPadding: 7
+                                    onClicked: { extraHeadersIn.text = ""; studio.clearExtraHeaders() }
+                                }
+                            }
+
+                            StudioTextField {
+                                id: extraHeadersIn
+                                objectName: "apiExtraHeadersField"
+                                Layout.fillWidth: true
+                                implicitHeight: 30
+                                monospace: true; fontSize: 11
+                                placeholderText: studio.appConfig.has_extra_headers
+                                                 ? "Đã lưu header phụ (để trống = giữ nguyên; nhập {} để xóa; nhập JSON mới để thay thế)"
+                                                 : 'VD: {"X-Api-Version": "2024-10", "X-Tenant-Id": "factory-01"}'
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: "Giá trị header phụ được coi là thông tin nhạy cảm: lưu cục bộ chmod 600 và không bao giờ hiện trong chẩn đoán hay log."
+                                color: studio.palette.textMuted
+                                font.family: studio.sansFont; font.pixelSize: 10
+                                wrapMode: Text.Wrap
+                            }
+                        }
+                    }
+                }
+
+                // Khối Chẩn đoán lỗi API chi tiết (chỉ hiện khi có lỗi, đã scrub sạch API key)
+                Rectangle {
+                    id: apiDiagCard
+                    objectName: "apiDiagnosticCard"
+                    visible: studio.apiDiagnostic.length > 0
+                    Layout.fillWidth: true
+                    implicitHeight: diagCol.implicitHeight + 20
+                    radius: DesignTokens.rLg
+                    color: studio.palette.ragRedSoft
+                    border.width: 1
+                    border.color: DesignTokens.withAlpha(studio.palette.ragRed, 0.65)
+
+                    ColumnLayout {
+                        id: diagCol
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        spacing: 8
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            StudioChip {
+                                text: (studio.apiLastError && studio.apiLastError.code) ? String(studio.apiLastError.code) : "API_ERROR"
+                                tone: "red"
+                                monospace: true
+                                implicitHeight: 22
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: (studio.apiLastError && studio.apiLastError.url)
+                                      ? ("URL gọi: " + String(studio.apiLastError.url))
+                                      : "Chẩn đoán lỗi kết nối API (đã ẩn API key)"
+                                color: studio.palette.text
+                                font.family: studio.monoFont; font.pixelSize: 10; font.weight: Font.Medium
+                                elide: Text.ElideMiddle
+                            }
+
+                            StudioButton {
+                                objectName: "copyApiDiagnosticBtn"
+                                text: "Sao chép chẩn đoán"
+                                iconName: "copy"
+                                variant: "secondary"
+                                tooltipText: "Đã ẩn toàn bộ API key, mật khẩu proxy và giá trị header phụ"
+                                implicitHeight: 26; fontSize: 10; iconSize: 12; horizontalPadding: 9
+                                onClicked: studio.copyApiDiagnostic()
+                            }
+                        }
+
+                        Flow {
+                            visible: Boolean(studio.apiLastError && studio.apiLastError.network_info)
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            StudioChip {
+                                visible: Boolean(studio.apiLastError && studio.apiLastError.network_info && studio.apiLastError.network_info.route_summary)
+                                text: String((studio.apiLastError && studio.apiLastError.network_info && studio.apiLastError.network_info.route_summary) || "")
+                                tone: "neutral"
+                                monospace: true
+                                implicitHeight: 20
+                            }
+                            StudioChip {
+                                visible: Boolean(studio.apiLastError && studio.apiLastError.network_info && studio.apiLastError.network_info.ssl_summary)
+                                text: "SSL: " + String((studio.apiLastError && studio.apiLastError.network_info && studio.apiLastError.network_info.ssl_summary) || "")
+                                tone: (studio.apiLastError && studio.apiLastError.network_info && studio.apiLastError.network_info.ssl_mode === "disabled") ? "red" : "neutral"
+                                monospace: true
+                                implicitHeight: 20
+                            }
+                        }
+
+                        Text {
+                            visible: Boolean(studio.apiLastError && studio.apiLastError.message)
+                            Layout.fillWidth: true
+                            text: String((studio.apiLastError && studio.apiLastError.message) || "")
+                            color: studio.palette.text
+                            font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.DemiBold
+                            wrapMode: Text.Wrap
+                            lineHeight: 1.25
+                        }
+
+                        Text {
+                            visible: Boolean(studio.apiLastError && studio.apiLastError.hint)
+                            Layout.fillWidth: true
+                            text: "Gợi ý: " + String((studio.apiLastError && studio.apiLastError.hint) || "")
+                            color: studio.palette.textSecondary
+                            font.family: studio.sansFont; font.pixelSize: 11
+                            wrapMode: Text.Wrap
+                            lineHeight: 1.3
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: Math.max(76, diagTextArea.implicitHeight + 6)
+                            radius: DesignTokens.rSm
+                            color: studio.palette.bg
+                            border.width: 1
+                            border.color: studio.palette.border
+
+                            TextArea {
+                                id: diagTextArea
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 2
+                                readOnly: true
+                                selectByMouse: true
+                                text: studio.apiDiagnostic
+                                color: studio.palette.textSecondary
+                                font.family: studio.monoFont
+                                font.pixelSize: 10
+                                wrapMode: TextArea.Wrap
+                                topPadding: 6
+                                bottomPadding: 8
+                                leftPadding: 8
+                                rightPadding: 8
+                                background: Item {}
+                            }
+                        }
                     }
                 }
 
                 Rectangle { Layout.fillWidth: true; height: 1; color: studio.palette.borderSubtle }
 
+                // Ngân sách Token
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 8
                     Text { text: "Ngân sách Token (Chống vượt trần ngoài ý muốn)"; color: studio.palette.text; font.family: studio.sansFont; font.pixelSize: 13; font.weight: Font.DemiBold }

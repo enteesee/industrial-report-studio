@@ -24,6 +24,10 @@
 | :---: | :---: |
 | ![Custom Theme PPTX Dark](docs/images/app-custom-theme-pptx-dark.png) | ![Custom Theme PPTX Light Chart](docs/images/app-custom-theme-pptx-light-chart.png) |
 
+| Cài đặt API — Gateway nội bộ, Proxy, CA nội bộ, Header phụ & Chẩn đoán 403 |
+| :---: |
+| ![API Settings Proxy CA Diagnostics](docs/images/app-api-settings.png) |
+
 ### Xem trước 6 Theme công nghiệp × 6 Archetype tiêu biểu
 
 | Thép Cam (ISA-101) — KPI Giàu ngữ cảnh | Xanh Kỹ Thuật — Biểu đồ & Insight Rail | Than Chì Tối Giản — Bảng số liệu |
@@ -129,15 +133,32 @@ QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software pytest -q
 
 ---
 
-## 4. Cấu hình API OpenAI-compatible (Qwen 3.8 Flash)
+## 4. Cấu hình API OpenAI-compatible, Gateway nội bộ, Proxy, CA & Riêng tư
 
+### Cam kết riêng tư (Local-first, không telemetry)
+- **Không public thông tin ra ngoài**: ứng dụng chỉ gửi nội dung tới đúng **Base URL** bạn nhập khi bạn bấm chạy (qua proxy hệ thống hoặc proxy bạn cấu hình nếu bật). Proxy chỉ dùng để đi tới Base URL của bạn, không gửi dữ liệu tới bất kỳ đích nào khác.
+- **Không telemetry, không analytics, không crash report, không tự kiểm tra cập nhật ra ngoài**.
+- **API Key, mật khẩu proxy và giá trị Header phụ** chỉ lưu cục bộ **ngoài repo** tại `~/.industrial-report-studio/config.json` (quyền `chmod 600` trên POSIX), không ghi log, không trả giá trị thô về UI (`••••••••xxxx`) và tự động xóa sạch (`[REDACTED_...]`) khỏi mọi thông báo lỗi / chẩn đoán / clipboard. Hỗ trợ thêm biến môi trường `IRS_API_KEY` / `DASHSCOPE_API_KEY` / `OPENAI_API_KEY`.
+
+### Gateway nội bộ công ty & Preset Nhà cung cấp / Region
 Mở hộp thoại **Cài đặt → API & Token**:
-- **Base URL** (ví dụ Alibaba Cloud Model Studio / DashScope):
-  - Bắc Kinh: `https://dashscope.aliyuncs.com/compatible-mode/v1`
-  - Singapore / International: `https://dashscope-intl.aliyuncs.com/compatible-mode/v1`
-  - Hoặc bất kỳ endpoint/proxy OpenAI-compatible nào (`http://.../v1`).
-- **API Key**: lưu cục bộ **ngoài repo** tại `~/.industrial-report-studio/config.json` (quyền `chmod 600` trên POSIX), không log và không trả key đầy đủ về UI (chỉ hiện `••••••••xxxx`). Có thể dùng biến môi trường `IRS_API_KEY` / `DASHSCOPE_API_KEY` / `OPENAI_API_KEY`.
-- **Model chính**: mặc định gợi ý `qwen3.8-flash` (hỗ trợ tải danh sách `/models` và nhập tay). **Model phụ giá rẻ** (tùy chọn): dùng cho model routing (tóm tắt chunk, QC đơn giản).
+1. **Chọn nhanh Preset nhà cung cấp / Region** (chỉ điền sẵn Base URL, không ghi đè API key hay Model):
+   - **Gateway nội bộ công ty / Tự host**: chọn **Tùy chỉnh (Gateway nội bộ / Tự host)** rồi dán Base URL nội bộ đã có `/v1` (ví dụ `https://ai-gateway.corp.local/v1`, LiteLLM, vLLM, Ollama).
+   - **Qwen DashScope công cộng** (key gắn cố định theo region): Bắc Kinh (`dashscope.aliyuncs.com`), Singapore (`dashscope-intl.aliyuncs.com`), Mỹ Virginia (`dashscope-us.aliyuncs.com`), Hồng Kông (`cn-hongkong.dashscope.aliyuncs.com`).
+   - **OpenRouter** (`https://openrouter.ai/api/v1`) và **OpenAI** (`https://api.openai.com/v1`).
+2. **Cấu hình Mạng công ty — Proxy, Chứng chỉ CA nội bộ & Header phụ**:
+   - **Chế độ Proxy** (mặc định **Hệ thống**):
+     - **Hệ thống (tự động)**: tự đọc proxy hệ thống trên **Windows** (Registry `HKCU\...\Internet Settings`: `ProxyEnable`, `ProxyServer`, `ProxyOverride` qua `winreg` stdlib), **macOS** (`scutil --proxy`) và **Linux** (biến môi trường `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY`). Tôn trọng `NO_PROXY` / `no_proxy` (gồm wildcard `*.domain`, hậu tố domain, `<local>`, CIDR).
+     - **Thủ công**: nhập URL proxy `http://host:port` (có thể kèm `http://user:pass@host:port`, mật khẩu tự che khi hiển thị và lưu `chmod 600`), vẫn tôn trọng `NO_PROXY`.
+     - **Tắt (đi thẳng)**: kết nối trực tiếp tới Base URL, bỏ qua mọi proxy hệ thống/môi trường.
+   - **Chứng chỉ CA nội bộ (`ca_bundle_path`)**: khi gateway hoặc proxy công ty ký TLS bằng Root CA riêng (Python/httpx không tự dùng kho chứng chỉ Windows), bấm **Chọn file CA** để trỏ tới file `.pem` / `.crt` của công ty (báo lỗi rõ ngay trước khi gọi nếu file không tồn tại, không âm thầm bỏ qua).
+   - **Xác minh SSL (`verify_ssl`)**: mặc định **BẬT**. Chỉ bật công tắc tắt xác minh SSL tạm thời để chẩn đoán (có cảnh báo đỏ rủi ro bảo mật). Thứ tự ưu tiên: **Tắt SSL (người dùng chủ động bật) > CA nội bộ > mặc định httpx/certifi**.
+   - **Header phụ (`extra_headers`, tùy chọn)**: nhập JSON object `string → string` (ví dụ `{"X-Api-Version": "2025-01"}`) để áp vào mọi request; cấm ghi đè `Authorization`, `Host`, `Content-Length`. Giá trị header phụ được coi là nhạy cảm, lưu `chmod 600` và không bao giờ hiện trong chẩn đoán/log.
+3. **Bấm `Tải danh sách model` hoặc `Test kết nối` ngay (kiểu Cline)**:
+   - Dùng trực tiếp Base URL, API key, Proxy, CA/SSL và Header phụ đang gõ trên form (không cần bấm Lưu trước); tự chuẩn hóa Base URL (cắt `/chat/completions`, `/models`, tự thử `/v1` trên **cùng host** khi thiếu `/v1` — không bao giờ tự đổi domain/region) và tự lưu khi kết nối thành công.
+4. **Chẩn đoán lỗi chi tiết & Sao chép chẩn đoán**:
+   - Hiển thị rõ: mã trạng thái HTTP/mã lỗi, URL thực gọi, danh sách URL đã thử, **chi tiết phản hồi server đã scrub** (JSON `error.message`/`code`/`type` + text rút gọn), **header phản hồi hữu ích đã lọc** (`server`, `content-type`, `x-request-id`, `cf-ray` — tuyệt đối không lấy `set-cookie`), **đường đi mạng** (đi thẳng hay qua proxy `scheme://host:port` đã che mật khẩu), chế độ proxy, trạng thái CA/SSL và gợi ý riêng cho từng nhóm lỗi (`403` gateway nội bộ vs sai region, `SSL_ERROR`, `PROXY_ERROR`, `CA_BUNDLE_NOT_FOUND`).
+   - Nút **Sao chép chẩn đoán** đã scrub sạch toàn bộ **API key**, **mật khẩu proxy** và **giá trị header phụ**.
 - Khi chưa có API key, bấm **Khung mẫu** để tạo báo cáo `DỮ LIỆU MẪU` offline và test xuất PPTX/ZIP ngay.
 
 ---
@@ -161,7 +182,8 @@ File thực thi xuất ra tại `dist\IndustrialReportStudio\IndustrialReportStu
 | Hiện tượng / Lỗi | Nguyên nhân | Cách khắc phục |
 | --- | --- | --- |
 | `ImportError: libEGL.so.1: cannot open shared object file` (Linux headless / container / CI) | Máy Linux tối giản chưa cài thư viện EGL runtime mà `PySide6.QtGui` cần liên kết động | Cài runtime hệ thống: `sudo apt-get update && sudo apt-get install -y libegl1 libegl-mesa0 libopengl0 libxcb-cursor0` rồi chạy test với `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software pytest -q`. |
-| Lỗi `401 / 403` khi gọi Qwen DashScope | Sai vùng (region) Base URL so với nơi tạo API key (Beijing vs Singapore/Intl) | Đổi đúng Base URL theo region của key rồi bấm **Test kết nối**. |
+| Lỗi `401 / 403 / 404` khi gọi Gateway nội bộ hoặc API công cộng | `401`: API key sai/hết hạn; `403`: chưa kết nối mạng/VPN công ty, sai chế độ proxy/NO_PROXY, thiếu quyền key/model, thiếu header phụ, hoặc sai region Base URL (DashScope công cộng); `404`: sai path `/v1` hoặc tên model | Với **Gateway nội bộ**, chọn preset **Tùy chỉnh**, dán Base URL nội bộ, kiểm tra VPN/mạng công ty, thử chế độ Proxy (**Hệ thống** / **Thủ công** / **Tắt** + `NO_PROXY`) và thêm **Header phụ** nếu gateway yêu cầu. Bấm **Sao chép chẩn đoán** (đã ẩn mọi bí mật) để xem chi tiết server, header phản hồi và đường đi mạng. |
+| Lỗi chứng chỉ SSL / `CERTIFICATE_VERIFY_FAILED` (`SSL_ERROR`) hoặc lỗi kết nối proxy (`PROXY_ERROR` / `407`) | Python/httpx không tự dùng kho chứng chỉ gốc của Windows khi mạng công ty dùng Root CA riêng; hoặc proxy yêu cầu xác thực / cần bỏ qua proxy cho host nội bộ | Xuất file chứng chỉ Root CA công ty (`.pem`/`.crt`) và chọn ở mục **Chứng chỉ CA nội bộ** (chỉ bật tắt xác minh SSL tạm thời để chẩn đoán). Nếu gặp `PROXY_ERROR` / `407`, nhập URL proxy kèm `user:pass` ở chế độ **Thủ công** hoặc thêm host nội bộ vào **NO_PROXY** / chọn **Tắt (đi thẳng)**. |
 | Máy công ty chặn ghi file `.pptx` lên ổ đĩa | Chính sách DLP / Endpoint Security chặn đuôi `.pptx` | Ở cột phải mục **Xuất file**, chọn **ZIP chứa PPTX**. Ứng dụng dựng PPTX hoàn toàn trong RAM (`io.BytesIO`) và chỉ ghi file `.zip`. |
 | Style Reference báo API không nhận ảnh Vision | Model hoặc proxy hiện tại không hỗ trợ `image_url` | Ứng dụng tự động dùng bảng màu trích từ Pillow; kiểm tra và tinh chỉnh màu/font trực tiếp trong khung xem trước trước khi bấm **Áp phong cách**. |
 | Sửa file `.pptx` có sẵn bị mất SmartArt / animation / đối tượng OLE | Giới hạn của thư viện `python-pptx` trên các slide được vẽ lại | Chỉ chọn sửa các slide cần thay đổi (slide không chọn giữ nguyên; deck không sửa gì trả nguyên byte gốc). Cảnh báo cũng được ghi rõ trong `manifest.json` và `qa_report.md`. |

@@ -9,10 +9,25 @@ from typing import Any, Optional
 
 import httpx
 from PySide6.QtCore import Property, QObject, QUrl, Signal, Slot
-from PySide6.QtGui import QFontDatabase
+from PySide6.QtGui import QFontDatabase, QGuiApplication
 
-from app.ai_client import OpenAICompatibleClient
-from app.config import SUGGESTED_MODELS, load_config, save_config
+from app.ai_client import (
+    AIClientError,
+    OpenAICompatibleClient,
+    normalize_base_url,
+    normalize_proxy_url,
+    resolve_ssl_verify,
+)
+from app.config import (
+    API_PROVIDER_PRESETS,
+    PRIVACY_NOTICE,
+    SUGGESTED_MODELS,
+    load_config,
+    mask_proxy_url,
+    save_config,
+    scrub_secret,
+    validate_extra_headers,
+)
 from app.design_system import (
     ARCHETYPE_MAP,
     CREATIVITY_LEVELS,
@@ -279,6 +294,10 @@ class StudioBridge(QObject):
         self._status_message: str = "Sẵn sàng — Industrial Report Studio (PySide6/QML)"
         self._connection_status: str = "Chưa kiểm tra"
         self._last_export_info: str = ""
+        self._last_api_error: dict[str, Any] = {}
+        self._last_api_diagnostic: str = ""
+        self._pending_api_save: Optional[dict[str, Any]] = None
+        self._api_busy: bool = False
 
         # Nạp hoặc tạo project mặc định
         self._selected_slide_index: int = 0
@@ -359,6 +378,12 @@ class StudioBridge(QObject):
             timeout_seconds=self._config.timeout_seconds,
             calibration_factor=self._budget_cfg.calibration_factor,
             transport=self._mock_transport,
+            proxy_mode=self._config.proxy_mode,
+            proxy_url=self._config.proxy_url,
+            no_proxy=self._config.no_proxy,
+            ca_bundle_path=self._config.ca_bundle_path,
+            verify_ssl=self._config.verify_ssl,
+            extra_headers=self._config.extra_headers,
         )
 
     def _push_undo(self) -> None:
@@ -693,6 +718,26 @@ class StudioBridge(QObject):
     def lastExportInfo(self) -> str:
         return self._last_export_info
 
+    @Property("QVariantList", constant=True)
+    def apiProviderPresets(self) -> list[dict[str, str]]:
+        return [dict(p) for p in API_PROVIDER_PRESETS]
+
+    @Property(str, constant=True)
+    def privacyNotice(self) -> str:
+        return PRIVACY_NOTICE
+
+    @Property(str, notify=statusChanged)
+    def apiDiagnostic(self) -> str:
+        return self._last_api_diagnostic
+
+    @Property("QVariantMap", notify=statusChanged)
+    def apiLastError(self) -> dict[str, Any]:
+        return dict(self._last_api_error)
+
+    @Property(bool, notify=statusChanged)
+    def isApiBusy(self) -> bool:
+        return self._api_busy
+
     # ---------------------- SLOTS: THEME & CONFIG ----------------------
 
     @Slot(str)
@@ -708,6 +753,263 @@ class StudioBridge(QObject):
     def toggleUiTheme(self) -> None:
         self.setUiTheme("light" if self._ui_theme == "dark" else "dark")
 
+    @Slot(str, result=str)
+    def normalizeLocalFilePath(self, raw_url: str) -> str:
+        """Chuyển file:// URL từ QML FileDialog về đường dẫn hệ thống sạch."""
+        return _url_to_local_path(raw_url)
+
+    def _resolve_live_api_inputs(
+        self,
+        base_url: str = "",
+        api_key: str = "",
+        model: str = "",
+        *,
+        cheap_model: Optional[str] = None,
+        proxy_mode: Optional[str] = None,
+        proxy_url: Optional[str] = None,
+        no_proxy: Optional[str] = None,
+        ca_bundle_path: Optional[str] = None,
+        verify_ssl: Optional[bool] = None,
+        extra_headers_json: Optional[str] = None,
+    ) -> tuple[OpenAICompatibleClient, dict[str, Any]]:
+        """Tạo client từ giá trị người dùng đang gõ trên UI (fallback về cấu hình đã lưu khi trống/mask)."""
+        raw_base = (base_url or "").strip() or self._config.base_url
+        trimmed_key = (api_key or "").strip()
+        if not trimmed_key or trimmed_key.startswith("••••"):
+            effective_key = self._config.api_key
+            save_key: Optional[str] = None
+        else:
+            effective_key = trimmed_key
+            save_key = trimmed_key
+
+        raw_model = (model or "").strip()
+        eff_proxy_mode = (
+            str(proxy_mode).strip().lower()
+            if proxy_mode is not None and str(proxy_mode).strip()
+            else self._config.proxy_mode
+        )
+
+        if proxy_url is None:
+            eff_proxy_url = self._config.proxy_url
+            save_proxy_url: Optional[str] = None
+        else:
+            trimmed_proxy = str(proxy_url).strip()
+            if (
+                trimmed_proxy
+                and "••••" in trimmed_proxy
+                and self._config.proxy_url
+                and trimmed_proxy == mask_proxy_url(self._config.proxy_url)
+            ):
+                eff_proxy_url = self._config.proxy_url
+                save_proxy_url = None
+            else:
+                eff_proxy_url = trimmed_proxy
+                save_proxy_url = trimmed_proxy
+
+        eff_no_proxy = self._config.no_proxy if no_proxy is None else str(no_proxy).strip()
+        eff_ca_bundle = (
+            self._config.ca_bundle_path
+            if ca_bundle_path is None
+            else _url_to_local_path(str(ca_bundle_path)).strip()
+        )
+        eff_verify_ssl = self._config.verify_ssl if verify_ssl is None else bool(verify_ssl)
+
+        if extra_headers_json is None:
+            eff_extra_headers = dict(self._config.extra_headers)
+            save_extra_headers: Optional[dict[str, str]] = None
+        else:
+            trimmed_hdrs = str(extra_headers_json).strip()
+            if not trimmed_hdrs:
+                eff_extra_headers = dict(self._config.extra_headers)
+                save_extra_headers = None
+            else:
+                try:
+                    eff_extra_headers = validate_extra_headers(trimmed_hdrs)
+                except ValueError as exc:
+                    raise AIClientError(
+                        code="INVALID_EXTRA_HEADERS",
+                        message=str(exc),
+                        hint='Nhập JSON object hợp lệ (vd {"X-Api-Version":"2024-10"}), cấm Authorization/Host/Content-Length.',
+                    ) from exc
+                save_extra_headers = dict(eff_extra_headers)
+
+        client = OpenAICompatibleClient(
+            base_url=raw_base,
+            api_key=effective_key,
+            timeout_seconds=self._config.timeout_seconds,
+            calibration_factor=self._budget_cfg.calibration_factor,
+            transport=self._mock_transport,
+            proxy_mode=eff_proxy_mode,
+            proxy_url=eff_proxy_url,
+            no_proxy=eff_no_proxy,
+            ca_bundle_path=eff_ca_bundle,
+            verify_ssl=eff_verify_ssl,
+            extra_headers=eff_extra_headers,
+        )
+        pending: dict[str, Any] = {
+            "base_url": client.base_url,
+            "api_key": save_key,
+            "model": raw_model,
+            "cheap_model": cheap_model if cheap_model is not None else None,
+            "proxy_mode": eff_proxy_mode,
+            "proxy_url": save_proxy_url,
+            "effective_proxy_url": eff_proxy_url,
+            "no_proxy": eff_no_proxy if no_proxy is not None else None,
+            "ca_bundle_path": eff_ca_bundle if ca_bundle_path is not None else None,
+            "verify_ssl": eff_verify_ssl if verify_ssl is not None else None,
+            "extra_headers": save_extra_headers,
+            "effective_extra_headers": eff_extra_headers,
+        }
+        return client, pending
+
+    @Slot(str)
+    def saveFullApiConfig(self, payload_json: str) -> None:
+        """Lưu toàn bộ cấu hình API gồm endpoint, key, model, proxy, CA nội bộ, SSL và header phụ."""
+        try:
+            raw = json.loads(payload_json or "{}")
+            if not isinstance(raw, dict):
+                raise ValueError("Payload cấu hình API không hợp lệ.")
+        except Exception as exc:
+            self.toastEmitted.emit("error", f"Lỗi đọc cấu hình API: {exc}")
+            return
+
+        try:
+            cleaned_base = str(raw.get("base_url") or "").strip()
+            if cleaned_base:
+                cleaned_base = normalize_base_url(cleaned_base)
+
+            proxy_mode = str(raw.get("proxy_mode") or self._config.proxy_mode).strip().lower()
+            proxy_url_raw = raw.get("proxy_url")
+            proxy_url_str = "" if proxy_url_raw is None else str(proxy_url_raw).strip()
+            # Kiểm định proxy URL ngay khi chọn chế độ thủ công
+            if proxy_mode == "manual":
+                check_proxy = proxy_url_str
+                if (
+                    check_proxy
+                    and "••••" in check_proxy
+                    and self._config.proxy_url
+                    and check_proxy == mask_proxy_url(self._config.proxy_url)
+                ):
+                    check_proxy = self._config.proxy_url
+                normalize_proxy_url(check_proxy)
+
+            ca_path_raw = raw.get("ca_bundle_path")
+            ca_path_clean = (
+                None if ca_path_raw is None else _url_to_local_path(str(ca_path_raw)).strip()
+            )
+            verify_ssl_val = (
+                self._config.verify_ssl
+                if raw.get("verify_ssl") is None
+                else bool(raw.get("verify_ssl"))
+            )
+            if verify_ssl_val and ca_path_clean:
+                resolve_ssl_verify(ca_bundle_path=ca_path_clean, verify_ssl=True)
+
+            extra_hdrs_raw = raw.get("extra_headers_json")
+            parsed_extra: Optional[dict[str, str]] = None
+            if extra_hdrs_raw is not None:
+                trimmed_h = str(extra_hdrs_raw).strip()
+                if trimmed_h:
+                    try:
+                        parsed_extra = validate_extra_headers(trimmed_h)
+                    except ValueError as exc:
+                        raise AIClientError(
+                            code="INVALID_EXTRA_HEADERS",
+                            message=str(exc),
+                            hint='Nhập JSON object hợp lệ (vd {"X-Api-Version":"2024-10"}), cấm Authorization/Host/Content-Length.',
+                        ) from exc
+
+            self._config = save_config(
+                base_url=cleaned_base or None,
+                api_key=raw.get("api_key"),
+                model=raw.get("model"),
+                cheap_model=raw.get("cheap_model"),
+                temperature=raw.get("temperature"),
+                max_tokens=raw.get("max_tokens"),
+                proxy_mode=proxy_mode,
+                proxy_url=proxy_url_raw if proxy_url_raw is not None else None,
+                no_proxy=raw.get("no_proxy"),
+                ca_bundle_path=ca_path_clean,
+                verify_ssl=verify_ssl_val,
+                extra_headers=parsed_extra,
+            )
+        except AIClientError as err:
+            self._on_api_action_failed("save_config", json.dumps(err.to_dict(), ensure_ascii=False))
+            return
+        except Exception as exc:
+            err = AIClientError(code="CONFIG_ERROR", message=str(exc))
+            self._on_api_action_failed("save_config", json.dumps(err.to_dict(), ensure_ascii=False))
+            return
+
+        self._last_api_error = {}
+        self._last_api_diagnostic = ""
+        if self._config.model and self._config.model not in self._available_models:
+            self._available_models.insert(0, self._config.model)
+        self.configChanged.emit()
+        self._set_status("Đã lưu cấu hình API, Proxy, CA/SSL và Header phụ ngoài repo (chmod 600).")
+        self.toastEmitted.emit("ok", "Đã lưu cấu hình API & mạng cục bộ.")
+
+    @Slot()
+    def clearExtraHeaders(self) -> None:
+        self._config = save_config(clear_extra_headers=True)
+        self.configChanged.emit()
+        self._set_status("Đã xóa toàn bộ header phụ đã lưu.")
+        self.toastEmitted.emit("info", "Đã xóa header phụ đã lưu.")
+
+    @Slot(str)
+    def testApiConnectionWithConfig(self, payload_json: str) -> None:
+        if self._api_worker and self._api_worker.isRunning():
+            return
+        self._start_api_action_from_json("test_connection", payload_json)
+
+    @Slot(str)
+    def fetchModelsWithConfig(self, payload_json: str) -> None:
+        if self._api_worker and self._api_worker.isRunning():
+            return
+        self._start_api_action_from_json("list_models", payload_json)
+
+    def _start_api_action_from_json(self, action: str, payload_json: str) -> None:
+        try:
+            raw = json.loads(payload_json or "{}")
+            if not isinstance(raw, dict):
+                raise ValueError("Payload API không hợp lệ.")
+            client, pending = self._resolve_live_api_inputs(
+                str(raw.get("base_url") or ""),
+                str(raw.get("api_key") or ""),
+                str(raw.get("model") or ""),
+                cheap_model=raw.get("cheap_model"),
+                proxy_mode=raw.get("proxy_mode"),
+                proxy_url=raw.get("proxy_url"),
+                no_proxy=raw.get("no_proxy"),
+                ca_bundle_path=raw.get("ca_bundle_path"),
+                verify_ssl=raw.get("verify_ssl"),
+                extra_headers_json=raw.get("extra_headers_json"),
+            )
+        except AIClientError as err:
+            self._on_api_action_failed(action, json.dumps(err.to_dict(), ensure_ascii=False))
+            return
+        except Exception as exc:
+            err = AIClientError(code="API_CONFIG_ERROR", message=str(exc))
+            self._on_api_action_failed(action, json.dumps(err.to_dict(), ensure_ascii=False))
+            return
+
+        self._last_api_error = {}
+        self._last_api_diagnostic = ""
+        self._pending_api_save = pending
+        self._api_busy = True
+        if action == "test_connection":
+            self._connection_status = "Đang kiểm tra..."
+            self.statusChanged.emit()
+            target_model = pending.get("model") or self._config.model
+        else:
+            self._connection_status = "Đang tải danh sách model..."
+            self._set_status("Đang tải danh sách model từ /models...")
+            target_model = pending.get("model") or ""
+        self._api_worker = ApiActionWorker(action, client, target_model, self)
+        self._api_worker.finishedOk.connect(self._on_api_action_ok)
+        self._api_worker.failed.connect(self._on_api_action_failed)
+        self._api_worker.start()
+
     @Slot(str, str, str, float, int)
     def saveApiConfig(
         self,
@@ -717,13 +1019,22 @@ class StudioBridge(QObject):
         temperature: float,
         max_tokens: int,
     ) -> None:
+        cleaned_base = (base_url or "").strip()
+        if cleaned_base:
+            try:
+                cleaned_base = normalize_base_url(cleaned_base)
+            except AIClientError as err:
+                self._on_api_action_failed("save_config", json.dumps(err.to_dict(), ensure_ascii=False))
+                return
         self._config = save_config(
-            base_url=base_url,
+            base_url=cleaned_base,
             api_key=api_key,
             model=model,
             temperature=temperature,
             max_tokens=max_tokens,
         )
+        self._last_api_error = {}
+        self._last_api_diagnostic = ""
         if self._config.model and self._config.model not in self._available_models:
             self._available_models.insert(0, self._config.model)
         self.configChanged.emit()
@@ -751,51 +1062,182 @@ class StudioBridge(QObject):
             self.toastEmitted.emit("error", f"Lỗi lưu ngân sách: {exc}")
 
     @Slot()
-    def testApiConnection(self) -> None:
+    @Slot(str, str, str)
+    def testApiConnection(self, base_url: str = "", api_key: str = "", model: str = "") -> None:
         if self._api_worker and self._api_worker.isRunning():
             return
+        try:
+            client, pending = self._resolve_live_api_inputs(base_url, api_key, model)
+        except AIClientError as err:
+            self._on_api_action_failed("test_connection", json.dumps(err.to_dict(), ensure_ascii=False))
+            return
+
+        self._last_api_error = {}
+        self._last_api_diagnostic = ""
+        self._pending_api_save = pending
+        self._api_busy = True
         self._connection_status = "Đang kiểm tra..."
         self.statusChanged.emit()
-        self._api_worker = ApiActionWorker("test_connection", self._build_ai_client(), self._config.model, self)
+        self._api_worker = ApiActionWorker(
+            "test_connection",
+            client,
+            pending.get("model") or self._config.model,
+            self,
+        )
         self._api_worker.finishedOk.connect(self._on_api_action_ok)
         self._api_worker.failed.connect(self._on_api_action_failed)
         self._api_worker.start()
 
     @Slot()
-    def fetchModels(self) -> None:
+    @Slot(str, str, str)
+    def fetchModels(self, base_url: str = "", api_key: str = "", model: str = "") -> None:
         if self._api_worker and self._api_worker.isRunning():
             return
+        try:
+            client, pending = self._resolve_live_api_inputs(base_url, api_key, model)
+        except AIClientError as err:
+            self._on_api_action_failed("list_models", json.dumps(err.to_dict(), ensure_ascii=False))
+            return
+
+        self._last_api_error = {}
+        self._last_api_diagnostic = ""
+        self._pending_api_save = pending
+        self._api_busy = True
+        self._connection_status = "Đang tải danh sách model..."
         self._set_status("Đang tải danh sách model từ /models...")
-        self._api_worker = ApiActionWorker("list_models", self._build_ai_client(), self._config.model, self)
+        self._api_worker = ApiActionWorker("list_models", client, pending.get("model") or "", self)
         self._api_worker.finishedOk.connect(self._on_api_action_ok)
         self._api_worker.failed.connect(self._on_api_action_failed)
         self._api_worker.start()
 
+    @Slot(result=bool)
+    def copyApiDiagnostic(self) -> bool:
+        """Sao chép chẩn đoán lỗi API (đã scrub toàn bộ key, mật khẩu proxy, giá trị header phụ) vào clipboard."""
+        if not self._last_api_diagnostic:
+            return False
+        safe_text = scrub_secret(
+            self._last_api_diagnostic,
+            self._config.api_key,
+            proxy_url=self._config.proxy_url,
+            extra_headers=self._config.extra_headers,
+        )
+        clipboard = QGuiApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(safe_text)
+        self._set_status("Đã sao chép chẩn đoán API (đã ẩn toàn bộ key, mật khẩu proxy & giá trị header phụ).")
+        self.toastEmitted.emit("info", "Đã sao chép chẩn đoán API (đã ẩn mọi bí mật).")
+        return True
+
     def _on_api_action_ok(self, action: str, payload_json: str) -> None:
+        self._api_busy = False
         data = json.loads(payload_json)
+        pending = self._pending_api_save or {}
+        self._pending_api_save = None
+
+        resolved_base = str(
+            data.get("base_url")
+            or data.get("resolved_base_url")
+            or pending.get("base_url")
+            or self._config.base_url
+        )
+        models = [str(m) for m in (data.get("models") or data.get("models_preview") or []) if str(m).strip()]
+
+        # Tự lưu cấu hình với endpoint chuẩn hóa + proxy/CA/SSL/headers đã thành công
+        chosen_model = str(pending.get("model") or "").strip()
+        if not chosen_model:
+            if self._config.model and (not models or self._config.model in models):
+                chosen_model = self._config.model
+            elif models:
+                chosen_model = models[0]
+            else:
+                chosen_model = self._config.model
+
+        self._config = save_config(
+            base_url=resolved_base,
+            api_key=pending.get("api_key"),
+            model=chosen_model or None,
+            cheap_model=pending.get("cheap_model"),
+            proxy_mode=pending.get("proxy_mode"),
+            proxy_url=pending.get("proxy_url"),
+            no_proxy=pending.get("no_proxy"),
+            ca_bundle_path=pending.get("ca_bundle_path"),
+            verify_ssl=pending.get("verify_ssl"),
+            extra_headers=pending.get("extra_headers"),
+        )
+        self._last_api_error = {}
+        self._last_api_diagnostic = ""
+
+        if models:
+            merged = list(dict.fromkeys(([self._config.model] if self._config.model in models else []) + models))
+            if self._config.model and self._config.model not in merged:
+                merged.insert(0, self._config.model)
+            self._available_models = [m for m in merged if m]
+
         if action == "test_connection":
-            self._connection_status = f"Đã kết nối ({data.get('latency_ms', 0)} ms)"
-            preview = data.get("models_preview") or []
-            for m in preview:
-                if m not in self._available_models:
-                    self._available_models.append(m)
+            self._connection_status = f"Đã kết nối ({data.get('latency_ms', 0)} ms · {len(models)} model)"
             self.configChanged.emit()
-            self._set_status(str(data.get("message") or "Kết nối thành công."))
-            self.toastEmitted.emit("ok", str(data.get("message") or "Kết nối thành công."))
+            msg = str(data.get("message") or "Kết nối thành công.")
+            self._set_status(f"{msg} Endpoint: {resolved_base}")
+            self.toastEmitted.emit("ok", msg)
         elif action == "list_models":
-            models = data.get("models") or []
-            if models:
-                merged = list(dict.fromkeys([self._config.model] + models + SUGGESTED_MODELS))
-                self._available_models = [m for m in merged if m]
-                self.configChanged.emit()
-            self._connection_status = f"Tải {len(models)} model ({data.get('latency_ms', 0)} ms)"
-            self._set_status(f"Đã tải {len(models)} model từ server.")
-            self.toastEmitted.emit("ok", f"Tải thành công {len(models)} model.")
+            self._connection_status = f"Đã tải {len(models)} model ({data.get('latency_ms', 0)} ms)"
+            self.configChanged.emit()
+            self._set_status(f"Đã tải {len(models)} model từ {resolved_base} (đã tự lưu cấu hình).")
+            self.toastEmitted.emit("ok", f"Tải thành công {len(models)} model và đã tự lưu cấu hình.")
 
     def _on_api_action_failed(self, action: str, error_json: str) -> None:
+        self._api_busy = False
+        pending = self._pending_api_save or {}
+        self._pending_api_save = None
+        entered_key = str(pending.get("api_key") or "")
+        entered_proxy = str(pending.get("effective_proxy_url") or pending.get("proxy_url") or "")
+        entered_headers = pending.get("effective_extra_headers") or pending.get("extra_headers") or {}
+
         err = json.loads(error_json)
-        msg = f"{err.get('message', 'Lỗi API')} {err.get('hint', '')}".strip()
-        self._connection_status = f"Lỗi ({err.get('code', 'ERR')})"
+
+        def _double_scrub(val: str) -> str:
+            out = scrub_secret(
+                val,
+                entered_key,
+                proxy_url=entered_proxy,
+                extra_headers=entered_headers if isinstance(entered_headers, dict) else None,
+            )
+            return scrub_secret(
+                out,
+                self._config.api_key,
+                proxy_url=self._config.proxy_url,
+                extra_headers=self._config.extra_headers,
+            )
+
+        # Double-scrub phòng vệ với cả bí mật mới gõ lẫn bí mật đã lưu
+        for k in ("message", "hint", "url", "server_detail", "diagnostic"):
+            if k in err and isinstance(err[k], str):
+                err[k] = _double_scrub(err[k])
+        if isinstance(err.get("attempts"), list):
+            for item in err["attempts"]:
+                if isinstance(item, dict):
+                    for ak in ("url", "detail"):
+                        if ak in item and isinstance(item[ak], str):
+                            item[ak] = _double_scrub(item[ak])
+        if isinstance(err.get("response_headers"), dict):
+            err["response_headers"] = {
+                str(hk): _double_scrub(str(hv))
+                for hk, hv in err["response_headers"].items()
+            }
+        if isinstance(err.get("network_info"), dict):
+            for nk, nv in list(err["network_info"].items()):
+                if isinstance(nv, str):
+                    err["network_info"][nk] = _double_scrub(nv)
+
+        self._last_api_error = err
+        self._last_api_diagnostic = str(
+            err.get("diagnostic") or f"{err.get('code', 'ERR')}: {err.get('message', 'Lỗi API')}"
+        )
+        status_code = err.get("status_code")
+        self._connection_status = (
+            f"Lỗi HTTP {status_code}" if status_code else f"Lỗi ({err.get('code', 'ERR')})"
+        )
+        msg = str(err.get("message") or "Lỗi API").strip()
         self._set_status(msg)
         self.toastEmitted.emit("error", msg)
 
@@ -943,14 +1385,23 @@ class StudioBridge(QObject):
         temperature: float,
         max_tokens: int,
     ) -> None:
+        cleaned_base = (base_url or "").strip()
+        if cleaned_base:
+            try:
+                cleaned_base = normalize_base_url(cleaned_base)
+            except AIClientError as err:
+                self._on_api_action_failed("save_config", json.dumps(err.to_dict(), ensure_ascii=False))
+                return
         self._config = save_config(
-            base_url=base_url,
+            base_url=cleaned_base,
             api_key=api_key,
             model=model,
             cheap_model=cheap_model,
             temperature=temperature,
             max_tokens=max_tokens,
         )
+        self._last_api_error = {}
+        self._last_api_diagnostic = ""
         if self._config.model and self._config.model not in self._available_models:
             self._available_models.insert(0, self._config.model)
         self.configChanged.emit()
