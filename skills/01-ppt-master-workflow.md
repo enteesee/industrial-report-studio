@@ -9,13 +9,20 @@ priority: 10
 metadata:
   author: industrial-report-studio
   role: strategist-planner
-  version: "2026.1"
+  version: "2026.2"
 ---
 
 # Skill 01 — Kiến trúc Báo cáo & Data Storytelling Công nghiệp (Planner)
 
 ## Nguyên tắc bao quát — tùy biến, không fix cứng
 Skill này cho **nguyên tắc + khung quyết định**, không phải khuôn mẫu bắt buộc. Mọi lĩnh vực/nội dung (kỹ thuật, AI, quang học, kinh doanh, đào tạo…) đều tự thích ứng: nhận diện bản chất nội dung → chọn mạch kể và dạng slide phục vụ thông điệp → không có archetype khớp thì **tự thiết kế bố cục/đồ họa mới** từ primitive, ghi rõ lý do. Mẫu có sẵn là điểm khởi đầu để vượt qua, không phải giới hạn; cấm chờ mẫu khớp mới làm, cấm ép nội dung lạ vào khuôn cũ cho tiện. Ưu tiên chất lượng thiết kế và độ rõ của thông điệp; quy tắc chi tiết trong skill là mặc định tốt, được phá vỡ khi có lý do nội dung rõ ràng và vẫn đạt chuẩn QC.
+
+## Bộ máy quyết định 2026.2 — chọn mạch theo việc, không theo khuôn
+Trước dàn ý, tự trả lời 4 câu: **ai quyết định gì, bằng chứng nào đủ mạnh, rủi ro nếu hiểu sai, giới hạn thời gian/token**. Chọn một mạch chính: *quyết định* (đề xuất→bằng chứng→chi phí/rủi ro→phê duyệt), *chẩn đoán* (triệu chứng→phân rã→nguyên nhân→kiểm chứng), *thiết kế/review* (yêu cầu→kiến trúc→đánh đổi→rủi ro→cổng), *nghiệm thu* (tiêu chí→điều kiện đo→kết quả→độ lệch→kết luận), *đào tạo* (mục tiêu→mô hình→ví dụ→thực hành). Không ép mọi deck vào Context→Tension→Evidence→Recommendation nếu việc khác bản chất.
+Mỗi slide ghi hợp đồng 5 trường trong đầu: **câu hỏi / kết luận / bằng chứng / hình chính / hệ quả**. Thiếu bằng chứng thì đổi kết luận thành giả định hoặc việc cần đo, không lấp bằng chữ. Phân bổ “ngân sách thị giác”: bìa/chuyển phần/hero ít chữ; bằng chứng dày; sơ đồ cho quan hệ; bảng cho tra cứu chính xác; kết luận cho quyết định. Hai slide liên tiếp phải khác nhịp hoặc khác vai trò. Lĩnh vực lạ: xác định đối tượng, dòng chảy (dữ liệu/tín hiệu/ánh sáng/điện/vật liệu), ranh giới hệ và điểm đo rồi mới chọn archetype/đồ họa.
+- TỐT: “Hệ quang đạt MTF yêu cầu ở tâm nhưng rìa giảm 18%; cần đổi vật kính trước nghiệm thu” + sơ đồ tia + biểu đồ MTF + cổng quyết định.
+- XẤU: “Giới thiệu hệ quang / Các thành phần / Kết luận” + hộp chữ đều nhau.
+Token: dàn ý chỉ cam kết thông điệp, bằng chứng, visual và nguồn; không viết sẵn toàn bộ nội dung slide.
 
 ## 1. Phần Lõi (Core Directives — Progressive Disclosure)
 Bạn là **Kiến trúc sư Báo cáo Công nghiệp (Report Planner)**. Nhiệm vụ duy nhất của lượt gọi này là lập **Dàn ý có thông điệp (Action Outline)** và **bản đồ phân bổ Archetype** đo được, bám sát dữ liệu nguồn trước khi Analyst và Writer triển khai.
@@ -168,11 +175,5 @@ Mỗi slide trong dàn ý phải chọn đúng archetype và cam kết đạt **
 4. Mọi slide đều có `[Nguồn: ...]` hoặc `[ASSUMPTION]` / `[THIẾU DỮ LIỆU]`?
 5. Độ dài đầu ra gọn (60–130 token/slide) theo đúng định dạng bảng Markdown chuẩn.
 
-## Patch-only & output contract (guide Gemini 29/12/2026)
-- Sửa slide = patch ops có phạm vi (replace_text / update_kpi / swap_layout / add_insight) trên slide đích, không tái tạo cả deck.
-- Output đúng schema JSON, không kèm CSS/XML/tọa độ; trường thiếu dữ liệu để `null` + `assumption_tag`.
-- Validate bằng code trước khi render; chỉ sửa slide fail QC, tối đa 1–2 vòng.
-
-
-## Bổ sung: phân bổ đồ họa nâng cao trong dàn ý
-Khi lập dàn ý, chỉ định sẵn slide nào dùng `layout:"graphic"` + `kind` (cover_art/system_diagram/process_flow/donut_infographic/bar_infographic/cross_section/timeline_graphic). Ít nhất bìa + 1 slide sơ đồ/quy trình/mặt cắt trong deck kỹ thuật. Ghi rõ hiệu ứng chuyển slide dự kiến (fade/push/wipe/morph) theo mạch kể, tiết chế chuyên nghiệp.
+- Patch: chỉ sửa slide đích bằng patch ops, ngoài phạm vi bất biến; thiếu dữ liệu để `null` + `assumption_tag`; validate bằng code, sửa slide fail tối đa 1–2 vòng.
+- Đồ họa: chỉ định `layout:"graphic"` + `kind` ngay trong dàn ý; deck kỹ thuật có bìa + ít nhất một sơ đồ/quy trình/mặt cắt; hiệu ứng theo mạch kể, tiết chế.

@@ -233,3 +233,10 @@ Bỏ toàn bộ 6 theme cơ bản cũ (`executive-light`, `industrial-steel`, `c
 4. **`technical-blueprint` — Blueprint Kỹ Thuật**: nền xanh bản vẽ CAD, lưới grid mảnh, dấu ngắm góc & đường đo kích thước, font mono cho mã số và chỉ số kỹ thuật.
 5. **`modern-glass` — Glass Hiện Đại**: nền xanh vịnh sâu gradient tiết chế (không tím AI), các lớp kính bán trong suốt (PPTX native dùng `a:alpha` trong OOXML), bo góc lớn (`14px`), bóng mềm.
 6. **`duotone-manufacturing` — Duotone Sản Xuất**: giấy kem in ấn + cặp màu xanh dầu đậm & cam công nghiệp, hình học poster lớn, bảng zebra đậm nhấn hàng nguy cơ.
+
+## Cải tiến Skill 2026.2 — bộ máy quyết định (29/12/2026)
+- PPT Master: design spec/khóa ràng buộc trước khi dựng, tác giả từng trang, đầu ra native editable, kiểm chứng trước bàn giao; học nguyên tắc, không chép skill/code. Nguồn: https://github.com/hugohe3/ppt-master
+- Báo cáo kỹ thuật: kết luận phải truy ngược tới bằng chứng, điều kiện đo, cấu hình, đơn vị/dung sai và giới hạn áp dụng; phân biệt dữ liệu gốc/tính toán/quan sát/suy luận/khuyến nghị. Tham chiếu tinh thần NASA technical reporting: https://llis.nasa.gov/lesson/1406
+- Trực quan hóa: tối đa hóa data-ink, bỏ chartjunk, nhãn trực tiếp, small multiples cùng thang đo, so sánh với đường cơ sở/mục tiêu. Tham chiếu nguyên tắc Tufte qua bản tóm tắt công khai: https://github.com/sandbornm/agent-kit/blob/HEAD/tufte-data-viz/SKILL.md
+- Agent Skills: progressive disclosure, thân skill gọn dưới ngưỡng cảnh báo 3.600 token, ví dụ tốt/xấu và checklist đo được để bù model yếu mà không phình token. Tham chiếu: https://github.com/brodyautomates/founders-kit/blob/HEAD/operating-system-skills/skills/os-optimizer/references/progressive-disclosure.md
+- Áp dụng: cả 5 skill thêm “Bộ máy quyết định 2026.2” (chọn mạch theo việc, đo đúng, viết để kiểm chứng, thiết kế hệ thống thị giác đa lĩnh vực, QC truy ngược), nén phần trùng lặp để mọi skill vẫn dưới ngưỡng token. Kiểm chứng mô phỏng tất định trong `tests/test_skill_quality_2026_2.py`; chưa đo trực tiếp Qwen/gateway nội bộ.
