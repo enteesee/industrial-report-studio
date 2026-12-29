@@ -318,7 +318,7 @@ Rectangle {
                         Text {
                             Layout.fillWidth: true
                             text: studio.modeValidation.has_pptx
-                                  ? (studio.slidesList.length + " slide" + ((studio.currentProject.source_pptx && studio.currentProject.source_pptx.from_zip) ? " · ZIP" : ""))
+                                  ? (studio.slideCount + " slide" + ((studio.currentProject.source_pptx && studio.currentProject.source_pptx.from_zip) ? " · ZIP" : ""))
                                   : "Bắt buộc"
                             color: studio.palette.textMuted
                             font.family: studio.sansFont

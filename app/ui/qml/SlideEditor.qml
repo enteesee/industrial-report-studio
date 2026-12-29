@@ -56,7 +56,7 @@ Rectangle {
             }
             StudioButton {
                 text: "Gộp"; variant: "secondary"; implicitHeight: 26; fontSize: 11; horizontalPadding: 8
-                enabled: studio.selectedSlideIndex + 1 < studio.slidesList.length
+                enabled: studio.selectedSlideIndex + 1 < studio.slideCount
                 tooltipText: "Gộp với slide sau"
                 onClicked: studio.mergeSlideWithNext(studio.selectedSlideIndex)
             }

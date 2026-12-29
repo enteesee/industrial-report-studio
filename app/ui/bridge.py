@@ -407,6 +407,7 @@ class StudioBridge(QObject):
         self._pre_run_slide_plan: Optional[dict[str, Any]] = None
         self._slide_progress_delay: float = 0.02
         self._live_logs: list[dict[str, str]] = []
+        self._scene_cache: dict[str, Any] = {}
         self._live_diff: list[dict[str, Any]] = []
         self._pending_before_plan: Optional[dict[str, Any]] = None
         self._pending_proposed_plan: Optional[dict[str, Any]] = None
@@ -799,7 +800,7 @@ class StudioBridge(QObject):
             if not has_pptx:
                 missing.append(pptx_err or "Chưa nạp file PPTX gốc (hoặc file .zip chứa 1 PPTX).")
             else:
-                total_slides = len(self.slidesList)
+                total_slides = self.slideCount
                 sel = list(meta.get("selected_slide_indices") or [])
                 scope_expr = str(meta.get("slide_scope_expr") or "").strip()
                 resolved_scope = parse_slide_scope(scope_expr, total_slides) if (scope_expr and total_slides > 0) else []
@@ -956,23 +957,58 @@ class StudioBridge(QObject):
     def slideSizesList(self) -> list[dict[str, Any]]:
         return [{"id": k, "label": v["label"]} for k, v in SLIDE_SIZE_PRESETS.items()]
 
-    @Property("QVariantList", notify=slidesChanged)
-    def slidesList(self) -> list[dict[str, Any]]:
+    def _raw_slides(self) -> list[Any]:
         plan = self._project.get("slide_plan")
         if isinstance(plan, dict) and isinstance(plan.get("slides"), list):
-            slides = [dict(s) if isinstance(s, dict) else s for s in plan["slides"]]
-            # WYSIWYG: live view nhận đúng scene sẽ xuất PPTX.
-            theme = self.activeSlideTheme
-            slide_w, slide_h = ReportSettings.from_dict(
-                self._project.get("report_settings")).get_slide_dimensions_inches()
-            for i, s in enumerate(slides):
-                if isinstance(s, dict):
-                    scene = compile_scene(s, theme, number=i + 1, total=len(slides),
-                                          slide_w_in=slide_w, slide_h_in=slide_h, logo_path=str((self._project.get('report_settings') or {}).get('logo_path') or ''))
-                    if scene is not None:
-                        s["scene"] = scene
-            return slides
+            return plan["slides"]
         return []
+
+    @Property(int, notify=slidesChanged)
+    def slideCount(self) -> int:
+        """Số slide nhẹ cho QML — không biên dịch scene (chống đơ khi chuyển trang)."""
+        return len(self._raw_slides())
+
+    def _scene_for(self, slide: dict[str, Any], index: int, total: int,
+                   theme: dict[str, Any], slide_w: float, slide_h: float, logo: str) -> Any:
+        """Cache scene theo nội dung slide + theme + khổ: chuyển trang không biên dịch lại toàn bộ."""
+        import hashlib
+        key_src = json.dumps([slide, theme, slide_w, slide_h, logo, index, total],
+                             ensure_ascii=False, sort_keys=True, default=str)
+        key = hashlib.sha256(key_src.encode("utf-8")).hexdigest()
+        if key not in self._scene_cache:
+            if len(self._scene_cache) > 400:
+                self._scene_cache.clear()
+            self._scene_cache[key] = compile_scene(
+                slide, theme, number=index + 1, total=total,
+                slide_w_in=slide_w, slide_h_in=slide_h, logo_path=logo)
+        return self._scene_cache[key]
+
+    @Property("QVariantList", notify=slidesChanged)
+    def slidesList(self) -> list[dict[str, Any]]:
+        raw = self._raw_slides()
+        if not raw:
+            return []
+        slides = [dict(s) if isinstance(s, dict) else s for s in raw]
+        theme = self.activeSlideTheme
+        slide_w, slide_h = ReportSettings.from_dict(
+            self._project.get("report_settings")).get_slide_dimensions_inches()
+        logo = str((self._project.get('report_settings') or {}).get('logo_path') or '')
+        for i, s in enumerate(slides):
+            if isinstance(s, dict):
+                scene = self._scene_for(s, i, len(slides), theme, slide_w, slide_h, logo)
+                if scene is not None:
+                    s["scene"] = scene
+        return slides
+
+    @Property("QVariantList", notify=slidesChanged)
+    def slidesMetaList(self) -> list[dict[str, Any]]:
+        """Tiêu đề/layout cho filmstrip — không biên dịch scene (chống đơ)."""
+        return [
+            {"title": str(s.get("title") or f"Slide {i + 1}"),
+             "layout": str(s.get("layout") or "agenda")}
+            if isinstance(s, dict) else {"title": f"Slide {i + 1}", "layout": "agenda"}
+            for i, s in enumerate(self._raw_slides())
+        ]
 
     @Property(int, notify=selectedSlideChanged)
     def selectedSlideIndex(self) -> int:
@@ -980,9 +1016,18 @@ class StudioBridge(QObject):
 
     @Property("QVariantMap", notify=selectedSlideChanged)
     def selectedSlide(self) -> dict[str, Any]:
-        slides = self.slidesList
-        if 0 <= self._selected_slide_index < len(slides):
-            return dict(slides[self._selected_slide_index])
+        raw = self._raw_slides()
+        i = self._selected_slide_index
+        if 0 <= i < len(raw) and isinstance(raw[i], dict):
+            slide = dict(raw[i])
+            theme = self.activeSlideTheme
+            slide_w, slide_h = ReportSettings.from_dict(
+                self._project.get("report_settings")).get_slide_dimensions_inches()
+            logo = str((self._project.get('report_settings') or {}).get('logo_path') or '')
+            scene = self._scene_for(slide, i, len(raw), theme, slide_w, slide_h, logo)
+            if scene is not None:
+                slide["scene"] = scene
+            return slide
         return {}
 
     @Property(str, notify=selectedSlideChanged)
@@ -2319,11 +2364,11 @@ class StudioBridge(QObject):
 
     @Slot(int)
     def selectSlide(self, index: int) -> None:
-        slides = self.slidesList
-        if not slides:
+        count = self.slideCount
+        if not count:
             self._selected_slide_index = 0
         else:
-            self._selected_slide_index = max(0, min(len(slides) - 1, int(index)))
+            self._selected_slide_index = max(0, min(count - 1, int(index)))
         self.selectedSlideChanged.emit()
 
     @Slot(str, "QVariant")

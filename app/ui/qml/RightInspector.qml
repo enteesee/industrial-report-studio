@@ -134,7 +134,7 @@ Rectangle {
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 4
                     Text {
-                        text: studio.reportMode === "edit_pptx" ? "Mức sửa" : (studio.reportMode === "translate_pptx" ? "Dịch sang" : "Sáng tạo")
+                        text: studio.reportMode === "edit_pptx" ? "Mức sửa · Sáng tạo" : (studio.reportMode === "translate_pptx" ? "Dịch sang" : "Sáng tạo")
                         color: studio.palette.textSecondary
                         font.family: studio.sansFont; font.pixelSize: 11; font.weight: Font.Medium
                     }
@@ -183,7 +183,7 @@ Rectangle {
                     }
 
                     StudioDropdown {
-                        visible: studio.reportMode !== "edit_pptx" && studio.reportMode !== "translate_pptx"
+                        visible: studio.reportMode !== "translate_pptx"
                         Layout.fillWidth: true
                         compact: insp.compactMode
                         model: [

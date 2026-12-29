@@ -380,7 +380,7 @@ ApplicationWindow {
                         RowLayout {
                             spacing: 6
                             Text {
-                                text: (studio.selectedSlideIndex + 1) + " / " + Math.max(1, studio.slidesList.length)
+                                text: (studio.selectedSlideIndex + 1) + " / " + Math.max(1, studio.slideCount)
                                 color: studio.palette.textSecondary
                                 font.family: studio.monoFont
                                 font.pixelSize: 11
@@ -513,7 +513,7 @@ ApplicationWindow {
                             Row {
                                 spacing: 3
                                 Repeater {
-                                    model: Math.min(8, studio.slidesList.length)
+                                    model: Math.min(8, studio.slideCount)
                                     StudioChip {
                                         property var selArr: (studio.currentProject.report_meta && studio.currentProject.report_meta.selected_slide_indices) || []
                                         property bool picked: selArr.indexOf(index) >= 0
@@ -958,7 +958,7 @@ ApplicationWindow {
                                 slideData: studio.selectedSlide
                                 slideTheme: studio.activeSlideTheme
                                 slideIndex: studio.selectedSlideIndex
-                                totalSlides: studio.slidesList.length
+                                totalSlides: studio.slideCount
                                 isProcessing: studio.liveStageState === "building" && studio.selectedSlideIndex === studio.currentProcessingSlide
                                 slideSizeKey: studio.reportSettings.slide_size || "16:9"
                             }
@@ -1201,7 +1201,7 @@ ApplicationWindow {
                             orientation: ListView.Horizontal
                             spacing: 5
                             clip: true
-                            model: studio.slidesList
+                            model: studio.slidesMetaList
 
                             onCurrentIndexChanged: positionViewAtIndex(studio.selectedSlideIndex, ListView.Contain)
                             Connections {
@@ -1285,7 +1285,7 @@ ApplicationWindow {
                             iconName: "chevron-right"
                             variant: "ghost"
                             implicitWidth: 24; implicitHeight: 32; iconSize: 13
-                            enabled: studio.selectedSlideIndex + 1 < studio.slidesList.length
+                            enabled: studio.selectedSlideIndex + 1 < studio.slideCount
                             tooltipText: "Slide sau"
                             onClicked: studio.selectSlide(studio.selectedSlideIndex + 1)
                         }
@@ -1329,7 +1329,7 @@ ApplicationWindow {
                         }
 
                         Text {
-                            text: studio.slidesList.length + " slide"
+                            text: studio.slideCount + " slide"
                             color: studio.palette.textMuted
                             font.family: studio.monoFont
                             font.pixelSize: 10

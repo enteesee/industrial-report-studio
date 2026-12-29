@@ -57,6 +57,55 @@ from app.token_budget import (
 )
 
 PIPELINE_STEPS = ("planner", "analyst", "writer", "designer", "qa")
+
+# --- Chỉ đạo trong prompt người dùng thắng mặc định (số slide / sáng tạo) ---
+_WORD_NUMBERS = {"một": 1, "hai": 2, "ba": 3, "bốn": 4, "năm": 5, "sáu": 6,
+                 "bảy": 7, "tám": 8, "chín": 9, "mười": 10, "mươi": 10}
+
+
+def _num(tok: str) -> Optional[int]:
+    tok = tok.strip().lower()
+    if tok.isdigit():
+        return int(tok)
+    return _WORD_NUMBERS.get(tok)
+
+
+def parse_prompt_directives(prompt: str, *, current_total: int = 0) -> dict[str, Any]:
+    """Đọc chỉ đạo cứng từ prompt: tổng số slide / thêm-bớt slide / mức sáng tạo.
+
+    Prompt người dùng là lệnh ưu tiên cao nhất; mặc định chỉ dùng khi prompt không nói.
+    Trả {target_total: int|None, creativity: str|None}.
+    """
+    text = f" {(prompt or '').lower()} "
+    target: Optional[int] = None
+    num = r"(\d+|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười)"
+    m = re.search(rf"(?:thêm|tăng|bổ sung|chèn)\s+(?:thêm\s+)?{num}\s*(?:slide|trang)", text)
+    if m and current_total:
+        target = current_total + (_num(m.group(1)) or 0)
+    if target is None:
+        m = re.search(rf"(?:bớt|bỏ|xóa|xoá|giảm|rút)\s+(?:bớt\s+)?{num}\s*(?:slide|trang)", text)
+        if m and current_total:
+            target = max(1, current_total - (_num(m.group(1)) or 0))
+    if target is None:
+        m = re.search(
+            rf"(?:tổng(?:\s+cộng)?|thành|gồm|có|đúng|chỉ|khoảng|làm|tạo|viết|soạn|rút\s+(?:gọn\s+)?(?:còn|xuống)|còn)\s+{num}\s*(?:slide|trang)",
+            text)
+        if m:
+            target = _num(m.group(1))
+    if target is None:
+        m = re.search(rf"\b{num}\s*(?:slide|trang)\b", text)
+        if m:
+            target = _num(m.group(1))
+    if target is not None:
+        target = max(1, min(60, int(target)))
+    creativity: Optional[str] = None
+    if re.search(r"sáng tạo|phá cách|đột phá|ấn tượng|đẹp hơn|thiết kế lại", text):
+        creativity = "creative"
+    elif re.search(r"giữ nguyên|không đổi|chỉ sửa chữ|đừng thay đổi|nguyên bản", text):
+        creativity = "strict"
+    return {"target_total": target, "creativity": creativity}
+
+
 VALID_OPTIMIZATION_MODES = ("economy", "balanced", "quality")
 VALID_AI_PERMISSIONS = ("text_only", "content", "layout", "redesign", "text_and_layout", "full")
 
@@ -651,6 +700,7 @@ def merge_selected_slides_only(
     ai_permission: str = "layout",
     edit_regions: Optional[list[str]] = None,
     deck_locks: Optional[dict[str, Any]] = None,
+    target_total: Optional[int] = None,
 ) -> dict[str, Any]:
     """
     BẢO TOÀN TUYỆT ĐỐI cho Chế độ Patch PPTX (SPEC 14 & 17):
@@ -757,7 +807,7 @@ def merge_selected_slides_only(
             preserved["edited"] = False
             merged_slides.append(preserved)
 
-    if perm_spec["can_edit_layout"] and extra_inserted_slides:
+    if (perm_spec["can_edit_layout"] or (target_total and target_total > len(orig_slides))) and extra_inserted_slides:
         for ins in extra_inserted_slides:
             norm_ins = normalize_slide(ins, len(merged_slides))
             norm_ins["edited"] = True
@@ -768,6 +818,10 @@ def merge_selected_slides_only(
             else:
                 merged_slides.append(norm_ins)
 
+    # Prompt yêu cầu tổng số slide khác mặc định: prompt thắng.
+    if target_total and target_total > 0:
+        if len(merged_slides) > target_total and len(valid_selected) == len(orig_slides):
+            merged_slides = merged_slides[:target_total]
     merged = copy.deepcopy(original_plan)
     merged["slides"] = merged_slides
     merged["locks"] = locks
@@ -976,6 +1030,7 @@ def _build_minimal_edit_context(
     edit_instructions: str,
     ai_permission: str,
     edit_regions: Optional[list[str]],
+    target_total: Optional[int] = None,
 ) -> str:
     """
     SPEC 12.4: Sửa slide CHỈ gửi các slide được chọn + ngữ cảnh tối thiểu
@@ -1035,8 +1090,16 @@ def _build_minimal_edit_context(
         "Chi tiết JSON CHỈ các slide cần sửa:\n"
         + json.dumps(selected_payload, ensure_ascii=False, indent=2)
     )
+    if target_total and target_total != total:
+        lines.append(
+            f"CHỈ ĐẠO ƯU TIÊN TUYỆT ĐỐI TỪ PROMPT: tổng số slide sau sửa phải là {target_total} "
+            f"(hiện {total}). Slide mới dùng `insert_after` (chỉ số slide đứng trước); "
+            "gộp/bỏ slide thừa khi rút gọn. Không dùng số slide mặc định."
+        )
     lines.append(
-        "LUẬT CỨNG: Trả về mảng `slides` CHỈ gồm các slide được chọn sửa kèm đúng `original_slide_index`."
+        "LUẬT CỨNG: Prompt người dùng thắng mọi mặc định (số slide, phạm vi, sáng tạo/giữ nguyên). "
+        "Trả về mảng `slides` gồm các slide được chọn sửa kèm đúng `original_slide_index`"
+        + (" và slide chèn mới nếu prompt yêu cầu thêm slide." if target_total and target_total > total else ".")
     )
     return "\n\n".join(lines)
 
@@ -1297,6 +1360,15 @@ async def run_pipeline(
         if not selected_indices and not locked_slides:
             selected_indices = list(range(total_orig))
 
+    # Prompt người dùng thắng mặc định: số slide / mức sáng tạo trong prompt là lệnh cứng.
+    _orig_total = len(existing_slide_plan.get("slides") or []) if is_edit_mode and existing_slide_plan else 0
+    directives = parse_prompt_directives(effective_edit_instr or combined_user_prompt, current_total=_orig_total)
+    prompt_target_total: Optional[int] = directives.get("target_total")
+    if directives.get("creativity"):
+        crea = resolve_creativity_level(directives["creativity"])
+    if prompt_target_total and not is_edit_mode:
+        slide_count = int(prompt_target_total)
+
     raw_refs = list(references or [])
     if is_edit_mode and len(selected_indices) == 1:
         active_refs = filter_sources_for_slide(raw_refs, slide_index=selected_indices[0])
@@ -1382,6 +1454,7 @@ async def run_pipeline(
             edit_instructions=effective_edit_instr,
             ai_permission=ai_permission,
             edit_regions=edit_regions,
+            target_total=prompt_target_total,
         )
     else:
         is_concept = mode in ("create_from_text", "create")
@@ -1591,9 +1664,14 @@ async def run_pipeline(
             response_format = None
         elif step == "designer":
             edit_json_note = (
-                f"\nLƯU Ý SỬA PPTX: Mảng `slides` CHỈ chứa các slide được chọn ({selected_indices}) kèm đúng `original_slide_index`."
+                (
+                    f"\nLƯU Ý SỬA PPTX: Mảng `slides` chứa các slide được chọn ({selected_indices}) kèm đúng `original_slide_index`."
+                    + (f" PROMPT YÊU CẦU TỔNG {prompt_target_total} SLIDE sau sửa — slide mới thêm `insert_after`, rút gọn thì gộp/bỏ thừa; đây là lệnh cứng thắng mặc định."
+                       if prompt_target_total else "")
+                )
                 if is_edit_mode
-                else ""
+                else (f"\nPROMPT YÊU CẦU ĐÚNG {prompt_target_total} SLIDE — lệnh cứng, không dùng số mặc định."
+                      if prompt_target_total else "")
             )
             draft_source = (
                 f"=== BẢN THẢO TỪ WRITER ===\n{outputs.get('writer', '')}\n\n=== PHÂN TÍCH ===\n{outputs.get('analyst', '')}"
@@ -1856,6 +1934,7 @@ async def run_pipeline(
                     ai_permission=ai_permission,
                     edit_regions=edit_regions,
                     deck_locks=norm_locks,
+                    target_total=prompt_target_total,
                 )
                 if not norm_locks.get("lock_colors"):
                     normalized["theme"] = resolved_theme
@@ -2066,6 +2145,7 @@ async def run_pipeline(
                         ai_permission=ai_permission,
                         edit_regions=edit_regions,
                         deck_locks=norm_locks,
+                        target_total=prompt_target_total,
                     )
                     if not norm_locks.get("lock_colors"):
                         norm_revised["theme"] = resolved_theme
