@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 
-from app.ai_client import AIClientError, OpenAICompatibleClient
+from app.ai_client import AIClientError, OpenAICompatibleClient, _is_transient_ai_error
 from app.ai_log import log_ai_event, normalize_feature_key
 from app.cache import compute_sha256_text, get_cached_analysis, set_cached_analysis
 from app.code_context import extract_relevant_code_segments, format_code_block_for_slide
@@ -1664,24 +1664,47 @@ async def run_pipeline(
             if step == "writer" and target_slides_n > 4:
                 # Chống 504: chia writer thành nhóm 3 slide/lượt, checkpoint từng nhóm
                 from app.ai_client import ChatResult as _CR
-                _parts, _usage, _lat, _retries = [], {}, 0, 0
+                _done: dict[tuple[int, int], str] = {}
+                _usage, _lat, _retries = {}, 0, 0
                 _groups = [(i + 1, min(i + 3, target_slides_n)) for i in range(0, target_slides_n, 3)]
-                for _gi, (_a, _b) in enumerate(_groups):
+
+                async def _writer_group(_a: int, _b: int) -> None:
+                    """Soạn 1 nhóm slide; lỗi tạm thời (504/đứt stream) thì chia nhỏ 2→1 slide/lượt,
+                    nhóm đã xong giữ checkpoint trong _done, không mất toàn bộ tác vụ."""
+                    nonlocal _lat, _retries
+                    if (_a, _b) in _done:
+                        return
                     _check_cancel(cancel_event)
-                    await _emit(emit_cb, "log", {"step": step, "message": f"Writer nhóm {_gi+1}/{len(_groups)}: slide {_a}–{_b} (chia nhỏ chống 504)."})
-                    _gres = await client.chat_completion(
-                        messages=[{"role": "system", "content": skill.content},
-                                  {"role": "user", "content": user_prompt + f"\n\nCHỈ soạn slide {_a} đến {_b} trong tổng {target_slides_n} slide. Không soạn slide ngoài phạm vi này."}],
-                        model=step_model, temperature=step_temp,
-                        max_tokens=max(4096, step_max_tokens // len(_groups)),
-                        response_format=response_format, stream=True,
-                        on_retry=_on_step_retry, cancel_event=cancel_event,
-                        log_feature=feature_key, log_step=step)
-                    _parts.append(_gres.content); _lat += _gres.latency_ms; _retries += _gres.retry_count
+                    await _emit(emit_cb, "log", {"step": step, "message": f"Writer slide {_a}–{_b}/{target_slides_n} (chia nhỏ chống 504)."})
+                    try:
+                        _gres = await client.chat_completion(
+                            messages=[{"role": "system", "content": skill.content},
+                                      {"role": "user", "content": user_prompt + f"\n\nCHỈ soạn slide {_a} đến {_b} trong tổng {target_slides_n} slide. Không soạn slide ngoài phạm vi này."}],
+                            model=step_model, temperature=step_temp,
+                            max_tokens=max(4096, step_max_tokens * (_b - _a + 1) // max(1, target_slides_n)),
+                            response_format=response_format, stream=True,
+                            on_retry=_on_step_retry, cancel_event=cancel_event,
+                            log_feature=feature_key, log_step=step)
+                    except AIClientError as _err:
+                        if _is_transient_ai_error(_err) and _b > _a:
+                            _mid = _a + (_b - _a) // 2
+                            await _emit(emit_cb, "log", {"step": step, "message": f"Writer slide {_a}–{_b} lỗi {_err.code} — chia nhỏ thành {_a}–{_mid} và {_mid+1}–{_b}, giữ checkpoint {len(_done)} nhóm đã xong."})
+                            await _writer_group(_a, _mid)
+                            await _writer_group(_mid + 1, _b)
+                            return
+                        if _done:
+                            outputs["writer_partial"] = "\n\n".join(_done[k] for k in sorted(_done))
+                            await _emit(emit_cb, "log", {"step": step, "message": f"Writer dừng ở slide {_a}–{_b} ({_err.code}); đã giữ checkpoint {len(_done)} nhóm xong trước đó."})
+                        raise
+                    _done[(_a, _b)] = _gres.content
+                    _lat += _gres.latency_ms; _retries += _gres.retry_count
                     for _k, _v in (_gres.usage or {}).items():
                         if isinstance(_v, (int, float)): _usage[_k] = _usage.get(_k, 0) + _v
-                    await _emit(emit_cb, "log", {"step": step, "message": f"Writer xong nhóm {_gi+1}/{len(_groups)} (slide {_a}–{_b}) — đã giữ checkpoint."})
-                res = _CR(content="\n\n".join(_parts), model=step_model, usage=_usage, latency_ms=_lat, retry_count=_retries, used_streaming=True)
+                    await _emit(emit_cb, "log", {"step": step, "message": f"Writer xong slide {_a}–{_b} — đã giữ checkpoint ({len(_done)} nhóm)."})
+
+                for _a, _b in _groups:
+                    await _writer_group(_a, _b)
+                res = _CR(content="\n\n".join(_done[k] for k in sorted(_done)), model=step_model, usage=_usage, latency_ms=_lat, retry_count=_retries, used_streaming=True)
             else:
                 res = await client.chat_completion(
                     messages=[

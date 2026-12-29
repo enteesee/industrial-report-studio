@@ -1412,6 +1412,38 @@ def _compute_retry_budget(
     return next_max, next_reasoning
 
 
+TRANSIENT_HTTP_STATUSES = (429, 500, 502, 503, 504)
+_STREAM_DROP_MARKERS = (
+    "peer closed connection", "incomplete chunked read", "incomplete read",
+    "connection reset", "connection aborted", "broken pipe", "server disconnected",
+    "remote protocol error", "eof occurred", "connection closed",
+)
+
+
+def _is_stream_drop_text(text: str) -> bool:
+    low = (text or "").lower()
+    return any(m in low for m in _STREAM_DROP_MARKERS)
+
+
+def _is_transient_ai_error(err: "AIClientError") -> bool:
+    """Lỗi tạm thời của gateway/mạng: đáng thử lại với tải nhẹ hơn thay vì chết cả tác vụ."""
+    if err.status_code in TRANSIENT_HTTP_STATUSES:
+        return True
+    if err.code in ("TIMEOUT", "CONNECTION_ERROR", "STREAM_INTERRUPTED", "HTTP_429", "HTTP_500", "HTTP_502", "HTTP_503", "HTTP_504"):
+        return True
+    return _is_stream_drop_text(f"{err.message} {err.server_detail}")
+
+
+def _transient_reason(err: "AIClientError") -> str:
+    if err.status_code in TRANSIENT_HTTP_STATUSES:
+        return f"gateway_{err.status_code}"
+    if err.code == "STREAM_INTERRUPTED" or _is_stream_drop_text(f"{err.message} {err.server_detail}"):
+        return "stream_interrupted"
+    if err.code == "TIMEOUT":
+        return "timeout"
+    return "connection_error"
+
+
 def _format_token_summary(usage: dict[str, Any]) -> str:
     p_tok = int(usage.get("prompt_tokens") or 0)
     c_tok = int(usage.get("completion_tokens") or 0)
@@ -2111,7 +2143,7 @@ class OpenAICompatibleClient:
             verify_ssl=self.verify_ssl,
         )
         kwargs: dict[str, Any] = {
-            "timeout": httpx.Timeout(self.timeout_seconds),
+            "timeout": httpx.Timeout(connect=20.0, read=min(600.0, max(self.timeout_seconds, 300.0)), write=60.0, pool=30.0),
             "headers": self._headers(has_json_body=has_json_body, accept_sse=accept_sse),
             "verify": ssl_res.verify,
             "trust_env": False,
@@ -2284,6 +2316,10 @@ class OpenAICompatibleClient:
                                 "Kiểm tra lại địa chỉ/cổng proxy, tài khoản proxy (nếu yêu cầu xác thực 407), "
                                 "hoặc thêm tên miền gateway nội bộ vào NO_PROXY / chuyển chế độ proxy sang 'Tắt (đi thẳng)'."
                             )
+                        elif _is_stream_drop_text(str(exc)):
+                            code = "STREAM_INTERRUPTED"
+                            msg = f"Kết nối tới máy chủ AI bị ngắt giữa chừng [{safe_url}]: {safe_err}"
+                            hint = "Gateway đóng kết nối khi đang truyền dữ liệu; app sẽ tự thử lại với tải nhẹ hơn."
                         else:
                             code = "CONNECTION_ERROR"
                             msg = f"Không thể kết nối tới máy chủ AI [{safe_url}]: {safe_err}"
@@ -2772,33 +2808,98 @@ class OpenAICompatibleClient:
         cur_reasoning = eff_reasoning
         retry_log: list[dict[str, Any]] = []
         total_latency_ms = 0
+        transient_retries = 0
+        max_transient_retries = 3
+        cur_stream = stream
 
         for retry_idx in range(total_allowed_retries + 1):
             if cancel_event is not None and cancel_event.is_set():
                 raise asyncio.CancelledError("Đã dừng yêu cầu AI theo yêu cầu người dùng.")
 
-            if stream:
-                outcome = await self._chat_completion_stream_once(
-                    messages=messages,
-                    model=selected_model,
-                    temperature=temperature,
-                    max_tokens=cur_max,
-                    response_format=response_format,
-                    reasoning_effort=cur_reasoning,
-                    on_chunk=on_chunk,
-                    on_reasoning_chunk=on_reasoning_chunk,
-                    cancel_event=cancel_event,
-                )
-            else:
-                outcome = await self._chat_completion_once(
-                    messages=messages,
-                    model=selected_model,
-                    temperature=temperature,
-                    max_tokens=cur_max,
-                    response_format=response_format,
-                    reasoning_effort=cur_reasoning,
-                    cancel_event=cancel_event,
-                )
+            # Lỗi tạm thời (504/502/503, đứt stream incomplete chunked read, timeout):
+            # thử lại tối đa 3 lần, mỗi lần nhẹ hơn — giảm max_tokens, hạ reasoning,
+            # streaming đứt thì fallback non-streaming. Không chết cả tác vụ vì 1 lượt đứt.
+            while True:
+                try:
+                    if cur_stream:
+                        outcome = await self._chat_completion_stream_once(
+                            messages=messages,
+                            model=selected_model,
+                            temperature=temperature,
+                            max_tokens=cur_max,
+                            response_format=response_format,
+                            reasoning_effort=cur_reasoning,
+                            on_chunk=on_chunk,
+                            on_reasoning_chunk=on_reasoning_chunk,
+                            cancel_event=cancel_event,
+                        )
+                    else:
+                        outcome = await self._chat_completion_once(
+                            messages=messages,
+                            model=selected_model,
+                            temperature=temperature,
+                            max_tokens=cur_max,
+                            response_format=response_format,
+                            reasoning_effort=cur_reasoning,
+                            cancel_event=cancel_event,
+                        )
+                    break
+                except AIClientError as err:
+                    if not _is_transient_ai_error(err) or transient_retries >= max_transient_retries:
+                        raise
+                    transient_retries += 1
+                    prev_max, prev_reasoning, prev_stream = cur_max, cur_reasoning, cur_stream
+                    cur_max = max(4096, cur_max // 2)
+                    if cur_reasoning in ("high", "medium"):
+                        cur_reasoning = "low"
+                    # Lần thử lại thứ 2 trở đi: bỏ streaming (gateway hay cắt chunked)
+                    if transient_retries >= 2:
+                        cur_stream = False
+                    reason = _transient_reason(err)
+                    retry_msg = (
+                        f"Thử lại kết nối #{transient_retries}/{max_transient_retries} do {reason} "
+                        f"({err.code}: {err.message[:160]}) → max_tokens {prev_max:,}→{cur_max:,}"
+                        + (f", reasoning {prev_reasoning}→{cur_reasoning}" if cur_reasoning != prev_reasoning else "")
+                        + (", chuyển streaming→non-streaming" if prev_stream and not cur_stream else "")
+                    )
+                    entry = {
+                        "attempt": transient_retries,
+                        "reason": reason,
+                        "error_code": err.code,
+                        "status_code": err.status_code,
+                        "prev_max_tokens": prev_max,
+                        "next_max_tokens": cur_max,
+                        "prev_reasoning_effort": prev_reasoning or "",
+                        "next_reasoning_effort": cur_reasoning or "",
+                        "prev_stream": prev_stream,
+                        "next_stream": cur_stream,
+                        "message": retry_msg,
+                    }
+                    retry_log.append(entry)
+                    if log_feature:
+                        try:
+                            from app.ai_log import log_ai_event
+                            log_ai_event(
+                                feature=log_feature,
+                                step=f"{log_step or 'chat'} (thử lại kết nối #{transient_retries})",
+                                model=selected_model, status="retry", error_code=err.code,
+                                attempt=transient_retries, summary=retry_msg, **self._scrub_ctx(),
+                            )
+                        except Exception:
+                            pass
+                    if on_retry is not None:
+                        try:
+                            on_retry(dict(entry))
+                        except Exception:
+                            pass
+                    if prev_stream and on_reset is not None:
+                        try:
+                            on_reset()
+                        except Exception:
+                            pass
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise asyncio.CancelledError("Đã dừng yêu cầu AI theo yêu cầu người dùng.")
+                    await asyncio.sleep(self.backoff_base * (2 ** (transient_retries - 1)))
 
             total_latency_ms += outcome["latency_ms"]
             content = outcome["content"]
@@ -2817,7 +2918,7 @@ class OpenAICompatibleClient:
                     usage=usage,
                     attempts_tried=retry_idx + 1,
                     last_max_tokens=cur_max,
-                    used_streaming=stream,
+                    used_streaming=cur_stream,
                     status_code=outcome["status_code"],
                     url=outcome["safe_url"],
                     attempts=outcome.get("attempts"),
@@ -2835,12 +2936,12 @@ class OpenAICompatibleClient:
                     usage=usage,
                     latency_ms=total_latency_ms,
                     used_max_completion_tokens=outcome["used_fallback"],
-                    used_streaming=stream,
+                    used_streaming=cur_stream,
                     stream_options_fallback=outcome.get("stream_opts_fallback", False),
                     reasoning_effort_fallback=outcome["reasoning_fallback"],
                     finish_reason=finish_reason,
                     reasoning_content=reasoning_content,
-                    retry_count=retry_idx,
+                    retry_count=retry_idx + transient_retries,
                     retry_log=list(retry_log),
                 )
 
@@ -2926,7 +3027,7 @@ class OpenAICompatibleClient:
                     usage=usage,
                     attempts_tried=retry_idx + 1,
                     last_max_tokens=cur_max,
-                    used_streaming=stream,
+                    used_streaming=cur_stream,
                     status_code=outcome["status_code"],
                     url=outcome["safe_url"],
                     attempts=outcome.get("attempts"),
@@ -2942,12 +3043,12 @@ class OpenAICompatibleClient:
                 usage=usage,
                 latency_ms=total_latency_ms,
                 used_max_completion_tokens=outcome["used_fallback"],
-                used_streaming=stream,
+                used_streaming=cur_stream,
                 stream_options_fallback=outcome.get("stream_opts_fallback", False),
                 reasoning_effort_fallback=outcome["reasoning_fallback"],
                 finish_reason=finish_reason,
                 reasoning_content=reasoning_content,
-                retry_count=retry_idx,
+                retry_count=retry_idx + transient_retries,
                 retry_log=list(retry_log),
             )
 
@@ -3474,7 +3575,7 @@ class OpenAICompatibleClient:
                         is_ssl = _is_ssl_exception(exc)
                         is_proxy = _is_proxy_exception(exc, proxy_res)
                         safe_err = self._scrub_text(str(exc), proxy_res)
-                        code = "SSL_ERROR" if is_ssl else ("PROXY_ERROR" if is_proxy else "CONNECTION_ERROR")
+                        code = "SSL_ERROR" if is_ssl else ("PROXY_ERROR" if is_proxy else ("STREAM_INTERRUPTED" if _is_stream_drop_text(str(exc)) else "CONNECTION_ERROR"))
                         raise AIClientError(
                             code=code,
                             url=safe_url,
