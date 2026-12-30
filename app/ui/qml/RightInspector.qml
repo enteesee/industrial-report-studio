@@ -154,7 +154,7 @@ Rectangle {
                         ]
                         textRole: "label"
                         currentIndex: {
-                            var p = (studio.currentProject.report_meta && studio.currentProject.report_meta.ai_permission) || "layout"
+                            var p = (studio.projectMeta.report_meta && studio.projectMeta.report_meta.ai_permission) || "layout"
                             if (p === "text_only") return 0
                             if (p === "content") return 1
                             if (p === "redesign" || p === "full") return 3
@@ -174,7 +174,7 @@ Rectangle {
                         textRole: "name"
                         subtitleRole: "code"
                         currentIndex: {
-                            var tgt = (studio.currentProject.report_meta && studio.currentProject.report_meta.translate_target_lang) || "en"
+                            var tgt = (studio.projectMeta.report_meta && studio.projectMeta.report_meta.translate_target_lang) || "en"
                             for (var i = 0; i < studio.supportedLanguages.length; i++)
                                 if (studio.supportedLanguages[i].code === tgt) return i
                             return 1
@@ -419,7 +419,7 @@ Rectangle {
                         visible: insp.showAdvanced && (studio.reportMode === "edit_pptx" || studio.reportMode === "translate_pptx")
                         Layout.fillWidth: true; implicitHeight: 28
                         monospace: true; fontSize: 11
-                        text: (studio.currentProject.report_meta && studio.currentProject.report_meta.slide_scope_expr) || ""
+                        text: (studio.projectMeta.report_meta && studio.projectMeta.report_meta.slide_scope_expr) || ""
                         placeholderText: "Slide: 1,3-5 | all"
                         onEditingFinished: studio.updateReportMetaField("slide_scope_expr", text)
                     }

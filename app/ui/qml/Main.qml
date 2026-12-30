@@ -491,7 +491,7 @@ ApplicationWindow {
                             spacing: 6
 
                             StudioButton {
-                                property var _srcPptx: studio.currentProject.source_pptx || ({})
+                                property var _srcPptx: studio.projectMeta.source_pptx || ({})
                                 property string _rawPptx: String(_srcPptx.original_filename || studio.modeValidation.pptx_name || "")
                                 property string _shortPptx: _rawPptx.length > 20 ? (_rawPptx.slice(0, 18) + "…") : _rawPptx
                                 text: studio.modeValidation.has_pptx ? _shortPptx : "Mở PPTX"
@@ -525,7 +525,7 @@ ApplicationWindow {
                                 Repeater {
                                     model: Math.min(8, studio.slideCount)
                                     StudioChip {
-                                        property var selArr: (studio.currentProject.report_meta && studio.currentProject.report_meta.selected_slide_indices) || []
+                                        property var selArr: (studio.projectMeta.report_meta && studio.projectMeta.report_meta.selected_slide_indices) || []
                                         property bool picked: selArr.indexOf(index) >= 0
                                         text: String(index + 1)
                                         monospace: true
@@ -544,7 +544,7 @@ ApplicationWindow {
                                 Layout.preferredWidth: 96
                                 implicitHeight: 26
                                 monospace: true; fontSize: 10
-                                text: (studio.currentProject.report_meta && studio.currentProject.report_meta.slide_scope_expr) || ""
+                                text: (studio.projectMeta.report_meta && studio.projectMeta.report_meta.slide_scope_expr) || ""
                                 placeholderText: "1,3-5"
                                 onEditingFinished: studio.updateReportMetaField("slide_scope_expr", text)
                             }
@@ -624,7 +624,7 @@ ApplicationWindow {
                                 Layout.minimumWidth: 160
                                 implicitHeight: 30
                                 fontSize: 11
-                                text: (studio.currentProject.report_meta && studio.currentProject.report_meta.objective) || ""
+                                text: (studio.projectMeta.report_meta && studio.projectMeta.report_meta.objective) || ""
                                 placeholderText: "Mục tiêu báo cáo..."
                                 onEditingFinished: studio.updateReportMetaField("objective", text)
                             }
@@ -634,7 +634,7 @@ ApplicationWindow {
                                 Layout.preferredWidth: 168
                                 implicitHeight: 30
                                 fontSize: 11
-                                text: (studio.currentProject.report_meta && studio.currentProject.report_meta.audience) || ""
+                                text: (studio.projectMeta.report_meta && studio.projectMeta.report_meta.audience) || ""
                                 placeholderText: "Đối tượng..."
                                 onEditingFinished: studio.updateReportMetaField("audience", text)
                             }
@@ -674,7 +674,7 @@ ApplicationWindow {
                                 ]
                                 textRole: "label"
                                 currentIndex: {
-                                    var t = String((studio.currentProject.report_meta && studio.currentProject.report_meta.tone) || "")
+                                    var t = String((studio.projectMeta.report_meta && studio.projectMeta.report_meta.tone) || "")
                                     var ids = ["Điều hành / Ngắn gọn", "Kỹ thuật chi tiết", "Đề xuất đầu tư", "Đào tạo / SOP"]
                                     var idx = ids.indexOf(t)
                                     return idx >= 0 ? idx : 0
@@ -725,7 +725,7 @@ ApplicationWindow {
                             spacing: 6
 
                             StudioButton {
-                                property var _srcTrPptx: studio.currentProject.source_pptx || ({})
+                                property var _srcTrPptx: studio.projectMeta.source_pptx || ({})
                                 property string _rawTrPptx: String(_srcTrPptx.original_filename || studio.modeValidation.pptx_name || "")
                                 property string _shortTrPptx: _rawTrPptx.length > 20 ? (_rawTrPptx.slice(0, 18) + "…") : _rawTrPptx
                                 text: studio.modeValidation.has_pptx ? _shortTrPptx : "Mở PPTX"
@@ -751,14 +751,14 @@ ApplicationWindow {
                                 ]
                                 textRole: "name"
                                 currentIndex: {
-                                    var s = String((studio.currentProject.report_meta && studio.currentProject.report_meta.translate_source_lang) || "auto")
+                                    var s = String((studio.projectMeta.report_meta && studio.projectMeta.report_meta.translate_source_lang) || "auto")
                                     var codes = ["auto", "vi", "en", "ja", "zh", "ko"]
                                     var idx = codes.indexOf(s)
                                     return idx >= 0 ? idx : 0
                                 }
                                 onActivated: function(idx) {
                                     var codes = ["auto", "vi", "en", "ja", "zh", "ko"]
-                                    var tgt = String((studio.currentProject.report_meta && studio.currentProject.report_meta.translate_target_lang) || "en")
+                                    var tgt = String((studio.projectMeta.report_meta && studio.projectMeta.report_meta.translate_target_lang) || "en")
                                     studio.setTranslateLanguages(codes[idx] || "auto", tgt)
                                 }
                             }
@@ -772,14 +772,14 @@ ApplicationWindow {
                                 textRole: "name"
                                 subtitleRole: "code"
                                 currentIndex: {
-                                    var tgt = String((studio.currentProject.report_meta && studio.currentProject.report_meta.translate_target_lang) || "en")
+                                    var tgt = String((studio.projectMeta.report_meta && studio.projectMeta.report_meta.translate_target_lang) || "en")
                                     for (var i = 0; i < studio.supportedLanguages.length; i++)
                                         if (studio.supportedLanguages[i].code === tgt) return i
                                     return 1
                                 }
                                 onActivated: function(idx) {
                                     if (idx >= 0 && idx < studio.supportedLanguages.length) {
-                                        var src = String((studio.currentProject.report_meta && studio.currentProject.report_meta.translate_source_lang) || "auto")
+                                        var src = String((studio.projectMeta.report_meta && studio.projectMeta.report_meta.translate_source_lang) || "auto")
                                         studio.setTranslateLanguages(src, studio.supportedLanguages[idx].code)
                                     }
                                 }
@@ -788,8 +788,8 @@ ApplicationWindow {
                             Item { Layout.fillWidth: true }
 
                             StudioButton {
-                                property int gCnt: studio.currentProject.glossary ? Object.keys(studio.currentProject.glossary).length : 0
-                                property int dCnt: studio.currentProject.do_not_translate ? studio.currentProject.do_not_translate.length : 0
+                                property int gCnt: studio.projectMeta.glossary ? Object.keys(studio.projectMeta.glossary).length : 0
+                                property int dCnt: studio.projectMeta.do_not_translate ? studio.projectMeta.do_not_translate.length : 0
                                 text: "Glossary (" + (gCnt + dCnt) + ")"
                                 iconName: "translate"
                                 variant: "secondary"

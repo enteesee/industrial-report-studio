@@ -125,6 +125,9 @@ CREATE TABLE IF NOT EXISTS glossaries (
 """
 
 
+_SCHEMA_READY: set[str] = set()
+
+
 class StudioDatabase:
     """Lớp truy cập SQLite chuẩn Python 3.11 (stdlib sqlite3, không thêm dependency ngoài)."""
 
@@ -135,11 +138,24 @@ class StudioDatabase:
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.path), timeout=10.0)
         conn.row_factory = sqlite3.Row
+        # WAL + synchronous=NORMAL: ghi autosave không fsync toàn bộ mỗi lần
+        # (chống đơ UI trên máy công ty/antivirus), vẫn an toàn dữ liệu local.
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+        except sqlite3.Error:
+            pass
         return conn
 
     def _init_schema(self) -> None:
+        # Schema chỉ cần tạo 1 lần/phiên cho mỗi file DB; trước đây mọi lần
+        # mở DB (autosave, glossary...) đều chạy lại toàn bộ DDL.
+        key = str(self.path)
+        if key in _SCHEMA_READY and self.path.exists():
+            return
         with self._connect() as conn:
             conn.executescript(_SCHEMA_SQL)
+        _SCHEMA_READY.add(key)
 
     def upsert_project(self, project: dict[str, Any]) -> None:
         pid = str(project.get("id") or "")

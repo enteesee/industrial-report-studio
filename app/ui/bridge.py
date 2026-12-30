@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import httpx
-from PySide6.QtCore import Property, QObject, Signal, Slot
+from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from PySide6.QtGui import QFontDatabase, QGuiApplication
 
 from app.ai_client import (
@@ -478,7 +478,19 @@ class StudioBridge(QObject):
             save_project(self._project["id"], {"slide_plan": demo})
 
         self._token_estimate: dict[str, Any] = {}
-        self._recompute_token_estimate()
+        self._app_glossary_cache: Optional[tuple[dict[str, str], list[str]]] = None
+        # Debounce autosave + ước tính token: chuyển menu/gõ prompt không còn
+        # ghi toàn bộ project (JSON+SQLite) và quét references đồng bộ trên
+        # UI thread mỗi thao tác — nguyên nhân chính của lag chuyển menu.
+        self._autosave_timer = QTimer(self)
+        self._autosave_timer.setSingleShot(True)
+        self._autosave_timer.setInterval(700)
+        self._autosave_timer.timeout.connect(self._autosave)
+        self._token_timer = QTimer(self)
+        self._token_timer.setSingleShot(True)
+        self._token_timer.setInterval(300)
+        self._token_timer.timeout.connect(lambda: self._recompute_token_estimate(immediate=True))
+        self._recompute_token_estimate(immediate=True)
 
     def _build_theme_preview_slides(self) -> list[dict[str, Any]]:
         """3 slide mẫu thật (KPI / Chart / Table) để xem trước trực tiếp theme trong Theme Studio."""
@@ -581,6 +593,9 @@ class StudioBridge(QObject):
             self.undoRedoChanged.emit()
 
     def _autosave(self) -> None:
+        timer = getattr(self, "_autosave_timer", None)
+        if timer is not None and timer.isActive():
+            timer.stop()
         try:
             save_project(
                 self._project["id"],
@@ -604,10 +619,54 @@ class StudioBridge(QObject):
                     "usage_history": self._project.get("usage_history") or [],
                 },
             )
-            self._projects_list = list_projects()
-            self.projectsChanged.emit()
+            self._sync_projects_list_entry()
         except Exception:
             pass
+
+    def _sync_projects_list_entry(self) -> None:
+        """Cập nhật metadata project hiện tại trong danh sách tại chỗ, thay vì
+        list_projects() parse lại mọi file JSON sau mỗi autosave. Chỉ emit
+        projectsChanged khi thông tin hiển thị thật sự đổi (tránh reset
+        model dropdown QML mỗi lần lưu)."""
+        pid = str(self._project.get("id") or "")
+        plan = self._project.get("slide_plan")
+        entry = {
+            "id": pid,
+            "name": self._project.get("name", "Không tên"),
+            "mode": self._project.get("mode", "create_from_text"),
+            "template_id": self._project.get("template_id", "production"),
+            "optimization_mode": self._project.get("optimization_mode", "balanced"),
+            "slides_count": len(plan.get("slides", [])) if isinstance(plan, dict) and isinstance(plan.get("slides"), list) else 0,
+            "references_count": len(self._project.get("references") or []),
+            "snapshots_count": len(self._project.get("snapshots") or []),
+            "created_at": self._project.get("created_at", ""),
+            "updated_at": self._project.get("updated_at", ""),
+        }
+        for i, old in enumerate(self._projects_list):
+            if str(old.get("id")) == pid:
+                visible_keys = ("name", "mode", "template_id", "optimization_mode",
+                                "slides_count", "references_count", "snapshots_count")
+                changed = any(old.get(k) != entry.get(k) for k in visible_keys)
+                merged = dict(old); merged.update(entry)
+                self._projects_list[i] = merged
+                if changed:
+                    self.projectsChanged.emit()
+                return
+        self._projects_list.insert(0, entry)
+        self.projectsChanged.emit()
+
+    def _schedule_autosave(self) -> None:
+        timer = getattr(self, "_autosave_timer", None)
+        if timer is not None:
+            timer.start()
+        else:
+            self._autosave()
+
+    def _flush_autosave(self) -> None:
+        timer = getattr(self, "_autosave_timer", None)
+        if timer is not None and timer.isActive():
+            timer.stop()
+            self._autosave()
 
     def _guard_not_running(self, action: str = "thao tác này") -> bool:
         """Chặn đổi project/mode/sửa dữ liệu khi AI đang chạy để kết quả không đè dữ liệu khác."""
@@ -624,11 +683,21 @@ class StudioBridge(QObject):
     def prepareShutdown(self) -> None:
         """Đóng app giữa chừng: lưu ngay project + slide đang dựng dở, không mất dữ liệu."""
         try:
+            timer = getattr(self, "_autosave_timer", None)
+            if timer is not None:
+                timer.stop()
             self._autosave()
         except Exception:
             pass
 
-    def _recompute_token_estimate(self) -> None:
+    def _recompute_token_estimate(self, immediate: bool = False) -> None:
+        # Ước tính token quét toàn bộ references (~200ms với file lớn):
+        # debounce 300ms để chuyển menu/gõ chữ không đơ UI thread.
+        if not immediate:
+            timer = getattr(self, "_token_timer", None)
+            if timer is not None:
+                timer.start()
+                return
         meta = self._project.get("report_meta") or {}
         settings = self._project.get("report_settings") or {}
         refs = self._project.get("references") or []
@@ -764,6 +833,22 @@ class StudioBridge(QObject):
     @Property("QVariantMap", notify=currentProjectChanged)
     def currentProject(self) -> dict[str, Any]:
         return dict(self._project)
+
+    @Property("QVariantMap", notify=currentProjectChanged)
+    def projectMeta(self) -> dict[str, Any]:
+        """Bản nhẹ cho QML: chỉ report_meta/source_pptx/glossary. Trước đây
+        QML đọc studio.currentProject.* ở ~25 binding, mỗi lần currentProjectChanged
+        lại chuyển đổi QVariant toàn bộ project (references chứa text trích
+        xuất + slide_plan + snapshots, vài MB) — binding storm gây lag."""
+        return {
+            "id": self._project.get("id", ""),
+            "name": self._project.get("name", ""),
+            "mode": self._project.get("mode", ""),
+            "report_meta": self._project.get("report_meta") or {},
+            "source_pptx": self._project.get("source_pptx") or {},
+            "glossary": self._project.get("glossary") or {},
+            "do_not_translate": self._project.get("do_not_translate") or [],
+        }
 
     @Property(str, notify=currentProjectChanged)
     def currentProjectId(self) -> str:
@@ -1109,7 +1194,13 @@ class StudioBridge(QObject):
 
     @Property("QVariantList", notify=referencesChanged)
     def referencesList(self) -> list[dict[str, Any]]:
-        return list(self._project.get("references") or [])
+        # Chỉ metadata cho QML: bỏ content/text/tables nặng (text trích xuất
+        # có thể hàng trăm KB/file) khỏi chuyển đổi QVariant mỗi binding.
+        heavy = {"content", "text", "extracted_text", "tables", "preview", "data", "base64"}
+        return [
+            {k: v for k, v in r.items() if k not in heavy} if isinstance(r, dict) else r
+            for r in (self._project.get("references") or [])
+        ]
 
     @Property(str, notify=referencesChanged)
     def freeText(self) -> str:
@@ -1135,7 +1226,7 @@ class StudioBridge(QObject):
     def glossaryText(self) -> str:
         merged: dict[str, Any] = {}
         try:
-            app_g, _ = load_app_glossary()
+            app_g, _ = self._load_app_glossary_cached()
             merged.update(app_g or {})
         except Exception:
             pass
@@ -1146,12 +1237,19 @@ class StudioBridge(QObject):
     def doNotTranslateText(self) -> str:
         items: list[str] = []
         try:
-            _, app_dnt = load_app_glossary()
+            _, app_dnt = self._load_app_glossary_cached()
             items.extend(app_dnt or [])
         except Exception:
             pass
         items.extend(self._project.get("do_not_translate") or [])
         return "\n".join(dict.fromkeys(str(x) for x in items if str(x).strip()))
+
+    def _load_app_glossary_cached(self) -> tuple[dict[str, str], list[str]]:
+        # load_app_glossary mở SQLite mỗi lần; glossaryText/doNotTranslateText
+        # là binding QML nên cache, chỉ nạp lại sau khi lưu glossary.
+        if self._app_glossary_cache is None:
+            self._app_glossary_cache = load_app_glossary()
+        return self._app_glossary_cache
 
     @Property(bool, notify=runStateChanged)
     def isRunning(self) -> bool:
@@ -1952,7 +2050,7 @@ class StudioBridge(QObject):
 
     @Slot(bool)
     def saveCurrentProject(self, silent: bool = False) -> None:
-        self._autosave()
+        self._autosave()  # _autosave tự hủy hẹn giờ debounce đang chờ
         if not silent:
             self._set_status(f"Đã lưu project '{self._project.get('name')}' (Ctrl+S).")
             self.toastEmitted.emit("ok", "Đã lưu project thành công.")
@@ -2021,9 +2119,11 @@ class StudioBridge(QObject):
     def setReportMode(self, mode: str) -> None:
         if self._guard_not_running("đổi chế độ"):
             return
-        if mode in ("create_from_text", "create_from_files", "edit_pptx", "translate_pptx"):
+        # MODE_SPECS là nguồn sự thật duy nhất: thiếu create_video ở đây từng
+        # khiến bấm menu "Video 3D 30s" không mở được gì (nuốt im lặng).
+        if mode in MODE_SPECS and mode != self.reportMode:
             self._project["mode"] = mode
-            self._autosave()
+            self._schedule_autosave()
             self.currentProjectChanged.emit()
 
     @Slot(str)
@@ -2060,7 +2160,7 @@ class StudioBridge(QObject):
         if self.reportMode == "edit_pptx":
             meta["edit_instructions"] = prompt_text or ""
         self._project["report_meta"] = meta
-        self._autosave()
+        self._schedule_autosave()
         self.currentProjectChanged.emit()
         self._recompute_token_estimate()
 
@@ -2217,7 +2317,7 @@ class StudioBridge(QObject):
         if self._guard_not_running("đổi mẫu"):
             return
         self._project["template_id"] = template_id
-        self._autosave()
+        self._schedule_autosave()
         self.currentProjectChanged.emit()
 
     @Slot(str, str)
@@ -2238,7 +2338,7 @@ class StudioBridge(QObject):
         else:
             meta[key] = value
         self._project["report_meta"] = meta
-        self._autosave()
+        self._schedule_autosave()
         self.currentProjectChanged.emit()
         self._recompute_token_estimate()
 
@@ -2489,7 +2589,7 @@ class StudioBridge(QObject):
         if 0 <= index < len(refs):
             refs[index]["enabled"] = not bool(refs[index].get("enabled", True))
             self._project["references"] = refs
-            self._autosave()
+            self._schedule_autosave()
             self.referencesChanged.emit()
             self.currentProjectChanged.emit()
             self._recompute_token_estimate()
@@ -2500,7 +2600,7 @@ class StudioBridge(QObject):
         if 0 <= index < len(refs):
             refs[index]["priority"] = max(1, min(3, int(priority)))
             self._project["references"] = refs
-            self._autosave()
+            self._schedule_autosave()
             self.referencesChanged.emit()
             self._recompute_token_estimate()
 
@@ -2511,7 +2611,7 @@ class StudioBridge(QObject):
             refs[index]["role"] = role
             refs[index]["role_label"] = SOURCE_ROLES[role]
             self._project["references"] = refs
-            self._autosave()
+            self._schedule_autosave()
             self.referencesChanged.emit()
             self.currentProjectChanged.emit()
             self._recompute_token_estimate()
@@ -3067,6 +3167,7 @@ class StudioBridge(QObject):
         self._autosave()
         if save_global:
             save_app_glossary(glossary, dnt)
+            self._app_glossary_cache = None
         self.currentProjectChanged.emit()
         self._set_status(f"Đã lưu Glossary ({len(glossary)} thuật ngữ, {len(dnt)} cụm không dịch).")
         self.toastEmitted.emit("ok", "Đã lưu Glossary & danh sách không dịch.")

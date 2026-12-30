@@ -16,7 +16,7 @@ from app.settings import ReportSettings
 from app.storage_db import StudioDatabase
 from app.templates import DEFAULT_THEME_ID, resolve_theme
 
-VALID_MODES = ("create", "create_from_text", "create_from_files", "edit_pptx", "translate_pptx")
+VALID_MODES = ("create", "create_from_text", "create_from_files", "edit_pptx", "translate_pptx", "create_video")
 
 
 def _utc_now_iso() -> str:
@@ -47,7 +47,7 @@ def _project_file(project_id: str, projects_dir: Optional[Path] = None) -> Path:
 
 def _write_atomic_json(path: Path, payload: dict[str, Any]) -> None:
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     tmp.replace(path)
 
 
@@ -137,10 +137,26 @@ def default_project_payload(
     }
 
 
+_LIST_PROJECTS_CACHE: dict[str, tuple[int, int, dict[str, Any]]] = {}
+
+
 def list_projects(projects_dir: Optional[Path] = None) -> list[dict[str, Any]]:
+    """Liệt kê project: cache metadata theo (mtime, size) — không parse lại
+    toàn bộ JSON (references/slide_plan nặng) mỗi lần autosave/chuyển menu."""
     base = projects_dir or get_projects_dir()
     items: list[dict[str, Any]] = []
+    seen: set[str] = set()
     for file_path in base.glob("*.json"):
+        cache_key = str(file_path)
+        seen.add(cache_key)
+        try:
+            stat = file_path.stat()
+        except OSError:
+            continue
+        cached = _LIST_PROJECTS_CACHE.get(cache_key)
+        if cached is not None and cached[0] == stat.st_mtime_ns and cached[1] == stat.st_size:
+            items.append(dict(cached[2]))
+            continue
         try:
             data = json.loads(file_path.read_text(encoding="utf-8"))
             if not isinstance(data, dict) or not data.get("id"):
@@ -154,8 +170,7 @@ def list_projects(projects_dir: Optional[Path] = None) -> list[dict[str, Any]]:
             refs = data.get("references")
             refs_count = len(refs) if isinstance(refs, list) else 0
             snaps = data.get("snapshots")
-            items.append(
-                {
+            entry = {
                     "id": data["id"],
                     "name": data.get("name", "Không tên"),
                     "mode": data.get("mode", "create_from_text"),
@@ -167,9 +182,12 @@ def list_projects(projects_dir: Optional[Path] = None) -> list[dict[str, Any]]:
                     "created_at": data.get("created_at", ""),
                     "updated_at": data.get("updated_at", ""),
                 }
-            )
+            _LIST_PROJECTS_CACHE[cache_key] = (stat.st_mtime_ns, stat.st_size, dict(entry))
+            items.append(entry)
         except (OSError, json.JSONDecodeError):
             continue
+    for stale in [k for k in _LIST_PROJECTS_CACHE if k.startswith(str(base)) and k not in seen]:
+        _LIST_PROJECTS_CACHE.pop(stale, None)
     items.sort(key=lambda x: str(x.get("updated_at", "")), reverse=True)
     return items
 

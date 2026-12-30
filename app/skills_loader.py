@@ -374,14 +374,26 @@ class SkillInfo:
         return data
 
 
+_SKILL_PARSE_CACHE: dict[str, tuple[int, int, str, dict[str, Any]]] = {}
+
+
 def _build_skill_info(
     md_file: Path,
     *,
     source: str,
     state: dict[str, dict[str, Any]],
 ) -> SkillInfo:
-    raw = md_file.read_text(encoding="utf-8", errors="replace")
-    parsed = parse_agent_skill_markdown(raw, fallback_filename=md_file.name)
+    # Cache parse theo (mtime, size): skillsList trong QML được đọc lại mỗi
+    # lần binding cập nhật, không đọc+parse lại toàn bộ .md từ đĩa mỗi lần.
+    cache_key = str(md_file)
+    stat = md_file.stat()
+    cached = _SKILL_PARSE_CACHE.get(cache_key)
+    if cached is not None and cached[0] == stat.st_mtime_ns and cached[1] == stat.st_size:
+        raw, parsed = cached[2], cached[3]
+    else:
+        raw = md_file.read_text(encoding="utf-8", errors="replace")
+        parsed = parse_agent_skill_markdown(raw, fallback_filename=md_file.name)
+        _SKILL_PARSE_CACHE[cache_key] = (stat.st_mtime_ns, stat.st_size, raw, parsed)
     sid = f"user_{md_file.stem}" if source == "user" else md_file.stem
     st = state.get(sid) or {}
 

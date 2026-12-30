@@ -2196,8 +2196,8 @@ Dialog {
                 }
                 RowLayout {
                     Layout.fillWidth: true; spacing: 6
-                    StudioTextField { id: srcLangIn; Layout.fillWidth: true; implicitHeight: 30; monospace: true; fontSize: 11; text: (studio.currentProject.report_meta && studio.currentProject.report_meta.translate_source_lang) || "auto"; placeholderText: "Nguồn (auto)" }
-                    StudioTextField { id: tgtLangIn; Layout.fillWidth: true; implicitHeight: 30; monospace: true; fontSize: 11; text: (studio.currentProject.report_meta && studio.currentProject.report_meta.translate_target_lang) || "en"; placeholderText: "Đích (en)" }
+                    StudioTextField { id: srcLangIn; Layout.fillWidth: true; implicitHeight: 30; monospace: true; fontSize: 11; text: (studio.projectMeta.report_meta && studio.projectMeta.report_meta.translate_source_lang) || "auto"; placeholderText: "Nguồn (auto)" }
+                    StudioTextField { id: tgtLangIn; Layout.fillWidth: true; implicitHeight: 30; monospace: true; fontSize: 11; text: (studio.projectMeta.report_meta && studio.projectMeta.report_meta.translate_target_lang) || "en"; placeholderText: "Đích (en)" }
                     StudioButton { text: "Áp mã"; variant: "secondary"; implicitHeight: 30; fontSize: 11; onClicked: studio.setTranslateLanguages(srcLangIn.text, tgtLangIn.text) }
                 }
 
