@@ -12,6 +12,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 
+from app.evidence_guard import apply_evidence_guard, image_sources, merge_reports, source_block_for_prompt
+from app.skill_pack import compose_system_prompt
 from app.brief import brief_block, extract_brief, repair_deck_brief, verify_deck_brief
 from app.ai_client import AIClientError, OpenAICompatibleClient, _is_transient_ai_error
 from app.ai_log import log_ai_event, normalize_feature_key
@@ -620,6 +622,7 @@ def normalize_slide(slide: dict[str, Any], index: int = 0) -> dict[str, Any]:
         "code_block": code_block_norm,
         "risks": risks,
         "image_path": str(slide.get("image_path") or "").strip(),
+        "image_ref": str(slide.get("image_ref") or "").strip(),
         "image_caption": str(slide.get("image_caption") or "").strip(),
         "caption_title": str(slide.get("caption_title") or "").strip(),
         "citations": slide.get("citations") if isinstance(slide.get("citations"), list) else [],
@@ -817,6 +820,14 @@ def normalize_slide(slide: dict[str, Any], index: int = 0) -> dict[str, Any]:
             if not isinstance(vb, dict):
                 continue
             raw_kind = str(vb.get("kind") or "TP").strip().upper()
+            if vb.get("space") == "image":  # box thật từ tệp detection: không kẹp/dịch vị trí
+                vb_norm.append({
+                    **{k: max(0.0, min(100.0, _normalize_float(vb.get(k, 0)))) for k in ("x", "y", "w", "h")},
+                    "label": str(vb.get("label") or "").strip()[:32],
+                    "kind": raw_kind if raw_kind in ("TP", "FP", "FN", "GT", "BOX") else "BOX",
+                    "space": "image",
+                })
+                continue
             vb_norm.append({
                 "x": max(4.0, min(85.0, _normalize_float(vb.get("x", 20)))),
                 "y": max(8.0, min(82.0, _normalize_float(vb.get("y", 22)))),
@@ -1921,6 +1932,7 @@ async def run_pipeline(
                 f"{few_shot_block(detect_domain(brief.get('topic','') + ' ' + combined_user_prompt)) if model_profile.few_shot else ''}\n\n"
                 f"=== DÀN Ý TỪ PLANNER ===\n{outputs.get('planner', '')}\n\n"
                 f"=== PHÂN TÍCH TỪ ANALYST ===\n{outputs.get('analyst', '')}\n\n"
+                f"{source_block_for_prompt(prepared_reference_text and source_block)}\n\n"
                 "HEADLINE-FIRST: viết tiêu đề-kết luận từng slide trước, rồi mới bằng chứng. Hãy soạn nội dung từng slide theo đúng BRIEF TỐI CAO và dàn ý — không ép mạch chung. Phân biệt fact/observation/insight/hypothesis/recommendation; số liệu trích [Fxx] nếu có danh sách dữ kiện. "
                 "Mỗi slide ghi rõ: câu hỏi riêng | kết luận riêng (danh từ/số cụ thể từ dữ kiện) | bằng chứng | "
                 "hình chính giải thích kết luận | hệ quả/quyết định. Cấm chữ mẫu chung chung không gắn dữ kiện. "
@@ -1943,6 +1955,14 @@ async def run_pipeline(
                 if outputs.get("writer")
                 else f"=== DÀN Ý ===\n{outputs.get('planner', '')}\n\n=== NGUỒN DỮ LIỆU ===\n{source_block}"
             )
+            evidence_block = source_block_for_prompt(prepared_reference_text and source_block)
+            image_names = list(image_sources(references))
+            if image_names:
+                evidence_block += (
+                    "\n=== ẢNH CÓ SẴN (slide image-caption ghi `image_ref` đúng tên tệp; "
+                    "KHÔNG tự viết vision_boxes) ===\n" + "\n".join(f"- {n}" for n in image_names[:20])
+                )
+            draft_source = f"{draft_source}\n\n{evidence_block}"
             skill_routing_note = build_slide_type_skill_guidance(
                 skill_assignments,
                 skills_dir=skills_dir,
@@ -1996,12 +2016,16 @@ async def run_pipeline(
                 f"=== KHO TÀI LIỆU THAM CHIẾU GỐC ===\n{source_block}\n"
                 f"{code_issues_note}\n\n"
                 f"=== SLIDE PLAN JSON TỪ DESIGNER ===\n{json.dumps(plan_for_qa, ensure_ascii=False)}\n\n"
-                "Hãy kiểm định chất lượng và trả về DUY NHẤT JSON gồm `passed`, `score`, `summary`, `issues`, `checklist`, `revised_slide_plan`."
+                "Hãy kiểm định chất lượng và trả về DUY NHẤT JSON gồm `passed`, `score`, `summary`, `issues`, `checklist`."
             )
             response_format = {"type": "json_object"}
 
         # Kiểm soát ngân sách TRƯỚC khi gọi AI
-        full_prompt_text = skill.content + "\n" + user_prompt
+        system_prompt = compose_system_prompt(
+            step, skill.content,
+            outline=str(outputs.get("planner") or "") + "\n" + combined_user_prompt,
+        )
+        full_prompt_text = system_prompt + "\n" + user_prompt
         est_in = tracker.check_before_call(step, full_prompt_text, max_output_tokens=step_max_tokens)
 
         retry_notes: list[str] = []
@@ -2053,6 +2077,9 @@ async def run_pipeline(
                         prev_layouts=_live_state["prev_layouts"],
                         section_no=_live_state["section_no"] or 1,
                     )
+                    # Live view không được mở tệp cục bộ hay vẽ box do model tự đặt.
+                    slide_obj.pop("image_path", None)
+                    slide_obj.pop("vision_boxes", None)
                     _live_state["prev_layouts"].append(str(slide_obj.get("layout") or ""))
                     blocks = changed_blocks(_live_state["prev"].get(idx), slide_obj)
                     _live_state["prev"][idx] = slide_obj
@@ -2105,7 +2132,7 @@ async def run_pipeline(
                     await _emit(emit_cb, "log", {"step": step, "message": f"Writer slide {_a}–{_b}/{target_slides_n} (chia nhỏ chống 504)."})
                     try:
                         _gres = await client.chat_completion(
-                            messages=[{"role": "system", "content": skill.content},
+                            messages=[{"role": "system", "content": system_prompt},
                                       {"role": "user", "content": user_prompt + f"\n\nCHỈ soạn slide {_a} đến {_b} trong tổng {target_slides_n} slide. Không soạn slide ngoài phạm vi này."}],
                             model=step_model, temperature=step_temp,
                             max_tokens=max(4096, step_max_tokens * (_b - _a + 1) // max(1, target_slides_n)),
@@ -2138,7 +2165,7 @@ async def run_pipeline(
             else:
                 res = await client.chat_completion(
                     messages=[
-                        {"role": "system", "content": skill.content},
+                        {"role": "system", "content": system_prompt},
                         {"role": "user", "content": user_prompt},
                     ],
                     model=step_model,
@@ -2488,7 +2515,15 @@ async def run_pipeline(
             )
 
         elif step == "qa":
-            parsed_qa = extract_json_object(res.content, step="qa")
+            try:
+                parsed_qa = extract_json_object(res.content, step="qa")
+            except PipelineParseError:
+                await _emit(emit_cb, "log", {"step": "qa", "message": "AI QA trả về không đúng JSON — giữ deck và dùng kết quả QC bằng code."})
+                parsed_qa = {
+                    "passed": bool(code_qc_report and code_qc_report["passed"]),
+                    "score": code_qc_report["score"] if code_qc_report else 0,
+                    "summary": "AI QA không trả JSON hợp lệ; chỉ dùng QC bằng code.",
+                }
             before_plan = copy.deepcopy(slide_plan)
             revised = parsed_qa.get("revised_slide_plan")
             if isinstance(revised, dict) and isinstance(revised.get("slides"), list) and revised["slides"]:
@@ -2730,6 +2765,12 @@ async def run_pipeline(
         outputs["slide_plan"] = slide_plan
 
     if isinstance(slide_plan, dict) and slide_plan.get("slides"):
+        evidence_issues = apply_evidence_guard(
+            slide_plan, references=references, mode=mode,
+            user_texts=[title, objective, audience, free_text, combined_user_prompt, edit_instructions],
+            trusted_plan=existing_slide_plan if is_edit_mode else None,
+        )
+        outputs["slide_plan"] = slide_plan
         repair_actions = repair_deck_brief(slide_plan, brief)
         brief_check = verify_deck_brief(slide_plan, brief)
         brief_check["repair_actions"] = repair_actions
@@ -2748,6 +2789,9 @@ async def run_pipeline(
         await _emit(emit_cb, "log", {"step": "brief_check",
                     "message": f"Đối chiếu brief {brief_check['score']}/100"
                                + ("" if brief_check["passed"] else " — thiếu: " + "; ".join(brief_check["missing"][:4]))})
+        qa_report = merge_reports(qa_report, code_qc_report, evidence_issues)
+        for item in evidence_issues:
+            await _emit(emit_cb, "log", {"step": "evidence_guard", "message": item["message"]})
     final_slides = (slide_plan.get("slides") or []) if isinstance(slide_plan, dict) else []
     if not final_slides:
         raise PipelineParseError(

@@ -62,6 +62,44 @@ LAYOUT_CATALOG: list[dict[str, str]] = [
 VALID_RAG = ("green", "amber", "red")
 
 THEME_PRESETS: dict[str, dict[str, Any]] = {
+    "vision-lab": {
+        "id": "vision-lab",
+        "name": "Vision Lab",
+        "category": "Sáng · Kỹ thuật",
+        "best_for": "Báo cáo AI Vision, nghiệm thu mô hình, phân tích ảnh lỗi, đo kiểm",
+        "tagline": "Giấy trắng lạnh, mực than, một màu xanh petrol; xanh lá/đỏ/hổ phách chỉ dành cho kết quả kiểm tra",
+        "is_light": True,
+        "design_language": "swiss",
+        "quiet": True,  # không nhãn viết hoa trang trí, không huy hiệu, không icon mặc định
+        "bg_color": "#FBFCFC",
+        "bg_gradient_end": "#FBFCFC",
+        "surface_color": "#FFFFFF",
+        "surface_alt_color": "#EEF1F2",
+        "surface_alpha": 1.0,
+        "border_color": "#D5DADD",
+        "text_color": "#161B1F",
+        "muted_color": "#4E5A62",
+        "accent_color": "#0B5C6B",
+        "accent_secondary": "#5B6B75",
+        "chart_palette": ["#0B5C6B", "#9AA8B0", "#3F4C54", "#6FA3AD", "#C5CDD2"],
+        "font_family": "Calibri",
+        "title_font_family": "Segoe UI",
+        "mono_font": "Consolas",
+        "base_font_size": 13,
+        "title_font_size": 22,
+        "corner_radius": 0,
+        "type_scale": {"hero": 40, "section_num": 52, "title": 22, "subtitle": 13,
+                       "body": 12.5, "caption": 9.5, "mono": 10},
+        "spacing": {"margin": 0.55, "gutter": 0.20, "section_gap": 0.18, "card_pad": 0.14},
+        "cover_style": "swiss_poster_grid",
+        "section_style": "swiss_oversized_index",
+        "kpi_style": "swiss_grid_cells",
+        "chart_style": "swiss_bars",
+        "table_style_variant": "swiss_bold_header",
+        "process_style": "swiss_chevron_blocks",
+        "conclusion_style": "swiss_decision_grid",
+        "motif": "swiss_blocks",
+    },
     "editorial-executive": {
         "id": "editorial-executive",
         "name": "Editorial Điều Hành",
@@ -348,7 +386,7 @@ _THEME_ALIASES = {
     "precision-teal": "modern-glass",
 }
 
-DEFAULT_THEME_ID = "editorial-executive"
+DEFAULT_THEME_ID = "vision-lab"
 
 
 def list_themes() -> list[dict[str, Any]]:

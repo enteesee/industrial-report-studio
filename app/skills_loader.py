@@ -507,6 +507,9 @@ def get_skill_for_step(
     if isinstance(skill_assignments, dict):
         assigned_id = str(skill_assignments.get(step_low) or "").strip()
 
+    # Gán đúng bằng mặc định nghĩa là "tự động": không được che mất skill người dùng thêm vào cùng bước.
+    if assigned_id == DEFAULT_SKILL_ASSIGNMENTS.get(step_low):
+        assigned_id = ""
     if assigned_id and assigned_id != "auto" and assigned_id in by_id:
         chosen = by_id[assigned_id]
         # Với bước xuất JSON bắt buộc (designer/qa), nếu người dùng chọn kỹ năng khác (vd 02-data-analysis),

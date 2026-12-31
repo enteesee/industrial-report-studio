@@ -2,7 +2,7 @@
 
 Ứng dụng desktop chạy cục bộ (**Python 3.11+ · PySide6 / Qt Quick QML**) để lập mới, sửa có phạm vi, dịch và áp phong cách báo cáo công nghiệp, kỹ thuật, AI Vision và phần mềm/mã nguồn bằng agent AI qua API OpenAI-compatible (định hướng mặc định cho **Qwen 3.8 Flash** — `qwen3.8-flash`).
 
-> **Hiện trạng mã nguồn (commit `225190c`)**: Kiến trúc **Template-first Scene Compiler** một nguồn dựng duy nhất (Live View QML ↔ PPTX native), **5 chế độ làm việc (thêm Video kỹ thuật 3D 30s)**, **6 theme hệ thiết kế**, **22 layout/archetype**, **31 loại sơ đồ ghép từ 23 AutoShape PowerPoint native**, **Live View realtime từng slide/khối**, **bộ 6 skill Qwen 3.8 Flash bản `2026.5`**, **xuất ZIP thuần RAM mặc định**, **chỉ dùng 8 font cơ bản Windows (không nhúng font)** và hỗ trợ đầy đủ **Gateway nội bộ / Proxy / Root CA**.
+> **Hiện trạng mã nguồn (commit `225190c`)**: Kiến trúc **Template-first Scene Compiler** một nguồn dựng duy nhất (Live View QML ↔ PPTX native), **5 chế độ làm việc (thêm Video kỹ thuật 3D 30s)**, **7 theme hệ thiết kế**, **22 layout/archetype**, **31 loại sơ đồ ghép từ 23 AutoShape PowerPoint native**, **Live View realtime từng slide/khối**, **bộ skill dạng module cho Qwen 3.8 Flash**, **xuất ZIP thuần RAM mặc định**, **chỉ dùng 8 font cơ bản Windows (không nhúng font)** và hỗ trợ đầy đủ **Gateway nội bộ / Proxy / Root CA**.
 >
 > **Lưu ý quan trọng về kiểm thử**: Xem mục [9. Giới hạn thực tế hiện tại](#9-giới-hạn-thực-tế-hiện-tại) — dự án **chưa được kiểm thử trực tiếp trên Qwen / Gateway nội bộ thật và chưa mở kiểm chứng trực tiếp trên Microsoft PowerPoint Windows**.
 
@@ -30,7 +30,7 @@
 | Hạng mục | Hiện trạng tại commit `225190c` |
 | --- | --- |
 | **4 Chế độ làm việc** | Sửa slide có sẵn (`edit_pptx`), Tạo từ kho file (`create_from_files`), Tạo từ mô tả (`create_from_text`), Dịch PPTX (`translate_pptx`) |
-| **Hệ thiết kế & Bố cục** | **6 theme** (Editorial · Data Journalism · Swiss · Blueprint · Glass · Duotone) + tạo Theme tùy chỉnh từ PPTX/ảnh + **22 layout** |
+| **Hệ thiết kế & Bố cục** | **7 theme** (Vision Lab · Editorial · Data Journalism · Swiss · Blueprint · Glass · Duotone) + tạo Theme tùy chỉnh từ PPTX/ảnh + **22 layout** |
 | **Đồ họa PowerPoint native** | **31 loại `graphic_spec.kind`** dựng từ **23 AutoShape PowerPoint native** + đường nối trực giao + **40 icon vector** (chỉnh sửa từng khối) |
 | **Live View realtime** | Stream từng chunk JSON → hiện bản nháp slide/khối ngay khi đang chạy; sửa trực tiếp từng khối (`Sửa khối` + bảng Lớp/Khối) |
 | **Lĩnh vực hỗ trợ ngang hàng** | Công nghiệp/vận hành/đo kiểm, bài báo kỹ thuật **AI Vision** (bounding box TP/FP/FN, bảng Ablation, SOTA), **Kiến trúc phần mềm & Mã nguồn** |
@@ -194,18 +194,25 @@ Thay vì để model yếu tự bịa tọa độ/SVG dễ vỡ hình, kiến tr
 
 ## 5. Hệ Skill định hướng Qwen 3.8 Flash & Bù model yếu
 
-Với model nhẹ/nhanh như **Qwen 3.8 Flash**, prompt mơ hồ dễ dẫn tới slide toàn bullet, bịa số, lặp khuôn hoặc phá bố cục. Commit `225190c` nâng cấp toàn diện cả **5 file skill hướng dẫn** lẫn **tầng kiểm soát bằng code Python 0 token**:
+Nguyên tắc: **model đề xuất nội dung, code quyết định cái gì được lên slide.** Prompt của mỗi bước được ghép bởi `app/skill_pack.py`:
 
-### Bộ 5 Skill `.md` phiên bản `2026.5` (chuẩn Agent Skills + Progressive Disclosure)
-Mỗi skill (~151–156 dòng) được viết theo cấu trúc **trình biên dịch từng bước**: *Luật cấm tuyệt đối → Quy trình đánh số → Cây quyết định đa lĩnh vực → Ngân sách ký tự cứng → Khung JSON copy-paste + ví dụ XẤU/TỐT → Cổng tự kiểm*. Ứng dụng chỉ nạp metadata để chọn, chỉ nạp thân skill của bước đang chạy, cho phép nhân bản/tùy biến lưu ngoài repo và **tuyệt đối không thực thi mã/script trong skill**.
+```
+skills/core/rules.md        luật lõi, mọi bước đều nạp
+skills/0N-*.md              skill ngắn của đúng bước đang chạy (planner/analyst/writer/designer/qa)
+skills/domains/<tên>.md     nạp khi dàn ý chạm lĩnh vực (hiện có: ai-vision)
+skills/cards/<layout>.md    chỉ Designer, chỉ các layout có trong dàn ý
+```
 
-| File Skill | Bước | Vai trò định hướng Qwen 3.8 Flash |
-| --- | :---: | --- |
-| [`skills/01-ppt-master-workflow.md`](skills/01-ppt-master-workflow.md) | `planner` | Khóa Hợp đồng Brief, chọn 1 trong 5 mạch kể đa lĩnh vực (AI Vision / Code / Đo kiểm-Quang học / RCA-Vận hành / Điều hành — loại bỏ thiên lệch ví dụ OEE mặc định), viết Ghost Deck Action Title ≤ 75 ký tự, ánh xạ 22 layout & 31 `graphic_spec.kind`. |
-| [`skills/02-data-analysis.md`](skills/02-data-analysis.md) | `analyst` | Trích kho dữ kiện nguyên tử `[F01..F24]`, tách `FACT / ESTIMATE / FORECAST / ASSUMPTION`, cấm nhầm `%` vs `đ%`, giữ nguyên đơn vị/cỡ mẫu `n`/phần cứng/ngưỡng đo. |
-| [`skills/03-industrial-report-writing.md`](skills/03-industrial-report-writing.md) | `writer` | Biên tập theo Pyramid Principle (Headline-First 3 tầng), ép trần ký tự từng slot, cấm từ sáo rỗng, tách Speaker Notes khỏi văn bản trên slide. |
-| [`skills/04-presentation-design.md`](skills/04-presentation-design.md) | `designer` | Biên dịch Slide IR v2.0 JSON thuần (cấm markdown thừa, cấm freeform tọa độ/màu/font), dùng **cầu nối sáng tạo `visual_intent`** 8 chiều (`focal`, `rhythm`, `contrast`, `hero_visual`, `block_relation`, `density`, `emphasis`, `mood`). |
-| [`skills/05-qc-review.md`](skills/05-qc-review.md) | `qa` | Soi 4 cổng (Brief tối cao, Truy ngược dữ liệu, Cổng thẩm mỹ & Live View ↔ PPTX, Bảng sửa triệu chứng→hành động), chấm Rubric 100 điểm (5×20) và chỉ sửa tối thiểu slide fail. |
+Thêm layout hoặc lĩnh vực: thêm một tệp `.md` (lĩnh vực mới cần thêm từ khóa trong `_DOMAIN_HINTS`). Skill của người dùng vẫn được ghép vào đúng bước khi ô gán để mặc định. Không đưa số liệu mẫu cụ thể vào skill.
+
+### Cổng bằng chứng (`app/evidence_guard.py`)
+
+- Writer và Designer nhận khối dữ kiện nguồn (trước đây không nhận).
+- Số không truy được về nguồn/yêu cầu bị thay bằng `[?]`; biểu đồ chứa số lạ bị gỡ; chế độ chỉ có ý tưởng thì gắn `[GIẢ ĐỊNH]`.
+- Ảnh chỉ lấy từ tệp người dùng nạp. Bounding box chỉ lấy từ tệp detection CSV/JSON với cột `image,x,y,w,h` (pixel), tùy chọn `label,kind,score`; `kind` là `TP|FP|FN|GT`.
+- AI QA không thể xóa phát hiện của QC bằng code; AI QA trả JSON hỏng không làm mất deck.
+
+Theme mặc định là **Vision Lab**; 6 theme cũ giữ nguyên.
 
 ### Tầng bù model yếu bằng code Python (0 token)
 1. **Brief tối cao (`app/brief.py`)**: Trích chủ đề, đối tượng, số slide, ngôn ngữ, dạng trực quan yêu cầu (`biểu đồ`, `sơ đồ`, `bảng ablation`, `code`, `bounding box`...), cụm bắt buộc trong ngoặc kép và cụm cấm kỵ → đặt đầu mọi bước, kiểm tra cuối deck (`verify_deck_brief`) và tự gỡ cụm cấm/điều chỉnh nhịp lặp (`repair_deck_brief`).

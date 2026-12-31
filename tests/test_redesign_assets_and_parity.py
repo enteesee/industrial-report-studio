@@ -96,7 +96,7 @@ def test_bundled_lucide_svg_icons_and_isc_license() -> None:
 
 def test_six_themes_wcag_contrast_chart_palettes_and_bundled_fonts() -> None:
     """Kiểm định cả 6 theme: tương phản WCAG >= 4.5:1 (cả text, muted, accent), chart_palette phân biệt, mặc định Inter + JetBrains Mono."""
-    assert len(THEME_PRESETS) == 6
+    assert len(THEME_PRESETS) == 7
     for tid, theme in THEME_PRESETS.items():
         bg_ratio = contrast_ratio(theme["text_color"], theme["bg_color"])
         surf_ratio = contrast_ratio(theme["text_color"], theme["surface_color"])
@@ -187,13 +187,13 @@ def test_ui_palettes_wcag_aa_contrast_all_states_light_and_dark() -> None:
 
 
 def test_five_redesigned_skills_depth_structure_and_zero_warnings() -> None:
-    """5 skill viết lại sâu (≥150 dòng/skill), hợp lệ YAML frontmatter, 0 lỗi, 0 cảnh báo."""
+    """5 skill ngắn cho model yếu (≤90 dòng), hợp lệ YAML frontmatter, 0 lỗi, 0 cảnh báo."""
     skill_files = sorted(SKILLS_DIR.glob("0[1-5]-*.md"))
     assert len(skill_files) == 5
     for p in skill_files:
         raw = p.read_text(encoding="utf-8")
         line_count = len(raw.splitlines())
-        assert 150 <= line_count <= 320, f"{p.name} có {line_count} dòng (ngoài dải mục tiêu 150-300)"
+        assert 30 <= line_count <= 90, f"{p.name} có {line_count} dòng (ngoài dải mục tiêu 30-90)"
         parsed = parse_agent_skill_markdown(raw, p.name)
         assert parsed["valid"] is True, f"{p.name} lỗi: {parsed['errors']}"
         assert parsed["has_frontmatter"] is True

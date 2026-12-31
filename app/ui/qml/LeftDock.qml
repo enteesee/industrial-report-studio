@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Cột trái gọn sạch: 4 Chế độ + Công cụ + Nguồn (hướng dẫn chuyển vào tooltip / nút ?)
+// Cột trái gọn sạch: 4 Chế độ + Nguồn (hướng dẫn chuyển vào tooltip / nút ?)
 Rectangle {
     id: dock
     objectName: "leftDock"
@@ -143,94 +143,6 @@ Rectangle {
                 }
             }
 
-            // Hai công cụ trực tiếp: Chat AI & Nhật ký AI (không chip API/LOG)
-            Text {
-                text: "CÔNG CỤ"
-                color: studio.palette.textMuted
-                font.family: studio.sansFont
-                font.pixelSize: 10
-                font.weight: Font.DemiBold
-                font.letterSpacing: 0.9
-                Layout.leftMargin: 6
-                Layout.topMargin: 6
-                Layout.bottomMargin: 2
-            }
-
-            Repeater {
-                model: [
-                    { id: "chat", label: "Chat AI", icon: "chat", objName: "leftChatAiBtn", tip: "Kiểm thử API & model trực tiếp (streaming)" },
-                    { id: "log", label: "Nhật ký AI", icon: "history", objName: "leftAiLogBtn", tip: "Theo dõi tiến trình & lịch sử gọi AI" }
-                ]
-                Rectangle {
-                    objectName: modelData.objName
-                    Layout.fillWidth: true
-                    height: 30
-                    radius: DesignTokens.rMd
-                    property bool active: dock.activeView === modelData.id
-                    property bool isLogRunning: modelData.id === "log" && studio.isAnyAiRunning
-                    color: active
-                           ? (toolMa.containsMouse ? studio.palette.selectedHoverBg : studio.palette.selectedBg)
-                           : (toolMa.pressed ? studio.palette.surfaceActive : (toolMa.containsMouse ? studio.palette.surfaceHover : "transparent"))
-                    border.width: active ? 1 : (isLogRunning ? 1 : 0)
-                    border.color: active ? studio.palette.selectedBorder : studio.palette.accentBorder
-
-                    Behavior on color { ColorAnimation { duration: DesignTokens.animFast } }
-
-                    Rectangle {
-                        visible: parent.active
-                        width: 3; height: 15; radius: 1.5
-                        anchors.left: parent.left; anchors.leftMargin: 3
-                        anchors.verticalCenter: parent.verticalCenter
-                        color: studio.palette.accent
-                    }
-
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 11; anchors.rightMargin: 8
-                        spacing: 8
-                        IconGlyph {
-                            name: modelData.icon
-                            width: 14; height: 14
-                            strokeColor: (parent.parent.active || parent.parent.isLogRunning) ? studio.palette.selectedAccent : studio.palette.textMuted
-                            strokeWidth: parent.parent.active ? 1.9 : 1.65
-                        }
-                        Text {
-                            Layout.fillWidth: true
-                            text: modelData.label
-                            color: parent.parent.active ? studio.palette.selectedText : studio.palette.textSecondary
-                            font.family: studio.sansFont
-                            font.pixelSize: 12
-                            font.weight: parent.parent.active ? Font.DemiBold : Font.Normal
-                            elide: Text.ElideRight
-                        }
-                        Rectangle {
-                            visible: parent.parent.isLogRunning
-                            width: 7; height: 7; radius: 3.5
-                            color: studio.palette.accent
-                        }
-                        Text {
-                            visible: modelData.id === "log" && !parent.parent.isLogRunning && studio.aiLogTotalCount > 0
-                            text: String(studio.aiLogTotalCount)
-                            color: parent.parent.active ? studio.palette.selectedAccent : studio.palette.textMuted
-                            font.family: studio.monoFont
-                            font.pixelSize: 10
-                            font.weight: Font.Medium
-                        }
-                    }
-
-                    MouseArea {
-                        id: toolMa
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: dock.requestViewChange(modelData.id)
-                    }
-
-                    ToolTip.visible: toolMa.containsMouse
-                    ToolTip.delay: 450
-                    ToolTip.text: modelData.tip
-                }
-            }
         }
 
         // Chỉ hiện cảnh báo gọn 1 dòng khi thiếu điều kiện bắt buộc (bỏ thẻ mô tả dài khi đã sẵn sàng)

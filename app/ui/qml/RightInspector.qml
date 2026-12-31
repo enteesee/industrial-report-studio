@@ -8,7 +8,7 @@ Rectangle {
     color: studio.palette.surface
 
     property bool showAdvanced: false
-    property bool showSkillSlots: true
+    property bool showSkillSlots: false
     property bool compactMode: false
     signal requestExport()
     signal requestOpenSettings(int sectionIndex)
@@ -341,13 +341,27 @@ Rectangle {
                                 Layout.fillWidth: true
                             }
                             StudioChip {
-                                property int sc: (studio.qaReport && studio.qaReport.score !== undefined) ? studio.qaReport.score : 96
-                                text: "QC " + sc
+                                property bool ran: Boolean(studio.qaReport && studio.qaReport.score !== undefined)
+                                property int sc: ran ? studio.qaReport.score : 0
+                                text: ran ? "QC " + sc : "Chưa QC"
                                 monospace: true
-                                tone: sc >= 85 ? "green" : (sc >= 70 ? "amber" : "red")
+                                tone: !ran ? "amber" : (sc >= 85 ? "green" : (sc >= 70 ? "amber" : "red"))
                                 implicitHeight: 19
-                                tooltipText: "Điểm kiểm định cục bộ: " + sc + "/100"
+                                tooltipText: ran ? "Điểm kiểm định: " + sc + "/100" : "Chưa chạy kiểm định"
                             }
+                        }
+
+                        Text {
+                            objectName: "evidenceSummary"
+                            property var found: ((studio.qaReport && studio.qaReport.issues) || []).filter(function(i) { return i.category === "evidence" })
+                            visible: found.length > 0
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            maximumLineCount: 4
+                            elide: Text.ElideRight
+                            color: studio.palette.ragAmber
+                            font.family: studio.sansFont; font.pixelSize: 11
+                            text: found.map(function(i) { return i.message }).join("\n")
                         }
 
                         RowLayout {

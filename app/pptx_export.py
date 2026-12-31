@@ -19,6 +19,7 @@ from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.oxml.xmlchemy import OxmlElement
 from pptx.util import Inches, Pt
 
+from app.evidence_guard import free_path
 from app.code_context import format_code_block_for_slide
 from app.graphics import compile_scene, render_scene_pptx
 from app.design_system import Grid12
@@ -3351,7 +3352,7 @@ def export_report_to_disk(
             manifest=manifest,
             qa_report_md=qa_report_md,
         )
-        zip_path = output_dir / f"{stem}.zip"
+        zip_path = free_path(output_dir / f"{stem}.zip")
         try:
             zip_path.write_bytes(zip_bytes)
         except OSError as exc:
@@ -3373,7 +3374,7 @@ def export_report_to_disk(
         source_pptx_bytes=source_pptx_bytes,
         settings=settings,
     )
-    pptx_path = output_dir / f"{stem}.pptx"
+    pptx_path = free_path(output_dir / f"{stem}.pptx")
     try:
         pptx_path.write_bytes(pptx_bytes)
     except OSError as exc:
@@ -3399,7 +3400,7 @@ def export_report_to_disk(
                 zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
             if qa_report_md is not None:
                 zf.writestr("qa_report.md", qa_report_md)
-        zip_path = output_dir / f"{stem}.zip"
+        zip_path = free_path(output_dir / f"{stem}.zip")
         zip_path.write_bytes(zip_buf.getvalue())
         written_files.append(str(zip_path))
         result["zip_path"] = str(zip_path)

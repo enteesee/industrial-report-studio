@@ -1329,7 +1329,7 @@ Item {
                                                 var dx = padL + stepW * lj + stepW * 0.5
                                                 var dy = topPad + plotH - (dv / maxV) * plotH
                                                 ctx.beginPath(); ctx.arc(dx, dy, 3.8, 0, Math.PI * 2); ctx.fillStyle = palette[ls % palette.length]; ctx.fill()
-                                                if (ls === 0) barLabels.push({ x: dx, y: dy - 8, txt: dv.toFixed(1) + unit, primary: true })
+                                                if (ls === 0) barLabels.push({ x: dx, y: dy - 8, txt: parseFloat(dv.toFixed(4)) + unit, primary: true })
                                             }
                                         }
                                     } else {
@@ -1344,7 +1344,7 @@ Item {
                                                 var barCol = palette[bs % palette.length]
                                                 if (bs === 0 && hasTarget && bv < Number(ch.target_value) - 5) barCol = root.themeIsLight ? "#B91C1C" : "#F87171"
                                                 ctx.fillStyle = barCol; ctx.fillRect(bx, by, barW, bh)
-                                                var lbl = (Math.abs(bv - Math.round(bv)) < 0.05 ? Math.round(bv).toString() : bv.toFixed(1)) + unit
+                                                var lbl = parseFloat(bv.toFixed(4)).toString() + unit
                                                 barLabels.push({ x: bx + barW / 2, y: by - 5, txt: lbl, primary: bs === 0 })
                                             }
                                         }
@@ -3257,6 +3257,7 @@ Item {
             property int sceneRevision: (slideData && slideData.scene_revision) ? slideData.scene_revision : 0
             onSceneChanged: requestPaint()
             onSceneRevisionChanged: requestPaint()
+            onImageLoaded: requestPaint()
             onWidthChanged: requestPaint()
             onHeightChanged: requestPaint()
             onPaint: {
@@ -3307,7 +3308,17 @@ Item {
                     ctx.fillStyle = fill; ctx.strokeStyle = line; ctx.lineWidth = lw
                     ctx.setLineDash(p.dash === "dash" ? [8 * sx, 6 * sx] : (p.dash === "dot" ? [2 * sx, 5 * sx] : []))
                     var x = p.x * sx, y = p.y * sy, w = p.w * sx, h = p.h * sy
-                    if (p.type === "rect") { if (p.fill) ctx.fillRect(x, y, w, h); if (p.line) ctx.strokeRect(x, y, w, h) }
+                    if (p.type === "image") {
+                        for (var im = 0; im < sceneImages.count; im++) {
+                            var item = sceneImages.itemAt(im)
+                            if (!item || item.scenePath !== String(p.path) || !isImageLoaded(item.source)) continue
+                            var k = Math.min(w / item.implicitWidth, h / item.implicitHeight)
+                            var dw = item.implicitWidth * k, dh = item.implicitHeight * k
+                            ctx.drawImage(item.source, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh)
+                            break
+                        }
+                    }
+                    else if (p.type === "rect") { if (p.fill) ctx.fillRect(x, y, w, h); if (p.line) ctx.strokeRect(x, y, w, h) }
                     else if (p.type === "round_rect") {
                         ctx.beginPath(); ctx.roundedRect(x, y, w, h, (p.radius || 14) * sx, (p.radius || 14) * sy)
                         if (p.fill) ctx.fill(); if (p.line) ctx.stroke()
@@ -3348,8 +3359,8 @@ Item {
                         }
                         function fmtN(v) {
                             var n = Number(v || 0)
-                            if (Math.abs(n - Math.round(n)) < 0.005) return String(Math.round(n))
-                            return n.toFixed(1)
+                            if (Math.abs(n - Math.round(n)) < 1e-9) return String(Math.round(n))
+                            return String(parseFloat(n.toFixed(4)))
                         }
                         var cfPx = Math.round((p.chart.font_size || 11) * ptPx * sx * 10) / 10
                         var cfFam = root.canvasFamily(p.chart.font || "Calibri")
@@ -3677,20 +3688,20 @@ Item {
         }
         // Ảnh thực tế trong scene (image primitive) — vẽ đúng khung scene khớp 1-1 PPTX!
         Repeater {
+            id: sceneImages
             model: {
                 var ps = (slideData && slideData.scene && slideData.scene.primitives) || []
                 var out = []
                 for (var i = 0; i < ps.length; i++) if (ps[i].type === "image" && ps[i].path) out.push(ps[i])
                 return out
             }
+            // Chỉ nạp ảnh; Canvas vẽ nó đúng thứ tự primitive để box/nhãn nằm TRÊN ảnh như PPTX.
             delegate: Image {
-                x: sceneOverlay.viewOffsetX() + modelData.x * sceneOverlay.viewScale()
-                y: sceneOverlay.viewOffsetY() + modelData.y * sceneOverlay.viewScale()
-                width: modelData.w * sceneOverlay.viewScale()
-                height: modelData.h * sceneOverlay.viewScale()
-                source: "file:///" + String(modelData.path).replace(/\\/g, "/").replace(/^\//, "")
-                fillMode: Image.PreserveAspectFit
-                z: 10
+                visible: false
+                property string scenePath: String(modelData.path)
+                source: "file:///" + scenePath.replace(/\\/g, "/").replace(/^\//, "")
+                onStatusChanged: if (status === Image.Ready) sceneCanvas.loadImage(source)
+                Component.onCompleted: if (status === Image.Ready) sceneCanvas.loadImage(source)
             }
         }
         Image {

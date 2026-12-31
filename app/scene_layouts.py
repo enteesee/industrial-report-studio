@@ -77,6 +77,8 @@ def _numbered_insights(prims: list, theme: dict, items: Any, x: float, y: float,
     if not clean:
         return
     row = h / len(clean)
+    if theme.get("quiet"):
+        row = min(row, 104.0)  # ghi chú xếp liền từ trên, không giãn đều theo chiều cao
     for i, item in enumerate(clean):
         cy = y + i * row
         _txt(prims, x, cy + 4, 38, 30, f"{i + 1:02d}", 13, bold=True, color="$accent", font="Consolas")
@@ -302,6 +304,9 @@ def _kpi(slide: dict, theme: dict) -> list[dict]:
             if kr.get("reason"):
                 _txt(prims, right_x + 340, ry + 86, right_w - 364, max(32.0, rh - 96), str(kr["reason"]), 12.5, color="$muted", line_spacing=1.18)
     else:
+        if theme.get("quiet"):
+            tall = any(k.get("reason") or k.get("sparkline") for k in kpis)
+            area_h = min(area_h, 380.0 if tall else 290.0)
         n = len(kpis)
         gap = 22.0
         cw = (W - gap * (n - 1)) / n
@@ -376,7 +381,7 @@ def _chart(slide: dict, theme: dict) -> list[dict]:
     _card(prims, theme, X, top_y, chart_w, ch_h, fill="$surface")
     has_target = isinstance(chart.get("target_value"), (int, float))
     title_w_ch = chart_w - (296.0 if has_target else 52.0)
-    _txt(prims, X + 26, top_y + 18, title_w_ch, 34, str(chart.get("title") or "Biểu đồ số liệu"), 16.5, bold=True, color="$text")
+    _txt(prims, X + 26, top_y + 18, title_w_ch, 34, str(chart.get("title") or (series[0].get("name") if series else "") or ""), 16.5, bold=True, color="$text")
     if has_target:
         t_lbl = str(chart.get("target_label") or f"Mục tiêu {_fmt_num(float(chart['target_value']))}")
         rad_t = 0.0 if _lang(theme) == "swiss" else 8.0
@@ -653,7 +658,7 @@ def _image_caption(slide: dict, theme: dict) -> list[dict]:
         for cx_k, cy_k, dx_k, dy_k in ((rx0, ry0, 1, 1), (rx0 + rw0, ry0, -1, 1), (rx0, ry0 + rh0, 1, -1), (rx0 + rw0, ry0 + rh0, -1, -1)):
             prims.append(_p("rect", cx_k if dx_k > 0 else cx_k - 22, cy_k - 1.5, 22, 3, fill="#38BDF8"))
             prims.append(_p("rect", cx_k - 1.5, cy_k if dy_k > 0 else cy_k - 22, 3, 22, fill="#38BDF8"))
-        _txt(prims, X + 18, top_y + 12, 280, 22, "ROI VIEWPORT // 1280×720", 10.0, bold=True, color="#94A3B8", font="Consolas")
+        _txt(prims, X + 18, top_y + 12, 280, 22, "Chưa có ảnh camera", 10.0, bold=True, color="#94A3B8", font="Consolas")
         if not vboxes and not callouts:
             prims.append(_p("icon", X + iw / 2 - 44, top_y + stage_h / 2 - 44, 88, 88,
                             name=str(slide.get("icon_id") or "camera"), line="#38BDF8", line_width=2.0))
@@ -665,14 +670,34 @@ def _image_caption(slide: dict, theme: dict) -> list[dict]:
         "FN": ("#F59E0B", "dash"),
     }
     from app.graphics import measure_text_width as _mtw
+    # Ảnh thật được đặt kiểu "contain": box từ tệp detection phải bám đúng khung ảnh hiển thị.
+    img_rect = None
+    if has_real_img:
+        try:
+            from PIL import Image as _Img
+            with _Img.open(img_path) as _im:
+                px_w, px_h = _im.size
+            area_w, area_h = iw - 16, stage_h - 16
+            k = min(area_w / px_w, area_h / px_h)
+            img_rect = (X + 8 + (area_w - px_w * k) / 2, top_y + 8 + (area_h - px_h * k) / 2, px_w * k, px_h * k)
+        except (OSError, ValueError, ZeroDivisionError):
+            img_rect = None
     for vb in vboxes:
-        bx_v = X + iw * min(78.0, max(7.0, float(vb.get("x") or 20))) / 100.0
-        by_v = max(top_y + 74.0, top_y + stage_h * min(78.0, max(16.0, float(vb.get("y") or 24))) / 100.0)
-        bw_v = iw * min(56.0, max(16.0, float(vb.get("w") or 22))) / 100.0
-        bh_v = min(top_y + stage_h - 14.0 - by_v, stage_h * min(52.0, max(16.0, float(vb.get("h") or 18))) / 100.0)
+        exact = vb.get("space") == "image" and img_rect is not None
+        if exact:
+            ox, oy, ow, oh = img_rect
+            bx_v = ox + ow * float(vb.get("x") or 0) / 100.0
+            by_v = oy + oh * float(vb.get("y") or 0) / 100.0
+            bw_v = ow * float(vb.get("w") or 0) / 100.0
+            bh_v = oh * float(vb.get("h") or 0) / 100.0
+        else:
+            bx_v = X + iw * min(78.0, max(7.0, float(vb.get("x") or 20))) / 100.0
+            by_v = max(top_y + 74.0, top_y + stage_h * min(78.0, max(16.0, float(vb.get("y") or 24))) / 100.0)
+            bw_v = iw * min(56.0, max(16.0, float(vb.get("w") or 22))) / 100.0
+            bh_v = min(top_y + stage_h - 14.0 - by_v, stage_h * min(52.0, max(16.0, float(vb.get("h") or 18))) / 100.0)
         k_up = str(vb.get("kind") or "TP").strip().upper()
         col_v, dash_v = kind_style.get(k_up, ("#38BDF8", "solid"))
-        bh_real = max(44.0, bh_v)
+        bh_real = bh_v if exact else max(44.0, bh_v)
         prims.append(_p("rect", bx_v, by_v, bw_v, bh_real, fill=col_v, alpha=0.16))
         prims.append(_p("rect", bx_v, by_v, bw_v, bh_real, fill=None, line=col_v, line_width=2.4, dash=dash_v))
         raw_lbl = str(vb.get("label") or "").strip()
@@ -705,7 +730,7 @@ def _image_caption(slide: dict, theme: dict) -> list[dict]:
     prims.append(_p("rect", X + 2, top_y + stage_h, iw - 4, cap_bar_h - 2, fill="$surface_alt"))
     prims.append(_p("rect", X + 2, top_y + stage_h, 6, cap_bar_h - 2, fill="$accent"))
     _txt(prims, X + 20, top_y + stage_h + 6, iw - 36, cap_bar_h - 12,
-         str(slide.get("image_caption") or "Điều kiện chụp: 1280×720 · ngưỡng tin cậy & điều kiện ánh sáng"),
+         str(slide.get("image_caption") or "Điều kiện chụp: chưa có dữ liệu"),
          12.2, bold=True, color="$text", font="Consolas", valign="middle")
 
     bx = X + iw + 24.0

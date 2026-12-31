@@ -42,7 +42,7 @@ class ReportSettings:
     custom_unit: str = "in"          # "in" | "cm"
     orientation: str = "landscape"   # "landscape" | "portrait"
     margin_inches: float = 0.55
-    theme_id: str = "editorial-executive"
+    theme_id: str = "vision-lab"
     accent_color: str = ""
     bg_color: str = ""
     font_family: str = ""            # font chính; "" = theo theme

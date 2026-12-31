@@ -7,19 +7,8 @@ import re
 from typing import Any, Optional
 
 from app.design_system import Grid12, contrast_ratio, resolve_archetype_and_layout
+from app.evidence_guard import numbers_in
 from app.templates import ALL_LAYOUTS, VALID_RAG, resolve_theme
-
-_NUM_RE = re.compile(r"\b\d+(?:[.,]\d+)?\b")
-
-
-def _extract_number_tokens(text: str) -> set[str]:
-    found: set[str] = set()
-    for m in _NUM_RE.findall(text or ""):
-        norm = m.replace(",", "")
-        if len(norm) >= 2 or "." in norm:
-            found.add(norm)
-    return found
-
 
 def run_code_qc(
     slide_plan: dict[str, Any],
@@ -109,7 +98,7 @@ def run_code_qc(
                                    "message": "Citation giả định chưa gắn assumption_tag.", "fixed": False})
 
     combined_source = "\n".join(t for t in (source_texts or []) if t).strip()
-    source_numbers = _extract_number_tokens(combined_source) if combined_source else set()
+    source_numbers = numbers_in(combined_source) if combined_source else set()
 
     has_cover = bool(slides and str(slides[0].get("layout", "")).lower() == "cover")
     has_conclusion = bool(
@@ -265,8 +254,8 @@ def run_code_qc(
                 kpi["rag"] = "amber"
                 auto_fixed += 1
             if source_numbers and not is_demo:
-                val_nums = _extract_number_tokens(str(kpi.get("value", "")))
-                unmatched = [n for n in val_nums if n not in source_numbers]
+                val_nums = numbers_in(str(kpi.get("value", "")))
+                unmatched = sorted(n for n in val_nums if n not in source_numbers and n > 12)
                 if unmatched:
                     data_ok = False
                     issues.append(

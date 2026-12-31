@@ -251,9 +251,10 @@ def _infer_table_highlight_tone(rows: list[list[str]], highlight_rows: list[int]
 
 
 def _fmt_num(v: float) -> str:
-    if abs(v - round(v)) < 1e-6:
+    # Giữ nguyên độ chính xác đo (0,04 mm không được thành "0"; USL 0,05 không được thành "0.1").
+    if abs(v - round(v)) < 1e-9:
         return f"{int(round(v))}"
-    return f"{v:.1f}".rstrip("0").rstrip(".")
+    return f"{v:.4f}".rstrip("0").rstrip(".")
 
 
 def _nice_axis_max(vals: list[float], target: Optional[float] = None) -> tuple[float, float]:
@@ -767,9 +768,13 @@ def _header(prims: list, slide: dict, theme: dict, kicker: str = "", *, show_con
     left_x = 80.0 if lang == "duotone" else 72.0
     width_w = CANVAS_W - left_x - 72.0
 
+    quiet = bool(theme.get("quiet"))
+    if quiet:
+        kicker = ""
     # Eyebrow / kicker + nhãn vai trò tinh gọn (rộng gọn <= 520 để chừa chỗ legend phải)
     if lang == "swiss":
-        prims.append(_p("rect", left_x, 42, 16, 16, fill="$accent"))
+        if not quiet:
+            prims.append(_p("rect", left_x, 42, 16, 16, fill="$accent"))
         if kicker:
             prims.append(_p("text", left_x + 28, 34, 520, 38, text=kicker.upper(),
                             font="Consolas", font_size=12.5, bold=True, color="$accent"))
@@ -790,7 +795,7 @@ def _header(prims: list, slide: dict, theme: dict, kicker: str = "", *, show_con
 
     raw_role = str(slide.get("role") or "").strip().lower()
     role_lbl = _ROLE_TAG_MAP.get(raw_role, raw_role.upper()) if raw_role else ""
-    if role_lbl:
+    if role_lbl and not quiet:
         if lang in ("swiss", "duotone"):
             badge_bg = "$accent2" if lang == "swiss" else "$accent"
             prims.append(_p("rect", CANVAS_W - 72 - 156, 34, 156, 32, fill=badge_bg))
@@ -858,7 +863,7 @@ def _cover_title_block(prims: list, slide: dict, theme: dict, spec: dict,
                        title_color: str = "$text", muted_color: str = "$muted",
                        kicker_color: str = "$accent") -> float:
     """Vẽ kicker + tiêu đề + kết luận bìa bằng đo dòng thật — không bao giờ đè nhau trên LibreOffice/PowerPoint."""
-    kicker = str(spec.get("kicker") or "BÁO CÁO ĐIỀU HÀNH · KỸ THUẬT").upper()
+    kicker = str(spec.get("kicker") or ("" if theme.get("quiet") else "BÁO CÁO ĐIỀU HÀNH · KỸ THUẬT")).upper()
     prims.append(_p("text", x, y, w, 34, text=kicker, font="Consolas", font_size=13.5, bold=True, color=kicker_color))
     title = str(slide.get("title") or "")
     t_font = _font(theme.get("title_font_family") or theme.get("font_family"))[0]
@@ -903,14 +908,15 @@ def _gen_cover(slide: dict, theme: dict, spec: dict) -> list[dict]:
     lang = _lang(theme)
     icon = str(spec.get("icon") or slide.get("icon_id") or "factory")
     chips = [str(c) for c in (spec.get("chips") or slide.get("bullets") or [])][:4]
-    panel_label = str(spec.get("panel_label") or "BÁO CÁO ĐIỀU HÀNH · KỸ THUẬT")
+    panel_label = str(spec.get("panel_label") or ("" if theme.get("quiet") else "BÁO CÁO ĐIỀU HÀNH · KỸ THUẬT"))
 
     if lang == "swiss":
         # Swiss International Style: dải đỏ tín hiệu trái, cột chữ trắng/đen sắc cạnh 0 bo góc
         prims.append(_p("rect", 0, 0, 128, 900, fill="$accent", bleed=True))
         prims.append(_p("rect", 128, 0, 1472, 14, fill="$accent2", bleed=True))
-        prims.append(_p("text", 28, 72, 72, 60, text="01", font="Consolas", font_size=34, bold=True, color=_on_color(_color("$accent", theme)), align="center"))
-        prims.append(_p("icon", 34, 760, 60, 60, name=icon, line=_on_color(_color("$accent", theme)), line_width=2.2))
+        if not theme.get("quiet"):
+            prims.append(_p("text", 28, 72, 72, 60, text="01", font="Consolas", font_size=34, bold=True, color=_on_color(_color("$accent", theme)), align="center"))
+            prims.append(_p("icon", 34, 760, 60, 60, name=icon, line=_on_color(_color("$accent", theme)), line_width=2.2))
         prims.append(_p("rect", 196, 86, 1332, 3, fill="$accent2"))
         _cover_title_block(prims, slide, theme, spec, 196, 118, 1260, max_title_h=300)
         _cover_chips(prims, chips, 196, 686, 1280)

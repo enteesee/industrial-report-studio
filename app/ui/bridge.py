@@ -13,6 +13,7 @@ import httpx
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from PySide6.QtGui import QFontDatabase, QGuiApplication
 
+from app.evidence_guard import UNVERIFIED, count_unverified, free_path
 from app.ai_client import (
     AIClientError,
     OpenAICompatibleClient,
@@ -154,36 +155,36 @@ from app.ui.workers import (
 
 UI_PALETTES: dict[str, dict[str, str]] = {
     "dark": {
-        "bg": "#0B0D11",
-        "surface": "#11141B",
-        "surfaceRaised": "#161B24",
-        "surfaceAlt": "#181D27",
+        "bg": "#0F1215",
+        "surface": "#14181C",
+        "surfaceRaised": "#1A1F24",
+        "surfaceAlt": "#1C2228",
         "surfaceHover": "#1F2633",
         "surfaceActive": "#252E3E",
-        "stageBg": "#0D1016",
+        "stageBg": "#0C0F11",
         "border": "#262E3D",
         "borderSubtle": "#1B212C",
         "borderStrong": "#3A465C",
         "text": "#F1F5F9",
         "textSecondary": "#CBD5E1",
         "textMuted": "#94A3B8",
-        "accent": "#F08024",
-        "accentHover": "#F59340",
-        "accentPressed": "#D96B14",
-        "accentFg": "#FB923C",
-        "accentSoft": "#291C10",
-        "accentSoftHover": "#352313",
-        "accentBorder": "#6B421C",
-        "accentText": "#0B0D11",
-        "selectedBg": "#241B12",
-        "selectedHoverBg": "#2E2216",
+        "accent": "#4FB3C4",
+        "accentHover": "#6AC4D3",
+        "accentPressed": "#3C9BAC",
+        "accentFg": "#6AC4D3",
+        "accentSoft": "#11272C",
+        "accentSoftHover": "#163239",
+        "accentBorder": "#2C5F69",
+        "accentText": "#08181B",
+        "selectedBg": "#132A30",
+        "selectedHoverBg": "#18353C",
         "selectedText": "#F8FAFC",
-        "selectedAccent": "#FB923C",
-        "selectedBorder": "#B56722",
+        "selectedAccent": "#6AC4D3",
+        "selectedBorder": "#3C8E9C",
         "disabledBg": "#141820",
         "disabledBorder": "#232A37",
         "disabledText": "#8B99AE",
-        "focusRing": "#F59340",
+        "focusRing": "#6AC4D3",
         "ragGreen": "#34D399",
         "ragGreenSoft": "#102820",
         "ragAmber": "#FACC15",
@@ -216,23 +217,23 @@ UI_PALETTES: dict[str, dict[str, str]] = {
         "text": "#0F172A",
         "textSecondary": "#334155",
         "textMuted": "#4B586B",
-        "accent": "#C24E0A",
-        "accentHover": "#A84208",
-        "accentPressed": "#8F3706",
-        "accentFg": "#9A3B06",
-        "accentSoft": "#FFF2E7",
-        "accentSoftHover": "#FDE6D2",
-        "accentBorder": "#E8A97E",
+        "accent": "#0B5C6B",
+        "accentHover": "#09505D",
+        "accentPressed": "#07434E",
+        "accentFg": "#0A4F5C",
+        "accentSoft": "#E6F2F4",
+        "accentSoftHover": "#D6EBEE",
+        "accentBorder": "#8FC0C8",
         "accentText": "#FFFFFF",
-        "selectedBg": "#FFF1E5",
-        "selectedHoverBg": "#FCE4D0",
+        "selectedBg": "#E2F0F3",
+        "selectedHoverBg": "#D3E9ED",
         "selectedText": "#0F172A",
-        "selectedAccent": "#9A3B06",
-        "selectedBorder": "#C76422",
+        "selectedAccent": "#0A4F5C",
+        "selectedBorder": "#2F7F8D",
         "disabledBg": "#ECEFF4",
         "disabledBorder": "#CFD7E3",
         "disabledText": "#4F5D71",
-        "focusRing": "#C24E0A",
+        "focusRing": "#0B5C6B",
         "ragGreen": "#147236",
         "ragGreenSoft": "#EBF9F0",
         "ragAmber": "#8C5200",
@@ -4373,6 +4374,11 @@ class StudioBridge(QObject):
             creativity_level=self.creativityLevel,
         )
         qa_md = format_qa_report_markdown(self._qa_report or None, plan)
+        unresolved = count_unverified(plan)
+        if unresolved:
+            self.toastEmitted.emit(
+                "warn", f"File xuất còn {unresolved} chỗ {UNVERIFIED} chưa có nguồn — cần điền trước khi gửi."
+            )
 
         # Nếu đang ở chế độ Dịch PPTX và đã có bản dịch -> xuất trực tiếp bản dịch giữ nguyên layout + mã ngôn ngữ đích
         if self.reportMode == "translate_pptx" and self._last_translation_result and src_pptx_bytes is not None:
@@ -4389,11 +4395,11 @@ class StudioBridge(QObject):
                     z_bytes, inner = export_translated_zip_bytes(
                         final_pptx, base_stem=stem, target_lang=tgt_lang, manifest=manifest, qa_report_md=qa_md
                     )
-                    zp = out_path / f"{stem}_{tgt_lang}.zip"
+                    zp = free_path(out_path / f"{stem}_{tgt_lang}.zip")
                     zp.write_bytes(z_bytes)
                     written.append(str(zp))
                 if fmt in ("pptx", "both"):
-                    pp = out_path / f"{stem}_{tgt_lang}.pptx"
+                    pp = free_path(out_path / f"{stem}_{tgt_lang}.pptx")
                     pp.write_bytes(final_pptx)
                     written.append(str(pp))
             except OSError as exc:

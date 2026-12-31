@@ -703,6 +703,7 @@ def test_enterprise_themes_light_dominant_best_for_wcag_and_pptx_parity() -> Non
     from app.qc_code import run_code_qc
 
     expected_new_ids = {
+        "vision-lab",
         "editorial-executive",
         "data-journalism-dark",
         "swiss-industrial",
@@ -711,7 +712,7 @@ def test_enterprise_themes_light_dominant_best_for_wcag_and_pptx_parity() -> Non
         "duotone-manufacturing",
     }
     assert set(THEME_PRESETS.keys()) == expected_new_ids
-    assert DEFAULT_THEME_ID == "editorial-executive"
+    assert DEFAULT_THEME_ID == "vision-lab"
 
     # Đảm bảo 6 theme cơ bản cũ đã bị bỏ khỏi danh sách preset mới nhưng vẫn được map an toàn trong _THEME_ALIASES
     retired_ids = (

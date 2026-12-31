@@ -41,26 +41,16 @@ _DOMAIN_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
 
 # Ví dụ ngắn: bắt chước CẤU TRÚC (kết luận có số → bằng chứng → hệ quả),
 # cấm chép nội dung/số liệu của ví dụ vào bài.
-_EXAMPLES: dict[str, tuple[str, str]] = {
-    "production": (
-        "TỐT: title='Chuyền 2 hụt OEE 6,2 điểm do dừng chờ khuôn' conclusion='OEE Chuyền 2 đạt 71,8%, thấp hơn mục tiêu 78% vì 3 lần dừng chờ khuôn tổng 94 phút [Nguồn: báo cáo ca].' bullets=['Dừng chờ khuôn: 94 phút/3 lần', 'Quyết định: dự trữ 1 bộ khuôn tại chuyền từ tuần sau']",
-        "XẤU: title='Tổng quan sản xuất' conclusion='Nâng cao hiệu quả sản xuất trong thời gian tới.' (không số, không nguyên nhân, chữ mẫu)"),
-    "quality": (
-        "TỐT: title='Lỗi xước bề mặt chiếm 58% phế phẩm tuần 42' conclusion='Phế phẩm 1.240 ppm, riêng xước bề mặt 719 ppm tập trung ở máy M3 [Nguồn: QC tuần 42].' bullets=['M3: 719/1.240 ppm', 'CAPA: thay chổi quét M3, đo lại sau 3 ca']",
-        "XẤU: title='Đảm bảo chất lượng' conclusion='Cần tăng cường kiểm tra để cải thiện hiệu suất.' (không đo, không vị trí lỗi)"),
-    "code": (
-        "TỐT: layout='graphic' graphic_spec.kind='sequence_diagram' title='Timeout 504 sinh ở gateway chờ writer' conclusion='Writer nhóm 3 slide vượt 60 giây khiến gateway cắt kết nối; chia 1 slide/lượt khi lỗi.'",
-        "XẤU: title='Kiến trúc hệ thống' bullets=['Hệ thống gồm nhiều thành phần phối hợp hiệu quả'] (không luồng, không điểm lỗi)"),
-    "ai": (
-        "TỐT: layout='graphic' graphic_spec.kind='ai_architecture' title='EdgeDet-V3 đạt 94,2% mAP@0.5 ở 4,1 ms trên Jetson Orin' conclusion='BiFPN-Lite + INT8 QAT tăng +4,8 đ% mAP so với YOLOv8n và giảm 38% độ trễ trên tập 1.800 ảnh [Nguồn: benchmark.csv].'",
-        "XẤU: title='Ứng dụng AI Vision' conclusion='Mô hình AI giúp tối ưu hóa quy trình và nâng cao hiệu quả vượt bậc.' (chữ mẫu, không có mAP/độ trễ/phần cứng)"),
-    "optical": (
-        "TỐT: layout='graphic' graphic_spec.kind='optical_system' title='Chùm 850 nm lệch tâm 0,4 mm tại cảm biến' conclusion='Gương gập lệch 0,2° làm vệt sáng dịch 0,4 mm; căn lại gương trước khi đo MTF.'",
-        "XẤU: title='Hệ quang' bullets=['Hệ thống quang học hoạt động ổn định'] (không thông số, không điều kiện đo)"),
-    "generic": (
-        "TỐT: title='<Đối tượng> đạt <số+đơn vị>, lệch <số> so với <mốc>' conclusion='<Kết luận một câu có số, nguyên nhân, nguồn>.' bullets=['<Bằng chứng đo được>', '<Quyết định/hành động + hạn>']",
-        "XẤU: title='Tổng quan chung' conclusion='Nâng cao hiệu quả trong thời gian tới.' (không số, không đối tượng, chữ mẫu)"),
+_GOOD = {
+    "production": "title='<chuyền> hụt OEE do <nguyên nhân>' bullets=['<nguyên nhân>: <số> phút', 'Quyết định: <hành động> trước <hạn>']",
+    "quality": "title='<lỗi> chiếm phần lớn phế phẩm <kỳ>' bullets=['<máy>: <số>/<tổng>', 'CAPA: <hành động>, đo lại sau <n> ca']",
+    "code": "layout='graphic' graphic_spec.kind='sequence_diagram' title='<lỗi> sinh ở <thành phần> do <nguyên nhân>'",
+    "ai": "layout='table' title='<mô hình> đạt ngưỡng <metric> nhưng <giới hạn>' conclusion='<bằng chứng có n và phần cứng> [Nguồn: <tệp>].'",
+    "optical": "layout='graphic' graphic_spec.kind='optical_system' title='Chùm <bước sóng> lệch <số> tại <vị trí>'",
+    "generic": "title='<đối tượng> đạt <số+đơn vị>, lệch <số> so với <mốc>' conclusion='<kết luận một câu, nguyên nhân, nguồn>.'",
 }
+_BAD = "XẤU: title='Tổng quan chung' conclusion='Nâng cao hiệu quả trong thời gian tới.' (không đối tượng, không bằng chứng)"
+_EXAMPLES: dict[str, tuple[str, str]] = {k: (f"TỐT: {v}", _BAD) for k, v in _GOOD.items()}
 _EXAMPLES["maintenance"] = _EXAMPLES["production"]
 _EXAMPLES["safety"] = _EXAMPLES["quality"]
 _EXAMPLES["project"] = _EXAMPLES["generic"]

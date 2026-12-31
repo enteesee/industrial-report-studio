@@ -1,4 +1,6 @@
-"""Skill 2026.2: decision engines, token ceiling, simulated technical-brief rubric."""
+"""Skill ngắn cho model yếu: đủ khái niệm, có đúng/sai và tự kiểm, không có số mẫu để chép."""
+
+import re
 
 from app.graphics import sample_multidomain_deck, sample_technical_deck
 from app.skills_loader import SKILL_WARN_TOKENS, list_skills
@@ -18,8 +20,10 @@ def test_builtin_skills_2026_2_decision_engines_within_token_ceiling() -> None:
     for skill_id, concepts in REQUIRED.items():
         skill = skills[skill_id]
         body = skill.content.lower()
-        assert "bộ máy quyết định 2026.2" in body
-        assert "tốt:" in body and "xấu:" in body
+        assert "đúng" in body and "sai" in body
+        assert "## tự kiểm" in body or "## soi" in body
+        # Không metric mẫu nào (94,2% · 23,6 ms) để model yếu chép vào báo cáo.
+        assert not re.search(r"\d+[.,]\d+\s*(%|đ%|ms|fps|mm)", body), skill_id
         assert all(concept in body for concept in concepts)
         assert skill.estimated_tokens <= SKILL_WARN_TOKENS
         assert skill.warnings == []
